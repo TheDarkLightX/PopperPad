@@ -6,7 +6,7 @@ import json
 import sqlite3
 from dataclasses import dataclass, field
 from threading import Lock
-from typing import Any
+from typing import AbstractSet, Any
 from uuid import uuid4
 
 from ._authority_sites import Ballot, Site, Unavailable
@@ -26,6 +26,7 @@ WRITER = "popperpad/authority-writer/1"
 PREPARE_ROUNDS = 2
 EFFECTS = frozenset({
     "admit", "grant", "checkpoint", "complete", "provider", "delivered", "fund", "commit", "reveal", "expire",
+    "lease_work", "lease_result",
 })
 
 
@@ -57,6 +58,9 @@ class _Prefix:
     outbox: dict[str, dict[str, Any]] = field(default_factory=dict)
     intents: dict[str, tuple[str, Receipt]] = field(default_factory=dict)
     ancestors: set[str] = field(default_factory=set)
+    work_bindings: dict[str, str] = field(default_factory=dict)
+    contributions: dict[str, int] = field(default_factory=dict)
+    oldest_due_turns: set[str] = field(default_factory=set)
 
     def public(self) -> dict[str, Any]:
         return {
@@ -80,10 +84,13 @@ class Authority:
     persistent promises must survive recovery. The caller may replace a lost
     connection with None and reconnect the original authenticated site later.
     A reconstructed client can pass the pinned membership while sites are down.
+    Restored replicas named by the operator are excluded even if their old
+    incarnation still matches. Resolve their voting rights outside this roster.
     """
 
     def __init__(self, sites: dict[str, Site | None], *, f: int, scope: str, science: Science,
-                 credits: dict[str, int], membership: dict[str, str] | None = None):
+                 credits: dict[str, int], membership: dict[str, str] | None = None,
+                 restored_sites: AbstractSet[str] = frozenset()):
         if not natural(f) or len(sites) != 2 * f + 1:
             raise ValueError("authority requires 2f+1 distinct full sites")
         if not scope or science.scope != scope:
@@ -96,6 +103,9 @@ class Authority:
             membership = {name: site.incarnation for name, site in sites.items()}
         if sites.keys() != membership.keys() or len(set(membership.values())) != len(sites):
             raise ValueError("authority requires a distinct disk incarnation per site")
+        self._restored_sites = frozenset(restored_sites)
+        if not self._restored_sites <= membership.keys():
+            raise ValueError("restored site is outside the pinned roster")
         self.sites, self.science = dict(sites), science
         self._members, self._credits, self._scope = dict(membership), dict(credits), scope
         self._quorum = f + 1
@@ -113,6 +123,13 @@ class Authority:
     def state(self) -> dict[str, Any]:
         prefix, _ = self._read()
         return prefix.public()
+
+    def work_request(self, intent: str) -> tuple[str, int, tuple[str, Receipt] | None]:
+        """Resolve a scoped outbound request against the durable journal."""
+        prefix, _ = self._read()
+        binding = prefix.work_bindings.get(intent)
+        previous = None if binding is None else (binding, prefix.intents[intent][1])
+        return prefix.head, prefix.time, previous
 
     def materialize(self, manifest: str) -> dict[str, Any]:
         """Restore the admitted manifest and verified provenance in the local CAS."""
@@ -179,7 +196,7 @@ class Authority:
     def _sites(self):
         for name, incarnation in self._members.items():
             site = self.sites.get(name)
-            if (site is not None and site.scope == self._scope and site.name == name
+            if (name not in self._restored_sites and site is not None and site.scope == self._scope and site.name == name
                     and site.incarnation == incarnation):
                 yield site
 
@@ -274,6 +291,8 @@ class Authority:
         if kind != "fence":
             value = self._receipt_value(prefix, kind, payload)
             prefix.intents[entry["intent"]] = (entry["request"], Receipt(prefix.head, value))
+            if kind in {"lease_work", "lease_result"}:
+                prefix.work_bindings[entry["intent"]] = payload["binding"]
 
     def _effect(self, prefix: _Prefix, kind: str, data: dict[str, Any], *, new: bool) -> None:
         if kind == "admit":
@@ -285,6 +304,12 @@ class Authority:
                 raise ValueError("unknown outbox intent")
             prefix.outbox[data["outbox"]]["delivered"] = True
             return
+        if kind == "lease_work":
+            self._lease_work(prefix, data, new=new)
+            return
+        if kind == "lease_result":
+            self._lease_result(prefix, data)
+            return
         ref = data.get("manifest")
         if not isinstance(ref, str) or ref not in prefix.jobs:
             raise ValueError("unknown manifest in this scope")
@@ -295,9 +320,80 @@ class Authority:
                 raise ValueError("invalid provider request")
             self._emit(prefix, "provider", data, stable=data)
         elif kind in {"grant", "checkpoint", "complete"}:
+            if kind != "grant" and job["attempt"] and "until" in job["attempt"]:
+                raise ValueError("managed attempts require an outbound result")
             self._rank(prefix, kind, ref, job, data)
         else:
             self._bounty(prefix, kind, ref, job, data, new=new)
+
+    @staticmethod
+    def _lease_is_current(prefix: _Prefix, attempt: dict[str, Any] | None) -> bool:
+        return bool(attempt and attempt["epoch"] == prefix.epoch
+                    and ("until" not in attempt or prefix.time < attempt["until"]))
+
+    @staticmethod
+    def _lease_time(prefix: _Prefix, now: int) -> None:
+        if not natural(now) or now < prefix.time:
+            raise ValueError("authority time regressed")
+        prefix.time = now
+
+    def _lease_work(self, prefix: _Prefix, data: dict[str, Any], *, new: bool) -> None:
+        fields = {"candidates", "queue", "runtime", "until", "now", "binding", "capability", "worker"}
+        _keys(data, fields if new else fields | {"selected"}, "outbound lease")
+        self._lease_time(prefix, data["now"])
+        if not natural(data["until"]) or data["until"] <= prefix.time:
+            raise ValueError("invalid lease expiry")
+        if type(data["queue"]) is not bool or not isinstance(data["candidates"], list) or (
+            not data["queue"] and len(data["candidates"]) != 1
+        ):
+            raise ValueError("invalid lease candidates")
+        allowed = set(data["candidates"])
+        eligible = []
+        for ref, job in prefix.jobs.items():
+            if ref not in allowed:
+                continue
+            spec = job["record"]["spec"]
+            bounty = job.get("bounty", {})
+            if (spec["kind"] in RANK_KINDS and spec["runtime"] == data["runtime"]
+                    and bounty.get("status") == "funded" and prefix.time < bounty["expires"]
+                    and "result" not in job and not self._lease_is_current(prefix, job["attempt"])):
+                eligible.append((ref, job))
+        if not eligible:
+            raise ValueError("no funded work with an available lease for this runtime")
+        capability = data["capability"]
+        oldest_due = capability in prefix.oldest_due_turns
+        if not data["queue"] or oldest_due:
+            ref, job = min(eligible, key=lambda pair: pair[1]["due"])
+        else:
+            ref, job = min(eligible, key=lambda pair: (
+                -prefix.contributions.get(pair[1]["bounty"]["sponsor"], 0), pair[1]["due"],
+            ))
+        if new:
+            data["selected"] = ref
+        elif data["selected"] != ref:
+            raise ValueError("invalid selected lease manifest")
+        if data["queue"]:
+            # Replaying the journal preserves each enrollment's turn.
+            prefix.oldest_due_turns.symmetric_difference_update({capability})
+        self._rank(prefix, "grant", ref, job, {"manifest": ref, "worker": data["worker"]})
+        job["attempt"].update(until=min(data["until"], job["bounty"]["expires"]), capability=data["capability"])
+
+    def _lease_result(self, prefix: _Prefix, data: dict[str, Any]) -> None:
+        _keys(data, {"manifest", "attempt", "offer", "result_kind", "binding", "capability",
+                     "worker", "now"}, "outbound result")
+        self._lease_time(prefix, data["now"])
+        ref = data["manifest"]
+        job = prefix.jobs.get(ref)
+        attempt = job["attempt"] if job else None
+        if (attempt is None or attempt != data["attempt"] or attempt["epoch"] != prefix.epoch
+                or attempt.get("capability") != data["capability"] or attempt.get("worker") != data["worker"]):
+            raise ValueError("stale attempt")
+        if prefix.time >= attempt["until"]:
+            raise ValueError("expired lease")
+        if data["result_kind"] not in {"checkpoint", "complete"}:
+            raise ValueError("invalid result kind")
+        self._rank(prefix, data["result_kind"], ref, job,
+                   {key: data[key] for key in ("manifest", "attempt", "offer")})
 
     def _admit(self, prefix: _Prefix, data: dict[str, Any]) -> None:
         ref, record = data.get("manifest"), data["record"]
@@ -366,6 +462,9 @@ class Authority:
         if bounty is not None and (bounty["status"] != "funded" or prefix.time >= bounty["expires"]):
             raise ValueError("rank bounty must be funded and unexpired")
         if kind == "grant":
+            prior = job["attempt"]
+            if prior and "until" in prior and self._lease_is_current(prefix, prior):
+                raise ValueError("managed lease remains live")
             optional = {"stop"}
             if bounty is not None:
                 optional.add("worker")
@@ -403,6 +502,7 @@ class Authority:
             bounty["escrow"] -= amount
             worker = attempt["worker"]
             prefix.credits[worker] = prefix.credits.get(worker, 0) + amount
+            prefix.contributions[worker] = prefix.contributions.get(worker, 0) + amount
             publication["settlement"] = {"principal": worker, "amount": amount}
         if offer["checked_stop"] == end:
             witness = next((p["output"]["witness"] for p in job["coverage"] if p["output"]["witness"] is not None), None)
@@ -489,6 +589,7 @@ class Authority:
             raise ValueError("insufficient bounty escrow")
         bounty["escrow"] -= amount
         prefix.credits[who] = prefix.credits.get(who, 0) + amount
+        prefix.contributions[who] = prefix.contributions.get(who, 0) + amount
         bounty["accepted"][slot] = {"principal": who, "proof": data["proof"], "axioms": data["axioms"]}
         self._emit(prefix, "award", {"manifest": ref, "slot": slot, "principal": who, "amount": amount},
                    stable={"manifest": ref, "slot": slot})
@@ -503,7 +604,11 @@ class Authority:
             return prefix.jobs[payload["manifest"]]["attempt"]
         if kind == "provider":
             return canonical_hash(OUTBOX, {"scope": self._scope, "channel": "provider", "key": payload})
-        if kind in {"checkpoint", "complete"}:
+        if kind == "lease_work":
+            manifest = payload["selected"]
+            job = prefix.jobs[manifest]
+            return {"manifest": manifest, "attempt": job["attempt"], "record": job["record"]}
+        if kind in {"checkpoint", "complete", "lease_result"}:
             job = prefix.jobs[payload["manifest"]]
             return job.get("result", payload["offer"]["output"])
         return None

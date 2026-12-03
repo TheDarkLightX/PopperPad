@@ -33,8 +33,11 @@ an unavailable site no connection and keep its identity in the roster.
 Each acknowledging site durably stores the entire entry. Start or replace
 an application writer with `takeover`. When restoring from backups, supply
 a separately retained acknowledged head and verify the original disks' voting
-state. Restoring a stale voter requires fencing and reconfiguration outside
-this fixed-membership adapter.
+state. Pass the names of known restored disks in `restored_sites` on every
+controller opening, including across restart. A restored file can retain its
+original incarnation while losing a promise or accepted entry. A quarantined
+disk cannot vote, and recovery needs a quorum of intact original disks.
+Restoring voting rights requires separately qualified reconfiguration.
 
 Apply effects using `change(writer, expected_head, intent, kind, **data)`.
 Reuse the same intent and exact request after an unknown outcome. The current
@@ -60,3 +63,46 @@ stable interval in which a proposer can complete its exchanges. The caller
 supplies trusted logical time and handles writer authorization, transport
 deadlines, and external delivery. The default local pad and its stored records
 use their existing interfaces.
+
+## Outbound workers and recovery
+
+`WorkEndpoint` admits enrolled keys for an explicit set of manifests, one
+runtime and an expiry. `WorkClient` signs each request and verifies the
+endpoint's signed receipt. The exchange must authenticate the endpoint pin
+before sending the request. Keep private manifests and their associated
+traffic within the approved scope. Transport, key enrollment and clock
+configuration belong to the application operator.
+
+A worker pulls a funded job, then sends a checked prefix or a complete
+result. If a response is lost, retry with the same request ID and content or
+query its receipt. To recover an expired lease, an independently available
+controller opens a successor epoch from the saved head and an intact quorum.
+A separately enrolled worker with reserved capacity can then pull the
+remaining interval at its original due time. The same pattern can use
+self-hosted capacity. The operator supplies the reserve and quorum.
+
+`WorkerService` runs one work item at a time under a caller-supplied supervisor
+and owner budget. It pauses on user activity, battery power, heat or an
+unavailable signal. The Linux rank host uses idle scheduling and process CPU
+and address-space limits for closed rank slices. Those slices write no job
+files or network traffic. `MeteredExchange` meters canonical application
+bytes through a transport that enforces its receive limit. It requires a
+separate transport implementation for deployment. `CapacityBroker` can
+reconcile preapproved scope and image reservations against a provider's
+stable request IDs and billing receipts.
+
+Earned team credits can fund additional work through the authority. Funding
+moves existing balances into escrow, and exact accepted work releases the
+corresponding award. Within an enrolled capability, automatic pulls
+alternate between sponsor contribution priority and oldest eligible due
+time. These are prepaid team entitlements.
+
+## Lineage recorded 2026-12-03
+
+| Year | Project | Precedent for PopperPad | Source |
+| --- | --- | --- | --- |
+| 1999 | SETI@home | Volunteers donate idle time on personal computers to process scientific work units. | to be cited by the lead |
+| 2000 | Folding@home | Volunteers run assigned simulations on participating machines and return their results. | to be cited by the lead |
+| 2001 | BitTorrent | Peers contribute resources while receiving a useful service. Swarm distribution and reciprocal contribution inform the compute-network direction. | to be cited by the lead |
+| 2002 | BOINC | A reusable volunteer-computing client lets participants choose projects and set resource preferences. | to be cited by the lead |
+| 2009 | Bitcoin | Independently operated participants can verify a shared protocol and receive a protocol-defined reward for their contribution. | to be cited by the lead |
