@@ -131,8 +131,9 @@ def test_capacity_reconciles_after_lost_response(tmp_path):
     assert provider.lookups == [provider.calls[0]] * ABOVE
     assert restored.reconcile(request, provider) == receipt
     assert len(provider.calls) == CAP
-    with pytest.raises(ValueError, match="capacity|budget"):
-        restored.reconcile(CapacityRequest(request.scope, request.image, "unreserved", CAP), provider)
+    # The second request costs nothing. Only the reservation count can refuse it.
+    with pytest.raises(ValueError, match="capacity"):
+        restored.reconcile(CapacityRequest(request.scope, request.image, "unreserved", 0), provider)
     with pytest.raises(ValueError, match="different terms"):
         restored.reconcile(CapacityRequest(request.scope, request.image, request.reservation, ABOVE), provider)
     assert restored.billing() == (receipt,)
