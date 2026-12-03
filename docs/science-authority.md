@@ -101,8 +101,8 @@ time. These are prepaid team entitlements.
 
 | Year | Project | Precedent for PopperPad | Source |
 | --- | --- | --- | --- |
-| 1999 | SETI@home | Volunteers donate idle time on personal computers to process scientific work units. | to be cited by the lead |
-| 2000 | Folding@home | Volunteers run assigned simulations on participating machines and return their results. | to be cited by the lead |
-| 2001 | BitTorrent | Peers contribute resources while receiving a useful service. Swarm distribution and reciprocal contribution inform the compute-network direction. | to be cited by the lead |
-| 2002 | BOINC | A reusable volunteer-computing client lets participants choose projects and set resource preferences. | to be cited by the lead |
-| 2009 | Bitcoin | Independently operated participants can verify a shared protocol and receive a protocol-defined reward for their contribution. | to be cited by the lead |
+| 1999 | SETI@home | Volunteers donate idle time on personal computers to process scientific work units. | D. P. Anderson, J. Cobb, E. Korpela, M. Lebofsky and D. Werthimer, "SETI@home: an experiment in public-resource computing", *Communications of the ACM* 45(11):56-61, 2002. <https://doi.org/10.1145/581571.581573> |
+| 2000 | Folding@home | Volunteers run assigned simulations on participating machines and return their results. | M. Shirts and V. S. Pande, "Screen Savers of the World Unite!", *Science* 290(5498):1903-1904, 2000. <https://doi.org/10.1126/science.290.5498.1903> |
+| 2001 | BitTorrent | Peers contribute resources while receiving a useful service. Swarm distribution and reciprocal contribution inform the compute-network direction. | B. Cohen, "Incentives Build Robustness in BitTorrent", 2003. <https://www.bittorrent.org/bittorrentecon.pdf> |
+| 2002 | BOINC | A reusable volunteer-computing client lets participants choose projects and set resource preferences. | D. P. Anderson, "BOINC: A System for Public-Resource Computing and Storage", Fifth IEEE/ACM International Workshop on Grid Computing, 2004, pp. 4-10. <https://doi.org/10.1109/GRID.2004.14> |
+| 2009 | Bitcoin | Independently operated participants can verify a shared protocol and receive a protocol-defined reward for their contribution. | S. Nakamoto, "Bitcoin: A Peer-to-Peer Electronic Cash System", 2008. <https://bitcoin.org/bitcoin.pdf> |
