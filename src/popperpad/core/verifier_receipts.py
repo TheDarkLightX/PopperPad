@@ -293,6 +293,9 @@ def parse_verifier_receipt_object(
             raise TypeError("receipt statement must be an owned object")
         if set(statement_raw) != _STATEMENT_FIELDS:
             raise ValueError("receipt statement has unknown or missing fields")
+        for field in ("input_roots", "output_roots"):
+            if type(statement_raw[field]) not in (list, tuple):
+                raise ValueError(f"{field} must be an array of references")
         if statement_raw["schema"] != _STATEMENT_SCHEMA:
             raise ValueError("unsupported verifier statement schema")
         if raw["schema"] != _RECEIPT_SCHEMA:

@@ -297,3 +297,19 @@ def test_import_publication_failure_has_no_partial_authority(
     assert report.status == "rejected"
     assert target.log.stats() == {"event_count": 0, "head": ""}
     assert list(target.log.iter_records()) == []
+
+
+def test_receipt_root_arrays_cannot_be_replaced_by_objects() -> None:
+    import json
+
+    from popperpad.core.result import Reject
+    from popperpad.core.verifier_receipts import parse_verifier_receipt_object
+
+    objects, _, _ = _truth_objects()
+    receipt, = (obj for payload in objects.values()
+                if (obj := json.loads(payload))["schema"] == "popperpad/verifier-receipt/v1")
+    assert not isinstance(parse_verifier_receipt_object(receipt), Reject)
+    for field in ("input_roots", "output_roots"):
+        wire_form = {**receipt, "statement": dict(receipt["statement"])}
+        wire_form["statement"][field] = dict.fromkeys(receipt["statement"][field])
+        assert isinstance(parse_verifier_receipt_object(wire_form), Reject)
