@@ -1,0 +1,78 @@
+{
+  "format": "zal/app-binding/1",
+  "model_revision": "db4fd1140a516f0762aabac20a7b468919044008c4818193fcb4ca9607a6f328",
+  "observations": [
+    {
+      "name": "available",
+      "kind": "fact",
+      "role": "observation",
+      "source": "server-context",
+      "label": "Available",
+      "unit": "unitless"
+    },
+    {
+      "name": "coverage",
+      "kind": "fact",
+      "role": "observation",
+      "source": "server-context",
+      "label": "Coverage",
+      "unit": "unitless"
+    },
+    {
+      "name": "receipt",
+      "kind": "fact",
+      "role": "observation",
+      "source": "server-context",
+      "label": "Receipt",
+      "unit": "unitless"
+    },
+    {
+      "name": "replayed",
+      "kind": "fact",
+      "role": "observation",
+      "source": "server-context",
+      "label": "Replayed",
+      "unit": "unitless"
+    },
+    {
+      "name": "failure_bits",
+      "kind": "input",
+      "role": "observation",
+      "source": "server-context",
+      "label": "Local verifier failures",
+      "unit": "unitless"
+    }
+  ],
+  "ui": {
+    "title": "Bundle claim status",
+    "action": {
+      "label": "Check",
+      "unit": "unitless"
+    },
+    "control": {
+      "label": "Reader",
+      "unit": "unitless"
+    },
+    "variables": {},
+    "states": {
+      "ready": "Ready"
+    },
+    "events": {
+      "check_claim": {
+        "label": "Check claim",
+        "consequential": false
+      }
+    },
+    "reasons": {
+      "byte_integrity": "Byte integrity",
+      "dependency_missing": "Dependency missing",
+      "forbidden_axiom": "Forbidden axiom",
+      "incomplete_coverage": "Incomplete coverage",
+      "receipt_invalid": "Receipt invalid",
+      "replay_not_performed": "Replay not performed",
+      "result_mismatch": "Result mismatch",
+      "statement_mismatch": "Statement mismatch",
+      "wrapper_mismatch": "Wrapper mismatch"
+    }
+  }
+}

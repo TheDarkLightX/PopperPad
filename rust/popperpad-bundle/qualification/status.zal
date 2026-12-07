@@ -1,0 +1,22 @@
+zal 2;
+machine bundle_status;
+states ready;
+events check_claim;
+# Four direct facts is the pinned ZAL context limit. Input failure_bits encodes
+# the other five independent facts, earlier failures in more significant bits.
+context coverage, receipt, available, replayed;
+input failure_bits in 0..=31;
+initial ready;
+step atomic; frame control_and_variables;
+default reject byte_integrity unchanged;
+rule statement_refusal: ready + check_claim [failure_bits >= 8 & failure_bits < 16] -> reject statement_mismatch unchanged;
+rule wrapper_refusal: ready + check_claim [failure_bits >= 4 & failure_bits < 8] -> reject wrapper_mismatch unchanged;
+rule axiom_refusal: ready + check_claim [failure_bits >= 2 & failure_bits < 4] -> reject forbidden_axiom unchanged;
+rule result_refusal: ready + check_claim [failure_bits == 1] -> reject result_mismatch unchanged;
+rule coverage_refusal: ready + check_claim [failure_bits == 0 & !coverage] -> reject incomplete_coverage unchanged;
+rule receipt_refusal: ready + check_claim [failure_bits == 0 & coverage & !receipt] -> reject receipt_invalid unchanged;
+rule missing_outcome: ready + check_claim [failure_bits == 0 & coverage & receipt & !available] -> reject dependency_missing unchanged;
+rule provisional_outcome: ready + check_claim [failure_bits == 0 & coverage & receipt & available & !replayed] -> reject replay_not_performed unchanged;
+rule exact_outcome: ready + check_claim [failure_bits == 0 & coverage & receipt & available & replayed] -> accept ready;
+require exact_guard: accepted => (failure_bits == 0 & coverage & receipt & available & replayed);
+require exact_progress: (failure_bits == 0 & coverage & receipt & available & replayed) => accepted;
