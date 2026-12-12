@@ -83,6 +83,13 @@ debt and local controls are rechecked during actual work.
   a disposable working directory. The trusted startup code establishes
   resource limits before signaling readiness. Linux uses idle scheduling
   and seccomp. macOS uses reduced priority and the system sandbox.
+  On Linux the memory cap bounds total virtual address space. macOS
+  [rejects limits below existing mappings](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_resource.c#L1560-L1567).
+  The Mac worker reads [Mach task accounting](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/task_info.h#L296-L312),
+  subtracts resident use from the budget and bounds additional virtual
+  mappings by the remainder. It checks peak resident use at startup and
+  after each chunk. Both systems reject an over-budget peak at exit.
+  Sampling cannot guarantee an instantaneous physical memory ceiling.
   Kernel, interpreter, supervisor, local files, service and OS are trusted.
 - On Linux the gate expects at least 2 GiB available memory, full memory
   pressure avg10 at most 0.10 percent, supported core/die readings of 5–53 °C,

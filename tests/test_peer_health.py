@@ -75,3 +75,11 @@ def test_selection_wait_never_picks_after_deadline_or_owner_stop(monkeypatch):
     with pytest.raises(ValueError, match="no longer enabled"):
         worker._pick(clock, clock, 1, None, 0)
     assert clock.now == 3
+
+
+def test_host_diagnostic_returns_a_decision_without_enabling_work(tmp_path):
+    home = tmp_path / "unused"
+    report = cli.execute(Namespace(action="doctor", home=home))
+    assert report["clear"] == (not report["holds"])
+    assert report["runtime"].startswith("sha256:")
+    assert not home.exists()

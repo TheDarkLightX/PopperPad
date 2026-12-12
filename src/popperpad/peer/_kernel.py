@@ -37,6 +37,45 @@ def linux():
         raise RuntimeError("isolation refused")
 
 
+def mac_address_limit(space):
+    """Bound new virtual mappings after charging the interpreter's resident pages."""
+    # MACH_TASK_BASIC_INFO from <mach/task_info.h>. Shared mappings can make
+    # the address space much larger than the child's actual resident footprint.
+    system = ctypes.CDLL(None)
+    word = ctypes.c_uint32
+    task = word.in_dll(system, "mach_task_self_")
+    data = (ctypes.c_uint64 * 6)()
+    count = word(ctypes.sizeof(data) // ctypes.sizeof(word))
+    query = system.task_info
+    query.argtypes = [word, ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(word)]
+    query.restype = ctypes.c_int
+    if query(task, 20, data, ctypes.byref(count)) != 0 or count.value != 12:
+        raise RuntimeError("Mach task accounting unavailable")
+    virtual, resident, peak = data[:3]
+    if not 0 < resident <= virtual or max(resident, peak) >= space:
+        raise RuntimeError("insufficient resident memory budget")
+    return virtual + space - max(resident, peak)
+
+
+def set_limit(name, cap):
+    kind = getattr(resource, name)
+    current, maximum = resource.getrlimit(kind)
+    for prior in (current, maximum):
+        if prior != resource.RLIM_INFINITY:
+            cap = min(cap, prior)
+    try:
+        resource.setrlimit(kind, (cap, cap))
+    except (ValueError, OSError) as exc:
+        raise RuntimeError(f"cannot enforce {name} at {cap}") from exc
+    if resource.getrlimit(kind) != (cap, cap):
+        raise RuntimeError(f"{name} unavailable")
+
+
+def check_resident(space):
+    if sys.platform == "darwin" and not 0 < resource.getrusage(resource.RUSAGE_SELF).ru_maxrss <= space:
+        raise RuntimeError("resident memory budget exceeded")
+
+
 def darwin():
     os.nice(19)
     sandbox = ctypes.CDLL("/usr/lib/libsandbox.dylib")
@@ -51,17 +90,17 @@ def run():
     start, stop, op, target, modulus = json.loads(sys.argv[3])
     if op not in ("equals", "mod-equals", "two-squares"):
         raise ValueError("unsupported calculation")
-    for kind, cap in ((resource.RLIMIT_CORE, 0), (resource.RLIMIT_FSIZE, 0),
-                      (resource.RLIMIT_CPU, cpu), (resource.RLIMIT_AS, space)):
-        resource.setrlimit(kind, (cap, cap))
-        if resource.getrlimit(kind) != (cap, cap):
-            raise RuntimeError("resource limit unavailable")
+    set_limit("RLIMIT_CORE", 0)
+    set_limit("RLIMIT_FSIZE", 0)
+    set_limit("RLIMIT_CPU", cpu)
+    set_limit("RLIMIT_AS", mac_address_limit(space) if sys.platform == "darwin" else space)
     if sys.platform == "linux":
         linux()
     elif sys.platform == "darwin":
         darwin()
     else:
         raise RuntimeError("unsupported host")
+    check_resident(space)
     witness = None
     cursor = start
     os.write(1, b"ready\n")
@@ -79,6 +118,7 @@ def run():
                     break
             elif (n == target if op == "equals" else n % modulus == target) and witness is None:
                 witness = n
+        check_resident(space)
         cursor = end
         done = cursor == stop or (op == "two-squares" and witness is not None)
         message = json.dumps([cursor, done, witness if done else None])
