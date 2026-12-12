@@ -148,7 +148,7 @@ def test_closed_child_handshake_without_a_work_permit(tmp_path):
     child = subprocess.run(
         [sys.executable, "-I", "-S", "-B", "-c", kernel, str(CAPS.cpu_seconds),
          str(CAPS.memory_bytes), '[0, 1, "equals", 0, null]'],
-        close_fds=True, cwd=tmp_path, env={}, input=b"", capture_output=True, timeout=120,
+        close_fds=True, cwd=tmp_path, env={}, input=b"", capture_output=True, timeout=120, check=False,
     )
     assert child.returncode == 0, child.stderr.decode("utf-8", "replace")
     assert child.stdout == b"ready\n"
