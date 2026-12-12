@@ -3,7 +3,7 @@ import pytest
 from test_peer_retry import local
 from test_peer_roundtrip import now, order, serving, submit
 
-from popperpad.authority import Unavailable
+from popperpad.authority import Site, Unavailable
 from popperpad.core.codec import canonical_json_bytes
 from popperpad.peer.client import Refused
 from popperpad.peer.endpoint import Endpoint
@@ -70,3 +70,13 @@ def test_invalid_local_configuration_fails_before_creating_state(tmp_path):
         with pytest.raises(ValueError):
             initialize(unused, **options)
         assert not unused.exists()
+
+
+def test_voter_path_is_literal_and_missing_voter_is_never_recreated(tmp_path):
+    path = tmp_path / "voter #1 ?mode=ro.db"
+    with pytest.raises(Unavailable):
+        Site.open(path, "team", "one")
+    assert not path.exists()
+    site = Site.initialize(path, "team", "one")
+    assert path.is_file()
+    assert Site.open(path, "team", "one") == site

@@ -1,5 +1,6 @@
 """Loopback exercises use generated keys, an injected clock and tiny arithmetic."""
 import json
+import os
 import sys
 import threading
 from contextlib import contextmanager
@@ -58,7 +59,9 @@ def order(peer, key, worker, mode, amount, spec=None):
     return peer.submit(raw)["job"]
 
 
-CAPS = Caps(100, 5, 128 << 20, 1800)
+# Linux wait4 can include the parent's resident pages before exec. The
+# full-suite process is larger than the isolated peer suite (128 MiB in CI).
+CAPS = Caps(100, 5, int(os.getenv("POPPERPAD_TEST_WORKER_MIB", "256")) << 20, 1800)
 
 
 @pytest.mark.skipif(sys.platform not in ("linux", "darwin"), reason="POSIX child")

@@ -15,8 +15,8 @@ def _number(file: Path) -> int:
 
 
 def _linux_memory(info: str, pressure: str) -> tuple[int, int]:
-    free = re.search(r"^MemAvailable:\s+([0-9]+) kB$", info, re.M)
-    full = re.search(r"^full avg10=([0-9]+)\.([0-9]{2}) ", pressure, re.M)
+    free = re.search(r"^MemAvailable:\s+([0-9]+) kB$", info, re.MULTILINE)
+    full = re.search(r"^full avg10=([0-9]+)\.([0-9]{2}) ", pressure, re.MULTILINE)
     if not free or not full:
         raise ValueError("missing memory or pressure reading")
     return int(free[1]) << 10, 100 * int(full[1]) + int(full[2])
@@ -53,7 +53,7 @@ def _mac_memory(memory: str) -> int:
     size = int(re.search(r"page size of (\d+) bytes", memory)[1])
     if size not in (4096, 16384):
         raise ValueError("unknown page size")
-    pages = sum(int(re.search(r"^Pages " + kind + r":\s+([0-9]+)\.$", memory, re.M)[1])
+    pages = sum(int(re.search(r"^Pages " + kind + r":\s+([0-9]+)\.$", memory, re.MULTILINE)[1])
                 for kind in ("free", "inactive"))
     return pages * size
 

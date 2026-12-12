@@ -118,7 +118,7 @@ class Site:
 @contextmanager
 def _connect(path: Path):
     # Contention is a retriable missing vote. It grants no extra time-based authority.
-    db = sqlite3.connect(path.as_uri() + "?mode=rw", timeout=0)
+    db = sqlite3.connect(path.as_uri() + "?mode=rw", timeout=0, uri=True)
     try:
         # EXTRA includes the DELETE-mode directory sync after removing the rollback journal.
         if db.execute("PRAGMA journal_mode = DELETE").fetchone() != ("delete",):

@@ -99,5 +99,8 @@ def execute(source: bytes, problem: Problem, caps: Caps, home: Path, deadline: f
         answer, usage = _execute(proc, problem, deadline, allowed, progress)
     if (not 0 < usage["peak_rss_bytes"] <= caps.memory_bytes
             or not 0 <= usage["cpu_us"] <= caps.cpu_seconds * 1_000_000):
-        raise ValueError("resource envelope exceeded")
+        raise ValueError(
+            f"resource envelope exceeded (peak RSS {usage['peak_rss_bytes']}/{caps.memory_bytes} bytes, "
+            f"CPU {usage['cpu_us']}/{caps.cpu_seconds * 1_000_000} us)"
+        )
     return answer, usage
