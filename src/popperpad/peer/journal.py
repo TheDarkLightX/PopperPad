@@ -27,6 +27,7 @@ from ..core.peer_exchange import (
     running,
     select_order,
     step,
+    transition_ref,
 )
 from ..core.result import Reject
 from ..core.values import thaw_json
@@ -39,6 +40,7 @@ class _Rejected(ValueError):
 @dataclass
 class _Book(_Prefix):
     owner: str = field(kw_only=True)
+    upgraded: bool = False
     members: dict[str, Member] = field(default_factory=dict)
     orders: dict[str, Deal] = field(default_factory=dict)
     lines: dict[tuple[str, str], Line] = field(default_factory=dict)
@@ -59,12 +61,14 @@ class _Book(_Prefix):
                     self.member(buyer), self.member(cmd.person), self.credits.get(cmd.actor, 0),
                     self.credits.get(buyer, 0), line, deal, self.owner, self.credits.get(cmd.person, 0))
 
-    def apply(self, cmd: Command, now: int) -> dict:
+    def apply(self, cmd: Command, now: int, *, replay_v1: bool = False) -> tuple[dict, str]:
         if uint(now) < self.time:
             raise ValueError("clock regressed")
-        plan = step(self.project(cmd, now), cmd)
+        view = self.project(cmd, now)
+        plan = step(view, cmd, replay_v1=replay_v1)
         if isinstance(plan, Reject):
             raise _Rejected(plan.code)
+        effect = transition_ref(view, cmd, plan)
         patch = plan.next_state
         for change in plan.effects:
             if self.credits.get(change.principal, 0) != change.before:
@@ -82,8 +86,9 @@ class _Book(_Prefix):
                 self.active[cmd.job] = patch.deal.terms.topic
             else:
                 self.active.pop(cmd.job, None)
+        self.upgraded |= not replay_v1
         self.time = now
-        return thaw_json(plan.receipt)
+        return thaw_json(plan.receipt), effect
 
 
 class PeerJournal(Authority):
@@ -111,17 +116,32 @@ class PeerJournal(Authority):
         raise ValueError("peer profile requires a signed command")
 
     def _replay(self, prefix: _Book, entry: dict) -> None:
+        if type(entry["epoch"]) is not int or type(entry["payload"]) is not dict:
+            raise ValueError("invalid peer journal framing")
         if entry["kind"] == "fence":
+            if entry["intent"] is not None or entry["request"] is not None or entry["payload"].keys() != {"binding"}:
+                raise ValueError("invalid writer fence")
+            reference(entry["payload"]["binding"])
             super()._replay(prefix, entry)
             return
         data = entry["payload"]
-        if entry["kind"] != "peer" or data.keys() != {"command", "now", "receipt"}:
+        # The first published checkpoint used a receipt-only prefix. Preserve
+        # its role-generation semantics. No new entry may revert the upgrade.
+        legacy = entry["kind"] == "peer" and not prefix.upgraded
+        fields = {"command", "now", "receipt"}
+        if not legacy:
+            if entry["kind"] != "peer/2":
+                raise ValueError("different journal profile")
+            fields.add("transition")
+        if data.keys() != fields:
             raise ValueError("different journal profile")
         cmd = authenticate(canonical_json_bytes(data["command"]), self.issuer)
         if (cmd.intent != entry["intent"] or cmd.binding != entry["request"]
                 or cmd.intent in prefix.intents):
             raise ValueError("invalid command binding")
-        value = prefix.apply(cmd, data["now"])
+        value, effect = prefix.apply(cmd, data["now"], replay_v1=legacy)
+        if not legacy and effect != data["transition"]:
+            raise ValueError("transition disagrees with replay")
         if canonical_json_bytes(value) != canonical_json_bytes(data["receipt"]):
             raise ValueError("receipt disagrees with replay")
         self._index(prefix, cmd, entry)
@@ -157,12 +177,12 @@ class PeerJournal(Authority):
                 self._projection = (ballot.slot, book)
                 return Receipt(book.head, thaw_json(account(book.project(cmd, now), cmd)))
             try:
-                value = book.apply(cmd, now)
+                value, effect = book.apply(cmd, now)
             except _Rejected:
                 self._projection = (ballot.slot, book)
                 raise
-            data = {"command": decode(cmd.raw), "now": now, "receipt": value}
-            entry = self._entry(book, "peer", data, intent=cmd.intent, request=cmd.binding)
+            data = {"command": decode(cmd.raw), "now": now, "receipt": value, "transition": effect}
+            entry = self._entry(book, "peer/2", data, intent=cmd.intent, request=cmd.binding)
             self._store(ballot, entry)
             self._remember(ballot.slot, canonical_json_bytes(entry))
             self._index(book, cmd, entry)
@@ -187,6 +207,17 @@ class PeerJournal(Authority):
 
     def lookup(self, name: str) -> tuple[str, ...]:
         return tuple(terms.order.job for terms in self._available(name))
+
+    def offers(self, name: str, jobs: list[str]) -> list[dict]:
+        if type(jobs) is not list or not 1 <= len(jobs) <= 6:
+            raise ValueError("offer batch size")
+        keys = tuple(reference(job) for job in jobs)
+        if len(set(keys)) != len(keys):
+            raise ValueError("duplicate job")
+        available = {t.order.job: t.order for t in self._available(name)}
+        if any(job not in available for job in keys):
+            raise ValueError("offers changed, refresh the plan")
+        return [decode(available[job].raw) for job in keys]
 
     def select(self, selector: Selection) -> Command | None:
         return select_order(selector, self._available(selector.topic))

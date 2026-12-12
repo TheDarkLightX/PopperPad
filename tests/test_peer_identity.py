@@ -47,7 +47,6 @@ def test_disk_pins_owner_supply_and_disallows_service_key_reuse(tmp_path):
     owner = initialize(tmp_path / "actor", client_only=True)
     service = tmp_path / "service"
     initialize(service, 3, owner=owner)
-    Endpoint(service, clock=now)
     path = service / "identity.json"
     config = identity(service)
     with pytest.raises(ValueError, match="invalid service"):

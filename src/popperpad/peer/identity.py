@@ -101,6 +101,9 @@ def initialize(home: Path, credits: int = 0, *, owner: str | None = None, client
     config = {"profile": profile, "owner": owner, "issuer": who,
               "incarnation": incarnation, "credits": credits}
     create(home / "identity.json", canonical_json_bytes(config))
+    if who is not None:
+        # Bind the original voter to the selected owner and supply before disclosing the link.
+        journal(home, lambda: 0).state()
     return owner
 
 

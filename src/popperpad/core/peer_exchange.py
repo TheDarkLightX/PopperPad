@@ -419,13 +419,16 @@ def _finish(v: View, cmd: Command, deal: Deal, lease: Lease) -> Decision:
                mode=terms.mode, amount=terms.amount)
 
 
-def _step(v: View, cmd: Command) -> Decision:
+def _step(v: View, cmd: Command, *, replay_v1: bool = False) -> Decision:
     if not cmd.issued <= v.now < cmd.expires:
         return Reject("stale_command")
     if cmd.action == "role":
         if cmd.actor != v.owner or cmd.person in (cmd.issuer, v.owner):
             return Reject("owner_required")
-        member = Member(cmd.body()["role"], v.person.generation + 1)
+        role = cmd.body()["role"]
+        if not replay_v1 and v.person.role == role:
+            return _ok(Patch(), person=cmd.person, role=role)
+        member = Member(role, v.person.generation + 1)
         return _ok(Patch(member=(cmd.person, member)), person=cmd.person, role=member.role)
     if cmd.action == "allocate":
         if cmd.actor != v.owner:
@@ -470,9 +473,35 @@ def _step(v: View, cmd: Command) -> Decision:
     return Reject("wrong_phase")
 
 
-def step(view: View, command: Command) -> Decision:
+def step(view: View, command: Command, *, replay_v1: bool = False) -> Decision:
     """Apply an authenticated command to the exact issuer snapshot or reject without effects."""
     try:
-        return _step(view, command)
+        return _step(view, command, replay_v1=replay_v1)
     except (ValueError, TypeError, KeyError, OverflowError):
         return Reject("invalid_evidence")
+
+
+def transition_ref(v: View, cmd: Command, plan: Accept[Patch, Balance, FrozenDict[JsonValue]]) -> str:
+    """Commit the exact write set. Command and predecessor identify its read snapshot."""
+    patch = plan.next_state
+    member = line = job = None
+    if patch.member is not None:
+        who, membership = patch.member
+        member = (who, membership.role, membership.generation)
+    if patch.line is not None:
+        a, b, pair = patch.line
+        line = (min(a, b), max(a, b), pair.net, pair.pending)
+    if patch.deal is not None:
+        deal, lease = patch.deal, patch.deal.lease
+        grant = None if lease is None else (
+            lease.attempt, lease.worker, lease.expires, lease.epoch, lease.generation,
+            lease.started, lease.limit, lease.consent,
+        )
+        job = (deal.terms.order.binding, deal.generation, deal.phase, grant,
+               None if deal.answer is None else sha256_bytes(deal.answer))
+    return canonical_hash("peer-transition/1", {
+        "predecessor": v.head, "epoch": v.epoch, "now": v.now, "command": cmd.binding,
+        "member": member, "line": line, "job": job,
+        "balances": tuple((entry.principal, entry.before, entry.after) for entry in plan.effects),
+        "receipt": plan.receipt,
+    })

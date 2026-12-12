@@ -296,3 +296,61 @@ def test_directed_barter_can_be_declined_without_debt(team):
     reverse = t.send(t.a, "post", record=science(t.a, t.issuer, spec),
                      mode="barter", amount=4, worker=principal(t.owner), topic="math")
     assert reverse["phase"] == "open"
+
+
+def test_replay_rechecks_write_set_even_when_visible_receipt_is_unchanged(team):
+    t = team
+    t.member(t.a)
+    t.post()
+    entries = t.book._chosen
+    for field, expected in (("transition", "transition disagrees"), ("receipt", "receipt disagrees")):
+        cold = t.book._origin()
+        for raw in entries[:-1]:
+            t.book._replay(cold, t.book._checked_entry(cold, raw))
+        entry = decode(entries[-1])
+        if field == "receipt":
+            entry["payload"][field]["phase"] = "cancelled"
+        else:
+            entry["payload"][field] = sha256_bytes(b"different write set")
+        with pytest.raises(ValueError, match=expected):
+            t.book._replay(cold, t.book._checked_entry(cold, canonical_json_bytes(entry)))
+
+
+def test_repeating_identical_role_keeps_the_running_grant_current(team):
+    t = team
+    t.member(t.a)
+    ref = t.claim(t.post(), t.a)
+    t.send(t.a, "start", **ref)
+    t.member(t.a)
+    assert t.book.current(**ref)
+
+
+def test_receipt_only_prefix_replays_old_role_generations_without_downgrade(team):
+    t = team
+    t.member(t.a)
+    t.member(t.a)
+    t.post()
+    entries = list(map(decode, t.book._chosen))
+    book = t.book._origin()
+
+    def replay(entry):
+        entry["previous"] = book.head
+        t.book._replay(book, t.book._checked_entry(book, canonical_json_bytes(entry)))
+
+    replay(entries[0])
+    for entry in entries[1:3]:
+        entry["kind"] = "peer"
+        del entry["payload"]["transition"]
+        replay(entry)
+    assert book.member(principal(t.a)).generation == 2
+    assert not book.upgraded
+    from popperpad.core.peer_exchange import authenticate, step, transition_ref
+
+    post = entries[3]
+    cmd = authenticate(canonical_json_bytes(post["payload"]["command"]), t.issuer)
+    view = book.project(cmd, t.now)
+    post["payload"]["transition"] = transition_ref(view, cmd, step(view, cmd))
+    replay(post)
+    assert book.upgraded
+    with pytest.raises(ValueError, match="different journal profile"):
+        replay(entries[1])
