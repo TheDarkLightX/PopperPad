@@ -1,0 +1,31 @@
+zal 2;
+# One flat-price order. Accepted events are NEW journal effects, excluding cached replies.
+# authorized = all role and signature checks. bound includes the exact attempt and subject.
+# live includes the applicable validity windows and issuer/role generations.
+# exact = independent positive verification. Arithmetic is in PeerExchange.lean.
+machine peer_order;
+states empty, listed, leased, running, paid, refunded;
+events reserve, claim, start, release, finish, lapse, refund, redeliver;
+context authorized, bound, live, exact;
+initial empty;
+step atomic; frame control_and_variables;
+default reject no_change unchanged;
+rule fund: empty + reserve [authorized & bound & live] -> accept listed;
+rule grant: listed + claim [authorized & bound & live] -> accept leased;
+rule begin: leased + start [authorized & bound & live] -> accept running;
+rule withdraw: leased + release [authorized & bound & live] -> accept listed;
+rule stop: running + release [authorized & bound & live] -> accept listed;
+# Lapse is the observation of expiry or a fence. The next claim requires new consent.
+rule lapse_unused: leased + lapse [!live] -> accept listed;
+rule lapse_used: running + lapse [!live] -> accept listed;
+rule settle: running + finish [authorized & bound & live & exact] -> accept paid;
+# Permissions for closure include an owner/publisher cancellation or proven expiry.
+rule close: listed + refund [authorized & bound] -> accept refunded;
+property authority: never(accepted & !(event == lapse) & (!authorized | !bound));
+property one_use: never(accepted & (state == paid | state == refunded | event == redeliver));
+property exact_result: never(accepted & event == finish & (!(state == running) | !exact | !live));
+property available_refund: never(accepted & event == refund & !(state == listed));
+property no_live_lapse: never(accepted & event == lapse & live);
+property no_second_start: never(accepted & event == start & !(state == leased));
+property completion_possible: never(state == running & event == finish & authorized & bound & live & exact & !accepted);
+property progress: never(!accepted & authorized & bound & ((state == listed & event == refund) | (live & ((state == empty & event == reserve) | (state == listed & event == claim) | (state == leased & event == start)))));

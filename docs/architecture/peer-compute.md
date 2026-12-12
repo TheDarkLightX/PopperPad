@@ -1,0 +1,134 @@
+# Peer compute boundaries
+
+The [operator guide](../peer-compute.md) covers enrollment, work, receipts
+and recovery. This profile is experimental and opt-in. No public enrollment,
+billing service, general-purpose remote recipes or background worker is provided.
+
+## What decides
+
+| Decision | Pure code | Shell responsibility |
+| --- | --- | --- |
+| What was signed | `core/peer_codec.py`, `core/rank.py` | Bound frames and pin the issuer's Ed25519 key before sending application bytes over TLS 1.3. |
+| Is a result exact | `core/peer_reader.py`, `core/rank.py` | Load content by hash, export or quarantine the checked record. A separate Rust reader checks the same two profiles. |
+| Is the transition allowed | `core/peer_exchange.py` | Acquire the coherent prefix and issuer time, persist one command, its receipt and a digest of its precise write set. |
+| Which jobs could fit | `core/peer_plan.py` | Supply signed offers and local capacities. The plan has no execution or accounting authority. |
+| May another chunk run | `core/peer_control.py` | Read local controls, sensors, time and current grant, then pass one permit on an anonymous pipe. |
+| What did an issuer acknowledge | `core/peer_receipt.py` | Save the exact bytes before delivery and persist the signed reply bound to a fresh challenge. |
+
+A published order includes a signed problem, a price, a mode and any named
+worker. Its job ID commits to the complete signed publication. The actor
+signs a claim with local caps. A lease binds a specific consent digest, worker,
+attempt, writer epoch and role generation. A separate start is required.
+Release, cancellation, expiry and completion recheck applicable preconditions.
+The issuer verifies the answer before atomically updating the job and accounts.
+A repeated identical command returns its earlier receipt. A signed nonce cannot
+be reused for a different payload. Retry with the original issuer after a
+timeout. Treat unconfirmed replies as ambiguous.
+
+Each issuer owns a fixed initial credit supply. For credit jobs the invariant is
+available balances plus outstanding escrow equals initial supply. A team
+allocation moves existing owner credits. Gifts leave balances unchanged.
+Barter has one signed net position and at most one pending order per pair,
+with a worker-chosen upper bound on new exposure. Accounting trusts the issuer
+and its original storage. Mathematical verification is separately repeatable.
+The publisher can verify a correct result without knowing how much CPU was
+used. A solution earns a flat price. This mechanism cannot prove physical
+effort, unique human identity or payment outside the issuer.
+
+## Cost and recovery
+
+The authority projection tracks balances, members, pairs, active jobs, intents
+and completed answers. A serialized warm operation moves the last projection
+out of the cache, rechecks the next ballot and replays only the additional
+chosen slots. A failed write discards the speculative state. A new process
+reconstructs from the original voters. Entries from the initial receipt-only
+format retain their historical role behavior. After the first version 2
+command, recovery requires version 2 entries with the transition commitment.
+Use the upgraded reader going forward. The original authority profile remains
+separate. Cold replay and storage grow with history. There is no compaction.
+
+The CLI runs one voter per issuer. The underlying authority supports a fixed
+2f+1 set with majority acceptance. Tests with three local stores cover a
+missing voter, restarts and stale writers. This does not measure geographically
+distributed failover or tolerate dishonest voters. Keep independent recent
+heads to detect missing acknowledged history. Without a retained head an
+operator may be unable to detect restoration of an old disk. Separate teams
+can run separate issuers. Mirrors replicate checked content only.
+
+A live set contains at most 512 orders. Topic queries scan the live set.
+The planner batches up to six signed publications per request. It uses at most
+64 devices and one step ceiling per device. Each eligible targeted job has
+a single neighbor. Assigning one such job to that neighbor can always replace
+a shared job without decreasing the number assigned. Remaining device
+neighborhoods are nested by capacity. Sweep devices by increasing capacity,
+taking the earliest expiry available, breaking ties by job ID.
+
+For the certificate, let T be the largest step capacity of an unmatched device,
+or zero when all are matched. Select all devices with dedicated jobs, all
+other devices above T, and all shared jobs requiring at most T steps.
+When the sweep left the last unmatched device, it had already exhausted
+those shared jobs. Each selected vertex therefore accounts for one distinct
+assignment. The independent checker visits every possible device-job edge,
+verifies coverage and a feasible matching of the same size. This certifies
+maximum cardinality on the supplied snapshot. It does not optimize time,
+price or fairness. Construction takes O((D+J) log(D+J)) time and O(D+J)
+space. Direct checking costs O(DJ) time. Contention, expiry, membership,
+debt and local controls are rechecked during actual work.
+
+## Limits and trust
+
+- Only public integer data enters the local numeric program. The supervisor
+  hashes its own installed source and runs those bytes using an isolated
+  Python interpreter with closed extra descriptors, an empty environment and
+  a disposable working directory. The trusted startup code establishes
+  resource limits before signaling readiness. Linux uses idle scheduling
+  and seccomp. macOS uses reduced priority and the system sandbox.
+  Kernel, interpreter, supervisor, local files, service and OS are trusted.
+- On Linux the gate expects at least 2 GiB available memory, full memory
+  pressure avg10 at most 0.10 percent, supported core/die readings of 5–53 °C,
+  and auxiliary readings of 5–80 °C. macOS uses nominal thermal state and
+  at least 2 GiB of free plus inactive pages. Both check external power
+  for laptops. Thresholds are conservative application policy with no
+  hardware safety guarantee. Local holds require two clear samples before
+  resuming. There is no keyboard-idle detector.
+- The child needs a new permit for each chunk of at most 16,384 candidates.
+  Polling is cooperative. A pause does not retract an issued chunk.
+  A liveness response must be fresh and a stopped or unreachable issuer
+  cannot authorize continued work. The parent supervises time, reads
+  child CPU and peak RSS through exit and checks the returned evidence.
+  The network cap counts canonical application payloads, excluding TLS,
+  transport overhead and other applications. An interrupted exchange can
+  consume the entire reserved share. A signed completion in flight may
+  already have settled when connectivity is lost.
+- The server limits requests to 65,536 bytes and uses a bounded connection
+  pool. IP literals, pinned keys, explicit referrals and local CIDR policy
+  limit routing. A trusted network boundary is still required. Protect keys
+  with OS permissions and isolate accounts. Compromised issuers, denial of
+  service, key rotation, route availability and hardware attestation are
+  outside this profile.
+
+## Reproduce on a healthy host
+
+Use the same checkout for Python and Rust. The native reader requires Rust
+1.87 or later. Run in an isolated development environment on Linux.
+
+```sh
+python -m pip install -e '.[dev]'
+export CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1
+cargo test --locked --manifest-path rust/popperpad-bundle/Cargo.toml --all-targets
+cargo build --locked --manifest-path rust/popperpad-bundle/Cargo.toml --bin popperpad-bundle
+export POPPERPAD_BUNDLE_BIN="$PWD/rust/popperpad-bundle/target/debug/popperpad-bundle"
+python -m pytest -q -ra tests
+```
+
+With an export from the guide, run
+`"$POPPERPAD_BUNDLE_BIN" check-dir checked-answer/bundle checked-answer/options.json`
+and compare the returned bundle root with the separately retained citation.
+
+The tests use fresh temporary keys, loopback sockets, small numeric problems
+and injected sensor samples. They include replay, budget and role changes,
+charge and refund, alternate holder, wrong answer and interrupted delivery.
+The planner tests compare against enumeration. `lean -j 1 formal/PeerExchange.lean`
+checks an abstract accounting model with Lean 4.30. `formal/PeerOrder.zal`
+models finite control observations on one order. The models do not establish
+a refinement proof of the deployed Python, Rust, platform or transport stack.

@@ -53,6 +53,14 @@ The core discipline is local-first and append-only. Users can keep private pads,
 mirror public pads, or import remote evidence while applying their own trust
 policy.
 
+## Share compute with trusted peers
+
+[Set up a requester, worker and team ledger](docs/peer-compute.md) to
+send a bounded math job to a second device, offer team credits or exchange
+return favors. Run `popperpad peer doctor` to inspect local worker holds.
+Participation is opt-in. Keep this experimental service on a trusted network.
+Published problems and results are readable by anyone who can reach it.
+
 ## Decentralization and falsification markets
 
 PopperPad can grow from a local scientific-memory tool into decentralized

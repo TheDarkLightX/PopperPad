@@ -215,12 +215,17 @@ fn squares_requires_exactly_one_bound_positive_witness() {
     assert_eq!(check(vec![offer(json!([1, 8]))]), Status::Exact);
     assert_eq!(check(vec![]), Status::Refused);
     assert_eq!(check(vec![good.clone(), good.clone()]), Status::Refused);
+    // Floats cannot pass the canonical encoder. Exercise the reader separately
+    // with an already-constructed value and an otherwise valid envelope.
+    let mut fractional = good.clone();
+    fractional["output"]["witness"] = json!([4.0, 7]);
+    assert!(canonical_json_bytes(&fractional).is_err());
+    assert_eq!(check(vec![fractional]), Status::Refused);
     for malformed in [
         json!(null),
         json!([4, 6]),
         json!([7, 4]),
         json!([true, 8]),
-        json!([4.0, 7]),
         json!([4, 7, 0]),
         json!([0, u64::MAX]),
     ] {
