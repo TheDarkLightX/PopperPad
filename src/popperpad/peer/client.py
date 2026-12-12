@@ -134,8 +134,53 @@ class Client:
             raise ValueError("unexpected bundle")
         return Order(inspect_order(cmd), phase, root)
 
+    def catalog(self, name: str) -> tuple[Terms, ...]:
+        """Only signed orders at one issuer. Fail if a requested job disappeared."""
+        jobs, _ = self.lookup(name)
+        offers = []
+        for start in range(0, len(jobs), 6):
+            batch = jobs[start:start + 6]
+            reply = self.call("offers", topic=name, jobs=list(batch))
+            _keys(reply, {"orders"}, "orders")
+            records = reply["orders"]
+            if type(records) is not list or len(records) != len(batch):
+                raise ValueError("changed job list")
+            for job, record in zip(batch, records):
+                cmd = authenticate(canonical_json_bytes(record), self.address.key)
+                if cmd.binding != job:
+                    raise ValueError("substituted order")
+                terms = inspect_order(cmd)
+                if terms.topic != name:
+                    raise ValueError("substituted topic")
+                offers.append(terms)
+        return tuple(offers)
+
+    def fallback(self, root: str, alternatives: tuple[Address, ...]) -> tuple[Bundle, Address]:
+        """Only an explicit operator pin may supply a replacement. Share one budget."""
+        reference(root)
+        peers = (self.address, *alternatives)
+        if len(peers) > 4 or len(set(peers)) != len(peers):
+            raise ValueError("provide one to four distinct links")
+        for i, address in enumerate(peers):
+            req = packet(address.key, secrets.token_hex(32), "bundle", {"root": root})
+            try:
+                reply = self._exchange.bounded_call(
+                    address.key, req, wire=Wire(address, self.timeout),
+                    maximum=min(MAX_FRAME + 512, self.remaining // (len(peers) - i)),
+                )
+                return Bundle.checked(root, reply_value(req, reply)), address
+            except (OSError, ValueError, TypeError, KeyError):
+                continue
+        raise ValueError("no listed holder supplied the checked bundle within budget")
+
     def fetch(self, root: str, *, reverse: bool = False) -> Bundle:
         reference(root)
+        if not reverse:
+            try:
+                return Bundle.checked(root, self.call("bundle", root=root))
+            except Refused as error:
+                if str(error) != "unknown operation":
+                    raise
         names = reversed(PARTS) if reverse else PARTS
         parts = {name: self.call("fetch", root=root, part=name) for name in names}
         return Bundle.checked(root, parts)

@@ -88,7 +88,13 @@ def _pick(client: Client, controls: Controls, serial: int, selector: Selection, 
     while True:
         if controls.read() != ("enabled", serial):
             raise ValueError("worker no longer enabled")
+        if wait_seconds and time.monotonic() >= end:
+            raise ValueError("no eligible order")
         terms = client.match(selector)
+        if controls.read() != ("enabled", serial):
+            raise ValueError("worker no longer enabled")
+        if wait_seconds and time.monotonic() >= end:
+            raise ValueError("no eligible order")
         if terms is not None:
             return terms
         if time.monotonic() >= end:
@@ -135,6 +141,8 @@ def work(client: Client, home: Path, job: str | None, caps: Caps, *, mode: str, 
                 raise ValueError("worker held by owner or local sensors")
             if not gate.permitted:
                 time.sleep(POLL)
+        if controls.read() != ("enabled", serial):
+            raise ValueError("worker no longer enabled")
         claim = client.prepare(key, "claim", {"job": job, "mode": mode, "amount": terms.amount,
                                               "limit": uint(limit), "caps": asdict(caps)})
         saved = home / "requests"

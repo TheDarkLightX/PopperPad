@@ -7,56 +7,63 @@ import subprocess
 import sys
 from pathlib import Path
 
+from ..core.peer_control import Readings
+
 
 def _number(file: Path) -> int:
     return int(file.read_text(encoding="ascii").strip())
 
 
-def _linux() -> bool:
-    free = next(line for line in Path("/proc/meminfo").read_text().splitlines()
-                if line.startswith("MemAvailable:"))
-    pressure = Path("/proc/pressure/memory").read_text().splitlines()[1]
-    if int(free.split()[1]) < 2 * 1024 * 1024 or float(pressure.split()[1][6:]) > 0.1:
-        return False
-    sensors = []
+def _linux_memory(info: str, pressure: str) -> tuple[int, int]:
+    free = re.search(r"^MemAvailable:\s+([0-9]+) kB$", info, re.M)
+    full = re.search(r"^full avg10=([0-9]+)\.([0-9]{2}) ", pressure, re.M)
+    if not free or not full:
+        raise ValueError("missing memory or pressure reading")
+    return int(free[1]) << 10, 100 * int(full[1]) + int(full[2])
+
+
+def _linux() -> Readings:
+    memory, pressure = _linux_memory(Path("/proc/meminfo").read_text(),
+                                     Path("/proc/pressure/memory").read_text())
+    cores, auxiliary = [], []
     for path in Path("/sys/class/hwmon").glob("hwmon*"):
         if (path / "name").read_text().strip() not in ("k10temp", "coretemp", "zenpower"):
             continue
-        labels = list(path.glob("temp*_label"))
-        if not labels:
-            return False
-        for label in labels:
+        before = len(cores)
+        for label in path.glob("temp*_label"):
             name = label.read_text().strip()
             value = _number(label.with_name(label.name.replace("label", "input")))
-            if name == "Tctl":
-                if not 5000 <= value <= 80000:
-                    return False
-            elif name == "Tdie" or name.startswith(("Core ", "Package id ")):
-                sensors.append(value)
-    if not sensors or not all(5000 <= value <= 53000 for value in sensors):
-        return False
-    power = Path("/sys/class/power_supply")
-    if not power.is_dir():
-        return False
-    supplies = [(p, (p / "type").read_text().strip()) for p in power.iterdir()]
+            if name == "Tdie" or name.startswith(("Core ", "Package id ")):
+                cores.append(value)
+            elif name == "Tctl" or name.startswith("Tccd"):
+                auxiliary.append(value)
+        if len(cores) == before:
+            raise ValueError("missing CPU sensor")
+    supplies = [(p, (p / "type").read_text().strip())
+                for p in Path("/sys/class/power_supply").iterdir()]
     batteries = [p for p, kind in supplies if kind == "Battery"]
-    if any((p / "status").read_text().strip() not in ("Full", "Charging") for p in batteries):
-        return False
-    return not batteries or any(_number(p / "online") == 1 for p, kind in supplies if kind == "Mains")
+    plugged = not batteries or (
+        all((p / "status").read_text().strip() in ("Full", "Charging") for p in batteries)
+        and any(_number(p / "online") == 1 for p, kind in supplies if kind == "Mains")
+    )
+    return Readings("linux", memory, plugged, tuple(cores), tuple(auxiliary), pressure)
 
 
-def _darwin() -> bool:
+def _mac_memory(memory: str) -> int:
+    size = int(re.search(r"page size of (\d+) bytes", memory)[1])
+    if size not in (4096, 16384):
+        raise ValueError("unknown page size")
+    pages = sum(int(re.search(r"^Pages " + kind + r":\s+([0-9]+)\.$", memory, re.M)[1])
+                for kind in ("free", "inactive"))
+    return pages * size
+
+
+def _darwin() -> Readings:
     def read(cmd: list[str]) -> str:
         return subprocess.check_output(cmd, timeout=2, text=True, env={"LC_ALL": "C"})
 
-    if "AC Power" not in read(["/usr/bin/pmset", "-g", "batt"]).splitlines()[0]:
-        return False
-    memory = read(["/usr/bin/vm_stat"])
-    page_size = int(re.search(r"page size of (\d+) bytes", memory).group(1))
-    pages = sum(int(re.search(r"Pages " + kind + r":\s+(\d+)", memory).group(1))
-                for kind in ("free", "inactive"))
-    if pages * page_size < 2 << 30:
-        return False
+    plugged = "'AC Power'" in read(["/usr/bin/pmset", "-g", "batt"]).splitlines()[0]
+    memory = _mac_memory(read(["/usr/bin/vm_stat"]))
     # Query NSProcessInfo.thermalState via the local Objective-C runtime.
     ctypes.CDLL("/System/Library/Frameworks/Foundation.framework/Foundation")
     objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
@@ -70,17 +77,21 @@ def _darwin() -> bool:
     cls = objc.objc_getClass(b"NSProcessInfo")
     info = send(cls, objc.sel_registerName(b"processInfo"))
     if not info:
-        return False
+        raise ValueError("process info unavailable")
     send.restype = ctypes.c_long
-    return send(info, objc.sel_registerName(b"thermalState")) == 0
+    return Readings("darwin", memory, plugged, thermal_state=send(info, objc.sel_registerName(b"thermalState")))
 
 
-def clear() -> bool | None:
+def holds() -> tuple[str, ...]:
     try:
         if sys.platform == "linux":
-            return _linux()
+            return _linux().holds()
         if sys.platform == "darwin":
-            return _darwin()
-    except (OSError, AttributeError, IndexError, StopIteration, ValueError, subprocess.SubprocessError):
-        return None
-    return None
+            return _darwin().holds()
+    except (OSError, AttributeError, IndexError, TypeError, ValueError, subprocess.SubprocessError):
+        return ("sensor_unavailable",)
+    return ("unsupported_platform",)
+
+
+def clear() -> bool:
+    return not holds()

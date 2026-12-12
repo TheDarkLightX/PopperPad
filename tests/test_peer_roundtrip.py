@@ -100,6 +100,12 @@ def test_first_trip_discovery_outbound_work_and_cold_reopen(tmp_path):
     with serving(mirror) as other:
         # The original holder and directory are down. No key, CAS or prior response is passed.
         reopened = client(other.address).fetch(verified.citation.bundle, reverse=True)
+        disconnected = client(source_link)
+        budget = disconnected.remaining
+        copy, holder = disconnected.fallback(verified.citation.bundle, (other.address,))
+        assert copy == verified and holder == other.address and 0 < disconnected.remaining < budget
+        with pytest.raises(ValueError, match="distinct"):
+            disconnected.fallback(verified.citation.bundle, (source_link,))
         assert reopened == verified == cached(mirror, verified.citation.bundle)
         reopened.export(tmp_path / "export")
         assert json.loads((tmp_path / "export/options.json").read_bytes())["offers"] == {

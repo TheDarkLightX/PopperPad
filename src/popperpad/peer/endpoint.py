@@ -83,6 +83,12 @@ class Endpoint:
                 except (FileNotFoundError, ValueError):
                     bundle.mirror(self.home)
             return {"order": decode(deal.terms.order.raw), "phase": deal.phase, "bundle": root}
+        if op == "offers":
+            _keys(args, {"topic", "jobs"}, "offers")
+            return {"orders": self.book.offers(args["topic"], args["jobs"])}
+        if op == "bundle":
+            _keys(args, {"root"}, "bundle")
+            return cached(self.home, args["root"]).parts()
         if op == "fetch":
             _keys(args, {"root", "part"}, "fetch")
             if args["part"] not in PARTS:

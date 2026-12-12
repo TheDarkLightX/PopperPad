@@ -11,12 +11,14 @@ from pathlib import Path
 from ..authority import Unavailable
 from ..core.peer_codec import decode, reference, uint
 from ..core.peer_exchange import MODES, Caps, Selection
+from ..core.peer_plan import MAX_DEVICES, allocate_slots, inputs
 from ..core.peer_receipt import check_ack
 from ..science import principal
 from .archive import archive, reopen
 from .client import Client, Unconfirmed, discover, runtime_id, science
 from .content import Bundle
 from .endpoint import Endpoint
+from .health import holds
 from .identity import (
     create,
     exclusive,
@@ -42,6 +44,7 @@ def configure(parser: argparse.ArgumentParser):
             sub.add_argument(field)
         return sub
 
+    cmd("doctor", "Report local sensor holds and kernel ID without enabling work")
     init = cmd("init", "Create a local peer and a private team ledger")
     profiles = init.add_mutually_exclusive_group()
     profiles.add_argument("--client-only", action="store_true", help="No TLS key, server, or voter")
@@ -89,6 +92,13 @@ def configure(parser: argparse.ArgumentParser):
     verify = cmd("check-receipt", "Verify an exported acknowledgement against both pins", "file")
     verify.add_argument("--issuer", required=True)
     verify.add_argument("--request", required=True)
+    plan = cmd("plan", "Preview a maximum matching without leasing work", "peer", "topic")
+    plan.add_argument("--publisher", required=True)
+    plan.add_argument("--kind", required=True, choices=("rank", "squares"))
+    plan.add_argument("--mode", required=True, choices=MODES)
+    plan.add_argument("--minimum", required=True, type=int)
+    plan.add_argument("--device", nargs=2, action="append", required=True, metavar=("KEY", "STEPS"))
+    plan.add_argument("--network-kib", type=int, default=8192)
     take = cmd("take", "Pick one matching job from a pinned publisher", "peer", "topic")
     take.add_argument("--publisher", required=True, help="Only consider jobs signed by this key")
     take.add_argument("--kind", required=True, choices=("rank", "squares"))
@@ -110,6 +120,9 @@ def configure(parser: argparse.ArgumentParser):
         ("mirror", "root", "Explicitly copy a checked bundle for serving here"),
     ):
         reader = cmd(name, help_text, "peer", field)
+        if name == "open":
+            reader.add_argument("--also", action="append", default=[], help="Another pinned holder, up to three")
+            reader.add_argument("--network-kib", type=int, default=1024)
         reader.add_argument("--export", type=Path, help="Write the verified native bundle to a new directory")
         reader.add_argument("--archive", type=Path, help="Save a checked, quarantined artifact in this Pad")
     verify = cmd("verify", "Recheck a native export and its options offline", "directory", "root")
@@ -148,6 +161,9 @@ def _report(ns, bundle: Bundle) -> dict:
 
 def execute(ns) -> dict:
     action, home = ns.action, ns.home
+    if action == "doctor":
+        reasons = holds()
+        return {"platform": sys.platform, "runtime": runtime_id(), "clear": not reasons, "holds": list(reasons)}
     if action == "init":
         initialize(home, ns.credits, owner=ns.owner, client_only=ns.client_only)
     if action in ("init", "id"):
@@ -197,13 +213,33 @@ def execute(ns) -> dict:
         return work(Client(address, budget=caps.network_bytes), home, getattr(ns, "job", None), caps,
                     mode=ns.mode, minimum=ns.minimum, limit=ns.limit, selector=selector,
                     wait_seconds=getattr(ns, "wait_seconds", 0))
+    if action == "plan":
+        devices = tuple((key, int(steps)) for key, steps in ns.device)
+        if not 1 <= len(devices) <= MAX_DEVICES or len(dict(devices)) != len(devices):
+            raise ValueError("expected 1 to 64 distinct devices")
+        runtime = runtime_id()
+        selectors = tuple(Selection(ns.topic, ns.publisher, key, ns.mode, ns.minimum,
+                                    runtime, steps, ns.kind) for key, steps in devices)
+        budget = uint(ns.network_kib, 65536, 1) << 10
+        client = Client(address, budget=budget)
+        offers = client.catalog(ns.topic)
+        slots = inputs(selectors, offers, client.clock())
+        plan = allocate_slots(devices, slots)
+        return {"advisory": True, "eligible": len(slots), "charged_bytes": budget - client.remaining,
+                "assignments": [{"worker": w, "job": j} for w, j in plan.assignments],
+                "cover": {"workers": plan.cover_devices, "jobs": plan.cover_jobs}}
+    if action == "open" and ns.also:
+        budget = uint(ns.network_kib, 65536, 1) << 10
+        client = Client(address, budget=budget)
+        bundle, used = client.fallback(ns.root, tuple(Address.parse(link) for link in ns.also))
+        return {**_report(ns, bundle), "holder": str(used), "charged_bytes": budget - client.remaining}
     if action == "find":
         budget = uint(ns.network_kib, 65536, 1) << 10
         client = Client(address, budget=budget)
         found = discover(client, ns.topic, network=ns.network)
         return {"offers": [{"peer": str(peer), "job": job} for peer, job in found.offers],
                 "missed_routes": found.missed, "charged_bytes": budget - client.remaining}
-    client = Client(address)
+    client = Client(address, budget=uint(ns.network_kib, 65536, 1) << 10) if action == "open" else Client(address)
     if action == "show":
         item = client.order(ns.job)
         return {"job": ns.job, "phase": item.phase, "bundle": item.bundle,
