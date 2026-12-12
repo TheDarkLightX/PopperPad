@@ -4,15 +4,22 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from threading import Lock
-from typing import AbstractSet, Any
+from typing import Any
 from uuid import uuid4
 
 from ._authority_sites import Ballot, Site, Unavailable
 from .core.codec import canonical_hash, canonical_json_bytes
 from .science import (
-    PROOF_KINDS, RANK_KINDS, Science, _keys, check_opening, natural, verify_commitment,
+    PROOF_KINDS,
+    RANK_KINDS,
+    Science,
+    _keys,
+    check_opening,
+    natural,
+    verify_commitment,
 )
 
 __all__ = ["Authority", "Receipt", "Site", "Unavailable", "Writer"]
@@ -109,7 +116,7 @@ class Authority:
         self.sites, self.science = dict(sites), science
         self._members, self._credits, self._scope = dict(membership), dict(credits), scope
         self._quorum = f + 1
-        self._chosen: tuple[bytes, ...] = ()
+        self._chosen: list[bytes] = []
         self._cache_lock = Lock()
         self._config = canonical_hash(GENESIS, {
             "scope": scope, "f": f, "sites": self._members, "credits": self._credits,
@@ -240,28 +247,36 @@ class Authority:
     def _remember(self, slot: int, encoded: bytes) -> None:
         with self._cache_lock:
             if len(self._chosen) == slot:
-                self._chosen += (encoded,)
+                self._chosen.append(encoded)
             elif slot < len(self._chosen) and self._chosen[slot] != encoded:
                 raise ValueError("durable journal disagrees with an acknowledged entry")
 
-    def _read(self, *, recover: bool = False) -> tuple[_Prefix, _Round]:
-        # A fresh proposer identity makes equal ballots across coordinators infeasible.
+    def _origin(self) -> _Prefix:
+        return _Prefix(self._config, dict(self._credits), ancestors={self._config})
+
+    def _read(self, *, recover: bool = False,
+              resume: tuple[int, _Prefix] | None = None) -> tuple[_Prefix, _Round]:
+        # A projection is exclusively owned by its caller and valid only up to
+        # its acknowledged slot. Recovery always reads original voting records.
         proposer = uuid4().hex
-        prefix = _Prefix(self._config, dict(self._credits), ancestors={self._config})
+        slot, prefix = (0, self._origin()) if recover or resume is None else resume
         with self._cache_lock:
-            recorded = self._chosen
-        cached = () if recover else recorded
-        for encoded in cached:
-            self._replay(prefix, self._checked_entry(prefix, encoded))
-        slot = len(cached)
+            if not 0 <= slot <= len(self._chosen):
+                raise ValueError("unacknowledged journal projection")
+            recorded = tuple(self._chosen[slot:])
+        if not recover:
+            for encoded in recorded:
+                self._replay(prefix, self._checked_entry(prefix, encoded))
+            slot += len(recorded)
+        expected = recorded if recover else ()
         while True:
             ballot = self._prepare(slot, proposer)
             if ballot.accepted is None:
-                if slot < len(recorded):
+                if slot < len(expected):
                     raise ValueError("incomplete acknowledged tail")
                 return prefix, ballot
             entry = self._checked_entry(prefix, ballot.accepted)
-            if slot < len(recorded) and recorded[slot] != ballot.accepted:
+            if slot < len(expected) and expected[slot] != ballot.accepted:
                 raise ValueError("incomplete or diverging acknowledged tail")
             self._replay(prefix, entry)
             # Learn an incompletely acknowledged prior decision using its original complete value.

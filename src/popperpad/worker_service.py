@@ -78,6 +78,26 @@ class MeteredExchange:
         self._remaining, self._wire = budget_bytes, wire
         self._lock = Lock()
 
+    @property
+    def remaining(self) -> int:
+        """Only a complete, bounded exchange can release a prior reservation."""
+        with self._lock:
+            return self._remaining
+
+    def bounded_call(self, peer: str, request: dict, *, wire: BoundedWire, maximum: int) -> dict:
+        """Reserve a single route's share under the same application-byte ceiling."""
+        if not natural(maximum):
+            raise ValueError("invalid route budget")
+        with self._lock:
+            share = min(maximum, self._remaining)
+            self._remaining -= share
+        child = MeteredExchange(share, wire)
+        try:
+            return child(peer, request)
+        finally:
+            with self._lock:
+                self._remaining += child.remaining
+
     def __call__(self, peer: str, request: dict) -> dict:
         payload = canonical_json_bytes(request)
         with self._lock:

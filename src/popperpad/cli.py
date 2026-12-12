@@ -571,12 +571,19 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, Command]]:
             help="Pad directory (default: popperpad_data)",
         )
         command.configure(sub_parser)
+    from .peer.cli import configure as configure_peer
+
+    configure_peer(sub.add_parser("peer", help="Share bounded compute and check portable results"))
     return parser, registry
 
 
 def main(argv: list[str] | None = None) -> int:
     parser, registry = _build_parser()
     ns = parser.parse_args(argv)
+    if ns.cmd == "peer":
+        from .peer.cli import run as run_peer
+
+        return run_peer(ns)
     command = registry[ns.cmd]
     pad = PopperPad(root=Path(ns.pad))
     pad.init()

@@ -425,15 +425,22 @@ def _decode_manifest(raw: bytes) -> dict[str, Any]:
     return parsed
 
 
-def load_bundle_dir(bundle_dir: Path) -> LoadedBundle:
-    """Bound and canonically admit all hostile bundle bytes before returning."""
+def load_bundle_dir(
+    bundle_dir: Path, *, max_manifest_bytes: int = MAX_MANIFEST_BYTES,
+    max_total_payload_bytes: int = MAX_TOTAL_PAYLOAD_BYTES,
+) -> LoadedBundle:
+    """A specialized reader can tighten either admission ceiling."""
 
+    require(type(max_manifest_bytes) is int and 0 < max_manifest_bytes <= MAX_MANIFEST_BYTES,
+            "invalid manifest byte limit")
+    require(type(max_total_payload_bytes) is int and 0 < max_total_payload_bytes <= MAX_TOTAL_PAYLOAD_BYTES,
+            "invalid payload byte limit")
     root = Path(bundle_dir).resolve(strict=True)
     require(root.is_dir(), "bundle path must be a directory")
     manifest_bytes = _read_regular_bundle_file(
         root,
         root / "manifest.json",
-        max_bytes=MAX_MANIFEST_BYTES,
+        max_bytes=max_manifest_bytes,
     )
     manifest = _parse_manifest(_decode_manifest(manifest_bytes))
     objects = _load_payloads(
@@ -441,9 +448,9 @@ def load_bundle_dir(bundle_dir: Path) -> LoadedBundle:
         root / "objects" / "sha256",
         manifest.object_refs,
         ".json",
-        max_total_bytes=MAX_TOTAL_PAYLOAD_BYTES,
+        max_total_bytes=max_total_payload_bytes,
     )
-    remaining_bytes = MAX_TOTAL_PAYLOAD_BYTES - sum(map(len, objects.values()))
+    remaining_bytes = max_total_payload_bytes - sum(map(len, objects.values()))
     blobs = _load_payloads(
         root,
         root / "blobs" / "sha256",

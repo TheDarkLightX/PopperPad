@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const MANIFEST_FORMAT: &str = "popperpad/science-manifest/1";
 const RANK: &str = "popperpad/natural-rank-replay/1";
+const SQUARES: &str = "popperpad/two-squares-witness/1";
 const LEAN: &str = "popperpad/lean-term-replay/1";
 const RECIPE: &str = "popperpad/raw-recipe/1";
 
@@ -87,6 +88,7 @@ pub(crate) fn check(
     };
     let profile = match kind {
         "compute" | "counterexample" => RANK,
+        "two-squares" => SQUARES,
         "lean-proof" | "lemma-graph" => LEAN,
         "raw-recipe" => RECIPE,
         _ => return Err(StatementMismatch),
@@ -103,6 +105,7 @@ pub(crate) fn check(
                 Ok(None)
             }
         }
+        "two-squares" => two_squares(reference, spec, offers),
         "lean-proof" => {
             if !fields(spec, &["kind", "question", "statement"]) {
                 return Err(StatementMismatch);
@@ -126,6 +129,63 @@ pub(crate) fn check(
             Ok(None)
         }
     }
+}
+
+/// Only a positive, ordered integer witness is a result. A search miss is unknown.
+fn two_squares(
+    reference: &str,
+    spec: &Value,
+    offers: Option<&[Value]>,
+) -> Result<Option<Value>, Reason> {
+    use Reason::{ResultMismatch, StatementMismatch, WrapperMismatch};
+    const MAX_INTEGER: u64 = (1 << 53) - 1;
+    let n = spec["n"]
+        .as_u64()
+        .filter(|n| (1..=MAX_INTEGER).contains(n))
+        .ok_or(StatementMismatch)?;
+    if !fields(spec, &["kind", "question", "runtime", "n"])
+        || crate::string_ref(&spec["runtime"]).is_none()
+    {
+        return Err(StatementMismatch);
+    }
+    let Some(offers) = offers else {
+        return Ok(None);
+    };
+    let [offer] = offers else {
+        return Err(ResultMismatch);
+    };
+    if !fields(offer, &["manifest", "runtime", "output", "output_hash"])
+        || offer["manifest"] != reference
+    {
+        return Err(StatementMismatch);
+    }
+    if offer["runtime"] != spec["runtime"] {
+        return Err(WrapperMismatch);
+    }
+    let output = &offer["output"];
+    if !fields(output, &["witness"])
+        || offer["output_hash"] != hash(output).ok_or(ResultMismatch)?
+    {
+        return Err(ResultMismatch);
+    }
+    let [left, right] = output["witness"]
+        .as_array()
+        .ok_or(ResultMismatch)?
+        .as_slice()
+    else {
+        return Err(ResultMismatch);
+    };
+    let component = |x: &Value| {
+        x.as_u64()
+            .filter(|v| *v <= 1 << 32)
+            .map(u128::from)
+            .ok_or(ResultMismatch)
+    };
+    let (a, b) = (component(left)?, component(right)?);
+    if a > b || a * a + b * b != u128::from(n) {
+        return Err(ResultMismatch);
+    }
+    Ok(Some(output.clone()))
 }
 
 pub(crate) fn identifier(text: &str) -> bool {

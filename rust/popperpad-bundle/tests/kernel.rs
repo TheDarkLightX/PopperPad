@@ -147,18 +147,25 @@ fn imports_only_canonical_content_bound_envelopes() {
 }
 
 fn signed_rank(predicate: Value, domain: Value) -> Vec<u8> {
+    signed_science(
+        json!({
+            "kind":"counterexample", "question":"Find the first matching rank.",
+            "predicate":predicate, "domain":domain, "combine":"ordered-cover",
+            "runtime":sha256_bytes(b"runtime"),
+        }),
+        "popperpad/natural-rank-replay/1",
+    )
+}
+
+fn signed_science(spec: Value, checker: &str) -> Vec<u8> {
     const FORMAT: &str = "popperpad/science-manifest/1";
     let owner = SigningKey::from_bytes(&[17; 32]);
     let mut body = json!({
         "format": FORMAT,
         "scope": "public",
         "author": hex::encode(owner.verifying_key().as_bytes()),
-        "spec": {
-            "kind":"counterexample", "question":"Find the first matching rank.",
-            "predicate":predicate, "domain":domain, "combine":"ordered-cover",
-            "runtime":sha256_bytes(b"runtime"),
-        },
-        "checker": "popperpad/natural-rank-replay/1",
+        "spec":spec,
+        "checker":checker,
     });
     let signed = bytes(&json!({"domain": FORMAT, "body": body}));
     body["signature"] = json!(hex::encode(owner.sign(&signed).to_bytes()));
@@ -171,6 +178,59 @@ fn offer(id: &str, start: u64, end: u64, witness: Value) -> Value {
         "manifest": id, "start": start, "stop": end, "checked_stop": end,
         "runtime": sha256_bytes(b"runtime"), "output": output, "output_hash": sha256_bytes(&bytes(&output)),
     })
+}
+
+#[test]
+fn squares_requires_exactly_one_bound_positive_witness() {
+    let science = signed_science(
+        json!({"kind":"two-squares","question":"Find integers.",
+            "runtime":sha256_bytes(b"runtime"),"n":65}),
+        "popperpad/two-squares-witness/1",
+    );
+    let id = sha256_bytes(&science);
+    let ids = std::slice::from_ref(&id);
+    let mut bundle = Bundle::import(&bytes(&make_envelope(ids, ids, &[])), None).unwrap();
+    assert_eq!(bundle.fetch(&id, science), Acquisition::Stored);
+    let policy = ReceiptPolicy::default();
+    let check = |offers| {
+        bundle
+            .check(&BTreeMap::from([(id.clone(), offers)]), &policy)
+            .claims[0]
+            .decision
+            .status
+    };
+    let offer = |witness: Value| {
+        let output = json!({"witness":witness});
+        json!({"manifest":id, "runtime": sha256_bytes(b"runtime"),
+            "output":output, "output_hash": sha256_bytes(&bytes(&output))})
+    };
+    assert_eq!(
+        bundle.check(&BTreeMap::new(), &policy).claims[0]
+            .decision
+            .status,
+        Status::Provisional
+    );
+    let good = offer(json!([4, 7]));
+    assert_eq!(check(vec![good.clone()]), Status::Exact);
+    assert_eq!(check(vec![offer(json!([1, 8]))]), Status::Exact);
+    assert_eq!(check(vec![]), Status::Refused);
+    assert_eq!(check(vec![good.clone(), good.clone()]), Status::Refused);
+    for malformed in [
+        json!(null),
+        json!([4, 6]),
+        json!([7, 4]),
+        json!([true, 8]),
+        json!([4.0, 7]),
+        json!([4, 7, 0]),
+        json!([0, u64::MAX]),
+    ] {
+        assert_eq!(check(vec![offer(malformed)]), Status::Refused);
+    }
+    for attr in ["manifest", "runtime", "output_hash", "unknown"] {
+        let mut changed = good.clone();
+        changed[attr] = json!(sha256_bytes(b"other"));
+        assert_eq!(check(vec![changed]), Status::Refused);
+    }
 }
 
 #[test]

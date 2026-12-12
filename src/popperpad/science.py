@@ -8,6 +8,7 @@ import re
 import subprocess
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -16,36 +17,30 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .cas import ContentAddressedStore
 from .core.codec import canonical_hash, canonical_json_bytes, sha256_bytes
-from .core.verifier import verify_ed25519_signature
-from .refs import REF_RE
+from .core.rank import (
+    MANIFEST_FORMAT,
+    RANK_CHECKER,
+    RANK_KINDS,
+    _authenticated,
+    _keys,
+    _reference,
+    _signed,
+    check_rank_spec,
+    natural,
+    verify_rank,
+)
 
-MANIFEST_FORMAT = "popperpad/science-manifest/1"
-RANK_CHECKER = "popperpad/natural-rank-replay/1"
 PROOF_CHECKER = "popperpad/lean-term-replay/1"
 RECIPE_CHECKER = "popperpad/raw-recipe/1"
 COMMIT_FORMAT = "popperpad/science-commitment/1"
 # A secret with the same brute-force security level as the SHA-256 commitment.
 SALT_BYTES = 32
-RANK_KINDS = frozenset({"compute", "counterexample"})
 PROOF_KINDS = frozenset({"lean-proof", "lemma-graph"})
 IDENT = r"[A-Za-z][A-Za-z0-9_]*"
 QUALIFIED_IDENT = rf"{IDENT}(?:\.{IDENT})*"
 HEX_COMMIT = re.compile(r"[0-9a-f]{40}")  # Git SHA-1 revision.
 PROOF_TOKENS = re.compile(rf"\s+|{QUALIFIED_IDENT}|[0-9]+|[()]")
 AXIOM_LINE = re.compile(r"'round2_claim' depends on axioms: \[(.*)\]")
-
-
-def natural(value: Any) -> bool:
-    return type(value) is int and value >= 0
-
-
-def _reference(value: Any) -> bool:
-    return isinstance(value, str) and REF_RE.fullmatch(value) is not None
-
-
-def _keys(value: Any, names: set[str], label: str) -> None:
-    if not isinstance(value, dict) or value.keys() != names:
-        raise ValueError(f"invalid {label} fields")
 
 
 def _statement(spec: Any) -> None:
@@ -101,32 +96,11 @@ def check_spec(spec: Any) -> str:
     if not isinstance(spec, dict) or not isinstance(spec.get("question"), str) or not spec["question"].strip():
         raise ValueError("specification requires a question")
     kind = spec.get("kind")
-    if not isinstance(kind, str):
+    if not isinstance(kind, str) or not kind:
         raise ValueError("invalid job kind")
     common = {"kind", "question"}
     if kind in RANK_KINDS:
-        _keys(spec, common | {"domain", "combine", "predicate", "runtime"}, "rank specification")
-        domain = spec["domain"]
-        if (not isinstance(domain, list) or len(domain) != 2  # Half-open interval has two endpoints.
-                or not all(map(natural, domain)) or domain[0] > domain[1]):
-            raise ValueError("invalid half-open rank domain")
-        if spec["combine"] != "ordered-cover" or not _reference(spec["runtime"]):
-            raise ValueError("invalid combine rule or runtime")
-        predicate = spec["predicate"]
-        if not isinstance(predicate, dict):
-            raise ValueError("invalid predicate")
-        if predicate.get("op") == "equals":
-            _keys(predicate, {"op", "target"}, "equality predicate")
-            if not natural(predicate["target"]):
-                raise ValueError("invalid equality target")
-        elif predicate.get("op") == "mod-equals":
-            _keys(predicate, {"op", "modulus", "remainder"}, "modular predicate")
-            modulus, remainder = predicate["modulus"], predicate["remainder"]
-            if not natural(modulus) or not natural(remainder) or remainder >= modulus:
-                raise ValueError("invalid modular predicate")
-        else:
-            raise ValueError("unknown decidable predicate")
-        return RANK_CHECKER
+        return check_rank_spec(spec)
     if kind == "lean-proof":
         _keys(spec, common | {"statement"}, "proof specification")
         _statement(spec["statement"])
@@ -143,25 +117,8 @@ def check_spec(spec: Any) -> str:
     raise ValueError("unknown job kind")
 
 
-def _signed(domain: str, body: dict[str, Any]) -> bytes:
-    return canonical_json_bytes({"domain": domain, "body": body})
-
-
 def principal(key: Ed25519PrivateKey) -> str:
     return key.public_key().public_bytes_raw().hex()
-
-
-def _authenticated(domain: str, record: dict[str, Any], key_field: str) -> None:
-    body = dict(record)
-    try:
-        signature = bytes.fromhex(body.pop("signature"))
-        key = bytes.fromhex(body[key_field])
-        if signature.hex() != record["signature"] or key.hex() != body[key_field]:
-            raise ValueError("non-canonical key or signature")
-    except (TypeError, ValueError) as error:
-        raise ValueError("invalid signature encoding") from error
-    if not verify_ed25519_signature(public_key=key, signature=signature, message=_signed(domain, body)):
-        raise ValueError("invalid signature")
 
 
 def _proof_expression(term: Any) -> str:
@@ -215,7 +172,7 @@ class LeanReplay:
                 # One thread supports hosts that share CPU with the authority. Trust level zero checks imports.
                 result = subprocess.run([executable, "-j", "1", "-t", "0", "--json", str(path)],
                                         cwd=root, env=environment, timeout=self.timeout,
-                                        capture_output=True, text=True)
+                                        capture_output=True, text=True, check=False)
         except (OSError, subprocess.SubprocessError) as error:
             raise ValueError("Lean replay unavailable") from error
         if result.returncode:
@@ -242,7 +199,7 @@ def _submission_digest(who: str, manifest: str, lemma: str | None, proof: str, s
     if not isinstance(salt, str) or not re.fullmatch(rf"[0-9a-f]{{{2 * SALT_BYTES}}}", salt):
         raise ValueError("invalid commitment salt")
     if not isinstance(proof, str):
-        raise ValueError("invalid revealed proof")
+        raise ValueError("invalid revealed proof")  # noqa: TRY004 - malformed wire input
     return canonical_hash(COMMIT_FORMAT, {
         "principal": who, "manifest": manifest, "lemma": lemma,
         "proof": sha256_bytes(proof.encode()), "salt": salt,
@@ -315,7 +272,7 @@ class Science:
             raise ValueError("invalid rank cut")
         if lo == hi and not cuts:
             return ()
-        pieces = tuple(zip(points, points[1:]))
+        pieces = tuple(pairwise(points))
         if any(start >= stop for start, stop in pieces):
             raise ValueError("rank cuts must be strictly ordered inside the domain")
         return pieces
@@ -325,34 +282,7 @@ class Science:
             record = self.load(ref)
         else:
             self.check_manifest(ref, record)
-        _keys(offer, {"manifest", "start", "stop", "checked_stop", "runtime", "output", "output_hash"}, "offer")
-        if offer["manifest"] != ref or record["checker"] != RANK_CHECKER:
-            raise ValueError("exact rank manifest mismatch")
-        spec = record["spec"]
-        if offer["runtime"] != spec["runtime"]:
-            raise ValueError("runtime mismatch")
-        start, stop, checked_stop = (offer[field] for field in ("start", "stop", "checked_stop"))
-        lo, hi = spec["domain"]
-        if not all(map(natural, (start, stop, checked_stop))) or not lo <= start < checked_stop <= stop <= hi:
-            raise ValueError("invalid checked interval")
-        output = offer["output"]
-        _keys(output, {"witness"}, "rank output")
-        if output["witness"] is not None and not natural(output["witness"]):
-            raise ValueError("invalid rank witness")
-        if sha256_bytes(canonical_json_bytes(output)) != offer["output_hash"]:
-            raise ValueError("output hash mismatch")
-        predicate = spec["predicate"]
-        if predicate["op"] == "equals":
-            target = predicate["target"]
-            first = target if start <= target < checked_stop else None
-        else:
-            # Smallest rank in this congruence class. All further solutions differ by the positive modulus.
-            modulus, residue = predicate["modulus"], predicate["remainder"]
-            candidate = start + (residue - start) % modulus
-            first = candidate if candidate < checked_stop else None
-        if output["witness"] != first:
-            raise ValueError("rank replay disagrees with the claimed result")
-        return json.loads(canonical_json_bytes(offer))
+        return verify_rank(ref, record, offer)
 
     def combine(self, ref: str, offers: Iterable[dict[str, Any]]) -> int | None:
         record = self.load(ref)
