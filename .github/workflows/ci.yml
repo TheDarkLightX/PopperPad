@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, agent/peer-compute]
 
 permissions:
   contents: read
@@ -69,3 +69,34 @@ jobs:
 
       - name: Test Python-Rust parity kernel
         run: cargo test --manifest-path rust/popperpad-core/Cargo.toml --all-targets
+
+  peer-compute:
+    name: Peer compute on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    env:
+      CARGO_BUILD_JOBS: "2"
+      RUST_TEST_THREADS: "1"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/rust/popperpad-bundle/target
+      POPPERPAD_BUNDLE_BIN: ${{ github.workspace }}/rust/popperpad-bundle/target/debug/popperpad-bundle
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the package and test dependencies
+        run: python -m pip install '.[dev]'
+      - name: Test and build the independent reader
+        run: |
+          cargo test --locked --manifest-path rust/popperpad-bundle/Cargo.toml --all-targets
+          cargo build --locked --manifest-path rust/popperpad-bundle/Cargo.toml --bin popperpad-bundle
+      - name: Test peer exchange, worker controls and reader agreement
+        run: |
+          popperpad peer --help
+          python -m pytest -q -ra tests/test_peer*.py tests/test_fcis_architecture.py
