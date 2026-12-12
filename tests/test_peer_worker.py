@@ -1,7 +1,9 @@
 """Real small Linux/Darwin children, generated peers and injected control readings."""
+import subprocess
 import sys
 import time
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from test_peer_roundtrip import CAPS, now, order, rank, serving, submit
@@ -137,3 +139,17 @@ def test_decline_over_budget_missing_witness_and_stale_start(tmp_path, monkeypat
                 work(peer, device, job, CAPS, mode="credit", minimum=6, sensor=lambda: True)
         assert peer.order(job).phase == "open"
         assert submit(peer, load_key(device), "account", other=issuer)["credit"] == 0
+
+
+def test_closed_child_handshake_without_a_work_permit(tmp_path):
+    # Keep stderr visible in the isolated startup test. Production suppresses
+    # child stderr. EOF must end the child before any arithmetic is authorized.
+    kernel = Path(execution.__file__).with_name("_kernel.py").read_text(encoding="utf-8")
+    child = subprocess.run(
+        [sys.executable, "-I", "-S", "-B", "-c", kernel, str(CAPS.cpu_seconds),
+         str(CAPS.memory_bytes), '[0, 1, "equals", 0, null]'],
+        close_fds=True, cwd=tmp_path, env={}, input=b"", capture_output=True, timeout=120,
+    )
+    assert child.returncode == 0, child.stderr.decode("utf-8", "replace")
+    assert child.stdout == b"ready\n"
+    assert list(tmp_path.iterdir()) == []
