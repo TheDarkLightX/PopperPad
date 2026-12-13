@@ -4,7 +4,7 @@ mod bundle;
 #[cfg(not(target_arch = "wasm32"))]
 mod lean;
 #[cfg(not(target_arch = "wasm32"))]
-pub use lean::LeanReplay;
+pub use lean::{check_public_term, LeanReplay, MAX_TERM_BYTES};
 pub mod provenance;
 mod receipt;
 mod science;

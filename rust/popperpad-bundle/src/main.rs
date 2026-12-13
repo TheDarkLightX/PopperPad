@@ -125,6 +125,18 @@ fn measure_coverage(count: u64, repeats: usize) -> Result<String, Box<dyn Error>
 
 fn run(args: &[String]) -> Result<String, Box<dyn Error>> {
     match args {
+        #[cfg(not(target_arch = "wasm32"))]
+        [command, executable, statement] if command == "check-proof" => {
+            use popperpad_bundle::{check_public_term, MAX_TERM_BYTES};
+
+            let mut proof = String::new();
+            io::stdin()
+                .take(MAX_TERM_BYTES as u64 + 1)
+                .read_to_string(&mut proof)?;
+            let report = check_public_term(Path::new(executable), statement, &proof)
+                .map_err(|reason| format!("proof not verified: {reason:?}"))?;
+            Ok(serde_json::to_string(&report)?)
+        }
         [command] if command == "request" => {
             let bytes = io::read_to_string(io::stdin())?;
             Ok(inspect_json(bytes.as_bytes())?)
@@ -168,7 +180,7 @@ fn run(args: &[String]) -> Result<String, Box<dyn Error>> {
             }
             Ok(serde_json::to_string(&bundle.check(&options.offers, &options.receipt_policy))?)
         }
-        _ => Err("usage: popperpad-bundle check-dir DIRECTORY [OPTIONS.json] | request | provenance | status-table | measure-coverage COUNT REPEATS".into()),
+        _ => Err("usage: popperpad-bundle check-dir DIRECTORY [OPTIONS.json] | check-proof ABSOLUTE_LEAN REVIEWED_TYPE < term.txt | request | provenance | status-table | measure-coverage COUNT REPEATS".into()),
     }
 }
 

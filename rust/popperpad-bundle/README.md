@@ -10,7 +10,19 @@ cargo build --offline --locked --release
 
 The envelope result covers the canonical manifest, content root and declared payload hashes. Each claim has its own status. A receipt is shown with its verifier key, original root, statement and verification outcome. A receipt contributes no local replay. The content root and claim reference form a citation that survives a change to envelope signatures. The full envelope root pins the signed publication.
 
-The optional JSON file accepts these local settings.
+For a single [offline Lean proof](../../docs/peer-compute.md#check-a-lean-proof-without-joining-a-group),
+use `popperpad-bundle check-proof ABSOLUTE_LEAN REVIEWED_TYPE < proof.txt`.
+Only the proof term comes from standard input. The source and file are
+limited to 4096 bytes each. The proof language allows one ASCII line with
+an optional final LF, at most 256 atoms, 32 levels of parentheses and at
+most 20 digits per numeral. See `public_term` for the accepted constants.
+This profile requires Lean 4.30.0, Init and zero axioms. It uses a single
+thread, 30 seconds per invocation and Lean's internal memory and allocation
+limits. It has no access to an issuer or user account through the protocol.
+Run only a locally trusted compiler in an isolated environment.
+
+For `check-dir`, the optional JSON file contains **local settings**.
+Never pass a stranger's configuration as your own. It can choose an executable.
 
 - `expected_bundle_root` pins the full envelope.
 - `offers` maps a science manifest reference to existing rank offers. The reader checks the manifest signature, predicate, output hash, binding and full ordered cover.

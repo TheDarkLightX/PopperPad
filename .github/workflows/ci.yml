@@ -156,6 +156,10 @@ jobs:
           lean="$RUNNER_TEMP/lean-4.30.0-linux/bin/lean"
           "$lean" --version
           python3 "$GITHUB_WORKSPACE/tools/check_peer_proofs.py" "$lean" peer-checks/lean-audit.json
+      - name: Check anonymous public proofs with the pinned Lean compiler
+        run: |
+          export POPPERPAD_TEST_LEAN="$RUNNER_TEMP/lean-4.30.0-linux/bin/lean"
+          cargo test --locked --manifest-path rust/popperpad-bundle/Cargo.toml --test public_replay -- --include-ignored
       - name: Preserve finite programs, receipts and counterexamples
         if: always()
         uses: actions/upload-artifact@v4

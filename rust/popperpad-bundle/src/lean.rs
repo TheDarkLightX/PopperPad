@@ -31,6 +31,15 @@ pub(crate) type Terms = BTreeMap<String, String>;
 
 impl LeanReplay {
     pub(crate) fn check(&self, spec: &Value, terms: &Terms) -> Result<Option<Value>, Reason> {
+        self.check_profile(spec, terms, &["-j", "1", "-t", "0", "--json", "--stdin"])
+    }
+
+    fn check_profile(
+        &self,
+        spec: &Value,
+        terms: &Terms,
+        lean_args: &[&str],
+    ) -> Result<Option<Value>, Reason> {
         let mut definitions = Vec::<(&str, &Value, &str)>::new();
         match spec["kind"].as_str() {
             Some("lean-proof") if terms.len() == 1 => definitions.push((
@@ -97,11 +106,7 @@ impl LeanReplay {
             source.push_str(&format!(
                 "theorem round2_claim : ({ty}) := ({proof})\n#print axioms round2_claim\n"
             ));
-            let stdout = self.execute(
-                &["-j", "1", "-t", "0", "--json", "--stdin"],
-                &source,
-                Reason::ResultMismatch,
-            )?;
+            let stdout = self.execute(lean_args, &source, Reason::ResultMismatch)?;
             let axioms = census(&stdout)?;
             if axioms.iter().any(|axiom| {
                 !AXIOMS.contains(&axiom.as_str())
@@ -196,6 +201,94 @@ fn dependency_closure<'a>(graph: &'a Value, name: &str) -> Result<BTreeSet<&'a s
         }
     }
     Ok(seen)
+}
+
+/// Limit the complete input, including the optional final line break.
+pub const MAX_TERM_BYTES: usize = 4096;
+
+// No command language, new lines, strings, directives or tactic blocks.
+// In addition to the bundle term grammar, allow only applications of
+// ordinary constants from these Init namespaces, atoms and short numerals.
+fn public_term(input: &str) -> bool {
+    const NAMESPACES: &[&str] = &[
+        "And", "Bool", "Classical", "Decidable", "Eq", "Exists", "False", "Function",
+        "Iff", "Int", "List", "Nat", "Ne", "Nonempty", "Not", "Or", "Prod", "Subtype",
+        "True",
+    ];
+    if input.len() > MAX_TERM_BYTES || !proof_term(input) {
+        return false;
+    }
+    let line = input.strip_suffix('\n').unwrap_or(input);
+    if !line.bytes().all(|c| c.is_ascii_graphic() || c == b' ') {
+        return false;
+    }
+    let mut depth = 0;
+    for c in line.bytes() {
+        match c {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            _ => (),
+        }
+        if depth > 32 {
+            return false;
+        }
+    }
+    let mut count = 0;
+    for token in line.split([' ', '(', ')']).filter(|s| !s.is_empty()) {
+        count += 1;
+        if count > 256
+            || !(matches!(token, "rfl" | "true" | "false" | "trivial" | "id" | "congrArg")
+                || (token.len() <= 20 && token.bytes().all(|c| c.is_ascii_digit()))
+                || token.split_once('.').is_some_and(|(ns, _)| NAMESPACES.contains(&ns)))
+        {
+            return false;
+        }
+    }
+    count != 0
+}
+
+/// Check a supplied proof of a *locally reviewed* Init proposition.
+/// The type, compiler path, timeout and axiom policy cannot come from the proof.
+/// The caller still trusts the local Lean installation and reviews the type.
+pub fn check_public_term(
+    binary: &std::path::Path,
+    reviewed_type: &str,
+    proof: &str,
+) -> Result<Value, Reason> {
+    use popperpad_core::sha256_bytes;
+
+    if reviewed_type.len() > MAX_TERM_BYTES || reviewed_type.chars().any(char::is_control) {
+        return Err(Reason::StatementMismatch);
+    }
+    if !public_term(proof) {
+        return Err(Reason::ResultMismatch);
+    }
+    let pin = sha256_bytes(reviewed_type.as_bytes());
+    let statement = json!({
+        "source": reviewed_type, "sha256": pin, "toolchain": VERSION, "lean_commit": REVISION,
+        "mathlib": null, "axioms": []
+    });
+    crate::science::statement(&statement)?;
+    let replay = LeanReplay {
+        binary: binary.to_owned(),
+        timeout_ms: 30_000,
+        reviewed_statements: BTreeSet::from([pin]),
+    };
+    let spec = json!({"kind": "lean-proof", "statement": statement});
+    let checked = replay
+        .check_profile(
+            &spec,
+            &Terms::from([("claim".to_owned(), proof.trim_end_matches('\n').to_owned())]),
+            &[
+                "-j", "1", "-t", "0", "-M", "1024", "-T", "200000", "--json", "--stdin",
+            ],
+        )?
+        .ok_or(Reason::WrapperMismatch)?;
+    Ok(json!({
+        "checker": "popperpad/offline-lean-init/1", "verified": true,
+        "statement": statement, "proof_sha256": sha256_bytes(proof.as_bytes()),
+        "axioms": checked["axioms"]["claim"]
+    }))
 }
 
 fn proof_term(input: &str) -> bool {

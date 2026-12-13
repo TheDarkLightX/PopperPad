@@ -49,6 +49,35 @@ team issuer. The check needs no private key and grants no credits, consent,
 or right to run code. A file copied from a team includes its original public
 claim, key and scope. Share only material you intend to disclose.
 
+## Check a Lean proof without joining a group
+
+Anyone with the [native reader](../rust/popperpad-bundle/README.md) and a
+trusted installation of Lean 4.30.0 can replay a supported Init proof offline.
+No peer key, funded request, Pad, signed manifest or network is involved.
+Build the reader once. Set `LEAN` to the **absolute path of your local Lean
+executable** from the pinned release. On a healthy machine, try a direct check.
+
+```sh
+cargo build --locked --release --manifest-path rust/popperpad-bundle/Cargo.toml
+READER=rust/popperpad-bundle/target/release/popperpad-bundle
+printf '%s\n' 'Nat.add_comm 1 2' > proof.txt
+"$READER" check-proof "$LEAN" '1 + 2 = 2 + 1' < proof.txt
+```
+
+Share the statement and proof file. Each reader reviews the intended
+proposition and supplies it locally. The result binds the statement, exact
+proof bytes and pinned compiler revision. Recheck the file yourself. Anyone
+can copy or invent output text. A successful check grants no payment rights
+and a failure to verify does not disprove the statement.
+
+Only single-line, bounded applications of selected Init names with an
+empty axiom census qualify. The executable and type argument are trusted
+local inputs. Avoid unreviewed statements, tool paths and downloaded
+options files. This command runs your installed compiler with limits.
+Use an isolated, resource-limited account for outside material. It provides
+no general sandbox or background execution. The team verifier still has
+its own manifest, authors, lemma dependencies and axiom policy.
+
 ## Install the same revision on each machine
 
 Use Python 3.10 or later on a POSIX filesystem with owner-only permissions.
