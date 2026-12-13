@@ -205,10 +205,11 @@ def main():
         m = len(table)
         check(binary, args.output, f"squares-{m}", [interval(0, m - 1)] * 2,
               [BOOL], square_filter(table))
+    from market_design import export
     from peer_publications import compare_publications
-
     from peer_services import compare_services
 
+    export(args.output)
     compare_publications(binary, args.output, check, interval)
     compare_services(binary, args.output, check, interval)
     if args.baseline:

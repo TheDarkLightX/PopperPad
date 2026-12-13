@@ -112,6 +112,9 @@ jobs:
       - name: Compare peer outputs and report paired CPU and wall times
         if: github.event_name == 'push' && github.ref == 'refs/heads/agent/peer-compute'
         run: python -B tools/measure_peer.py --baseline .peer-baseline
+      - name: Measure individual and batched event verification
+        if: github.event_name == 'push' && github.ref == 'refs/heads/agent/peer-compute'
+        run: python -B tools/measure_observer.py
 
   peer-models:
     name: Check peer decision models and proof terms
