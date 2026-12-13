@@ -172,6 +172,8 @@ def unitWheel : Wheel := ⟨1, [0]⟩
 
 theorem unit_sound (n : Nat) : Sound n unitWheel := by
   constructor <;> simp [unitWheel]
+  intro a b _
+  omega
 
 -- Same nesting as the worker. The outer loop advances by a whole period.
 def blocks (w : Wheel) (base : Nat) : Nat → List Nat
@@ -284,5 +286,211 @@ theorem wheel_sound {n : Nat} (cap : Nat) (rs : List (Stage n)) :
 theorem deployed_sound (n cap : Nat) (order : List (Stage n) → List (Stage n)) :
     Sound n (wheel cap (order (factors n))) :=
   wheel_sound cap _
+
+-- Two independent enumerators. Direct visits every coordinate. The worker
+-- starts at the containing block and clips the two partial ends.
+def direct (lo hi : Nat) := List.range' lo (hi - lo)
+
+def slice (w : Wheel) (lo hi : Nat) : List Nat :=
+  let base := lo / w.period
+  let count := (hi - 1) / w.period + 1 - base
+  (blocks w base count).filter fun a => decide (lo ≤ a ∧ a < hi)
+
+theorem range_mem (start len a : Nat) :
+    a ∈ List.range' start len ↔ start ≤ a ∧ a < start + len := by
+  induction len generalizing start with
+  | zero => simp <;> omega
+  | succ len ih =>
+    rw [List.range', List.mem_cons, ih]
+    omega
+
+theorem range_order (start len : Nat) :
+    (List.range' start len).Pairwise (· < ·) := by
+  induction len generalizing start with
+  | zero => simp
+  | succ len ih =>
+    rw [List.range', List.pairwise_cons]
+    exact ⟨fun x hx => ((range_mem _ _ _).mp hx).1, ih _⟩
+
+theorem direct_mem (lo hi a : Nat) :
+    a ∈ direct lo hi ↔ lo ≤ a ∧ a < hi := by
+  rw [direct, range_mem]
+  omega
+
+theorem slice_mem {n : Nat} {w : Wheel} (s : Sound n w) (lo hi a b : Nat)
+    (hn : n = a*a + b*b) :
+    a ∈ slice w lo hi ↔ lo ≤ a ∧ a < hi := by
+  unfold slice
+  simp only [List.mem_filter, decide_eq_true_eq]
+  constructor
+  · exact And.right
+  · rintro ⟨lower, upper⟩
+    have low : lo / w.period ≤ a / w.period := Nat.div_le_div_right lower
+    have high : a / w.period ≤ (hi-1) / w.period := Nat.div_le_div_right (by omega)
+    have h := in_blocks w (lo / w.period) ((hi-1) / w.period + 1 - lo / w.period)
+      (a / w.period) _ low (by omega) (s.kept a b hn)
+    rw [Nat.add_comm (w.period * (a / w.period)), Nat.mod_add_div] at h
+    exact ⟨h, lower, upper⟩
+
+-- The two scans need only agree on the *hits*. Rejected coordinates do
+-- not have to be enumerated by the fast path.
+theorem found {xs : List Nat} {p : Nat → Bool} {x : Nat}
+    (h : xs.find? p = some x) : x ∈ xs ∧ p x = true := by
+  induction xs with
+  | nil => simp at h
+  | cons y ys ih =>
+    cases hy : p y with
+    | false =>
+      simp [List.find?, hy] at h
+      exact ⟨List.mem_cons_of_mem _ (ih h).1, (ih h).2⟩
+    | true =>
+      simp [List.find?, hy] at h
+      subst x
+      exact ⟨List.mem_cons_self, hy⟩
+
+theorem before {xs : List Nat} {p : Nat → Bool} {x : Nat}
+    (inc : xs.Pairwise (· < ·)) (mem : x ∈ xs) (hit : p x = true) :
+    ∃ y, xs.find? p = some y ∧ y ≤ x := by
+  induction xs with
+  | nil => simp at mem
+  | cons y ys ih =>
+    obtain ⟨least, rest⟩ := List.pairwise_cons.mp inc
+    cases hy : p y with
+    | false =>
+      have tail : x ∈ ys := by
+        rcases List.mem_cons.mp mem with eq | inTail
+        · subst x
+          simp [hy] at hit
+        · exact inTail
+      simpa [List.find?, hy] using ih rest tail
+    | true =>
+      refine ⟨y, by simp [List.find?, hy], ?_⟩
+      rcases List.mem_cons.mp mem with eq | inTail
+      · exact Nat.le_of_eq eq.symm
+      · exact Nat.le_of_lt (least x inTail)
+
+theorem same_first {xs ys : List Nat} (p : Nat → Bool)
+    (sx : xs.Pairwise (· < ·)) (sy : ys.Pairwise (· < ·))
+    (agree : ∀ x, p x = true → (x ∈ xs ↔ x ∈ ys)) :
+    xs.find? p = ys.find? p := by
+  cases hx : xs.find? p with
+  | none =>
+    cases hy : ys.find? p with
+    | none => rfl
+    | some y =>
+      obtain ⟨mem, hit⟩ := found hy
+      obtain ⟨_, h, _⟩ := before sx ((agree y hit).mpr mem) hit
+      rw [hx] at h
+      contradiction
+  | some x =>
+    obtain ⟨mem, hit⟩ := found hx
+    obtain ⟨y, hy, le⟩ := before sy ((agree x hit).mp mem) hit
+    obtain ⟨mem', hit'⟩ := found hy
+    obtain ⟨z, hz, le'⟩ := before sx ((agree y hit').mpr mem') hit'
+    have eq := Option.some.inj (hx.symm.trans hz)
+    subst z
+    rw [hy, Nat.le_antisymm le le']
+
+theorem slice_first {n : Nat} {w : Wheel} (s : Sound n w) (lo hi : Nat)
+    (hit : Nat → Bool) (exactHit : ∀ a, hit a = true → ∃ b, n = a*a + b*b) :
+    (slice w lo hi).find? hit = (direct lo hi).find? hit := by
+  apply same_first hit ((blocks_order s _ _).filter _) (range_order _ _)
+  intro a ha
+  obtain ⟨b, hn⟩ := exactHit a ha
+  rw [slice_mem s lo hi a b hn, direct_mem]
+
+theorem range_split (lo left right : Nat) :
+    List.range' lo (left + right) =
+      List.range' lo left ++ List.range' (lo + left) right := by
+  induction left generalizing lo with
+  | zero => simp
+  | succ k ih =>
+    rw [Nat.succ_add, List.range', List.range', List.cons_append, ih]
+    rw [show lo + 1 + k = lo + (k + 1) by omega]
+
+def hybrid (w : Wheel) (hit : Nat → Bool) (lead lo hi : Nat) : Option Nat :=
+  let mid := lo + min lead (hi - lo)
+  ((direct lo mid).find? hit).or ((slice w mid hi).find? hit)
+
+theorem hybrid_first {n : Nat} {w : Wheel} (s : Sound n w) (lo hi lead : Nat)
+    (hit : Nat → Bool) (exactHit : ∀ a, hit a = true → ∃ b, n = a*a + b*b) :
+    hybrid w hit lead lo hi = (direct lo hi).find? hit := by
+  let mid := lo + min lead (hi - lo)
+  have split : direct lo mid ++ direct mid hi = direct lo hi := by
+    unfold direct
+    have join := range_split lo (mid-lo) (hi-mid)
+    have len : mid - lo + (hi - mid) = hi - lo := by unfold mid; omega
+    have start : lo + (mid - lo) = mid := by unfold mid; omega
+    rw [len, start] at join
+    exact join.symm
+  change ((direct lo mid).find? hit).or ((slice w mid hi).find? hit) = _
+  rw [slice_first s mid hi hit exactHit, ← direct_prefix, split]
+
+-- On a valid job the worker computes b = isqrt (n - a*a) and tests b*b.
+-- Equality of the two searches holds even for an arbitrary common root
+-- function. No assumption about its completeness is needed for equivalence.
+def hitAt (n : Nat) (root : Nat → Nat) (a : Nat) : Bool :=
+  let b := root (n - a*a)
+  a*a + b*b == n
+
+theorem valid_coordinate (n last a : Nat) (lastBound : last * last ≤ n / 2)
+    (inRange : a < last + 1) : a*a ≤ n := by
+  have h : a ≤ last := by omega
+  have le := Nat.mul_le_mul h h
+  omega
+
+theorem same_test (n a : Nat) (root : Nat → Nat) (valid : a*a ≤ n) :
+    hitAt n root a = (root (n-a*a) * root (n-a*a) == n-a*a) := by
+  apply Bool.eq_iff_iff.mpr
+  simp only [hitAt, beq_iff_eq]
+  omega
+
+theorem sound_hit (n : Nat) (root : Nat → Nat) (a : Nat)
+    (h : hitAt n root a = true) : ∃ b, n = a*a + b*b :=
+  ⟨root (n - a*a), (eq_of_beq h).symm⟩
+
+inductive Control where
+  | permit
+  | hold
+  | stop
+
+structure Frame where
+  cursor : Nat
+  done : Bool
+  witness : Option (Nat × Nat)
+
+-- Lock the child messages for every finite prefix of the same permit
+-- history. A hold consumes no work. A stop (including EOF) emits no frame.
+def run (search : Bool → Nat → Nat → Option Nat) (other : Nat → Nat) (hi : Nat) :
+    List Control → Nat → Bool → List Frame
+  | [], _, _ => []
+  | .stop :: _, _, _ => []
+  | .hold :: rest, lo, fresh => run search other hi rest lo fresh
+  | .permit :: rest, lo, fresh =>
+    if lo < hi then
+      let last := min (lo + 16384) hi
+      match search fresh lo last with
+      | some a => [⟨a + 1, true, some (a, other a)⟩]
+      | none =>
+        if last = hi then [⟨hi, true, none⟩]
+        else ⟨last, false, none⟩ :: run search other hi rest last false
+    else []
+
+def original (n : Nat) (root : Nat → Nat) (_fresh : Bool) (lo hi : Nat) :=
+  (direct lo hi).find? (hitAt n root)
+
+def filtered (n : Nat) (root : Nat → Nat) (w : Wheel) (fresh : Bool) (lo hi : Nat) :=
+  hybrid w (hitAt n root) (if fresh then 128 else 0) lo hi
+
+theorem all_square_traces (n : Nat) (root : Nat → Nat)
+    (order : List (Stage n) → List (Stage n)) (cap lo hi : Nat)
+    (fresh : Bool) (controls : List Control) :
+    run (filtered n root (wheel cap (order (factors n)))) (fun a => root (n-a*a))
+        hi controls lo fresh =
+    run (original n root) (fun a => root (n-a*a)) hi controls lo fresh := by
+  have same : filtered n root (wheel cap (order (factors n))) = original n root := by
+    funext f a b
+    exact hybrid_first (deployed_sound n cap order) a b _ _ (sound_hit n root)
+  rw [same]
 
 end PeerSquares
