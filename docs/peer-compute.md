@@ -1,6 +1,8 @@
 # Share compute with trusted peers
 
 For a direct exchange without a team, see [Peershare](peershare.md).
+The [decentralization plan](architecture/decentralized-compute.md) separates
+free participation, team credits and experimental portable payments.
 You can work from a file, keep the requester offline, and independently
 verify any number of answers for free.
 

@@ -66,6 +66,9 @@ of the abstract histories, batch composition and independent updates. The
 with observed model results. Neither verifies Python end to end, real
 consensus, a deployed contract, recursive proofs or cryptography.
 
+For the design choices, comparisons and evidence limits, see the
+[qualification record](../../docs/architecture/peershare-qualification.md).
+
 ## Assumptions and omissions
 
 The trusted starting state, exact genesis, qualified keys, distinct operators,

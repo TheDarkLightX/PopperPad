@@ -5,6 +5,11 @@ things you exchange are a small request file, its ID and a small answer
 file. No team, payment, login, elected verifier or always-on machine.
 Send the files by a channel you choose. The CLI never sends them for you.
 
+The [design and rollout plan](architecture/decentralized-compute.md)
+explains optional rewards and transferable credits. The
+[qualification record](architecture/peershare-qualification.md) covers
+scheduling, payment models and their limits.
+
 ## Ask on one machine
 
 ```sh

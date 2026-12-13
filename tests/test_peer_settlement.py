@@ -204,3 +204,29 @@ def test_failed_batch_and_expiry_change_nothing_else():
     with pytest.raises(ValueError, match="reversal"):
         ledger.prepare(settled, 9, (m.claim(two, 9, m.c, data),), "inputs")
     assert not held.funds(m.b) and settled.funds(m.a) == 10
+
+
+@pytest.mark.parametrize("policy", ledger.POLICIES)
+def test_fresh_signatures_at_the_claim_and_refund_boundary(policy):
+    m = Market()
+    data = sample()
+    lock = m.reserve(m.start.unspent[0], 1, check_offer(data), 10, m.b)
+    held = apply(m.start, 1, policy, lock)
+    ticket, = held.unspent
+    until = decode(ticket.offer)["until"]
+    early = m.claim(ticket, until - 1, m.b, data)
+    assert apply(held, until - 1, policy, early).funds(m.b) == 10
+    with pytest.raises(ValueError, match="refund not authorized"):
+        refund = m.action(ticket, m.a, until - 1, "refund", {})
+        ledger.prepare(held, until - 1, (refund,), policy)
+
+    for now in (until, until + 1):
+        fresh = m.claim(ticket, now, m.b, data)
+        assert decode(fresh.command)["tick"] == now
+        with pytest.raises(ValueError, match="ineligible or expired claim"):
+            ledger.prepare(held, now, (fresh,), policy)
+        refund = m.action(ticket, m.a, now, "refund", {})
+        assert apply(held, now, policy, refund).funds(m.a) == 10
+        journal = ledger.prepare(held, now, (refund,), policy)
+        with pytest.raises(ValueError, match="ineligible or expired claim"):
+            ledger.accept(held, now, (fresh,), policy, journal)

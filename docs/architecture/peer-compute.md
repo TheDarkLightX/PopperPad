@@ -4,6 +4,9 @@ The [operator guide](../peer-compute.md) covers enrollment, work, receipts
 and recovery. This profile is experimental and opt-in. No public enrollment,
 billing service, general-purpose remote recipes or background worker is provided.
 
+For the independent offline exchange, alternatives to a team issuer,
+and proof assumptions see [the decentralization plan](decentralized-compute.md).
+
 ## What decides
 
 | Decision | Pure code | Shell responsibility |

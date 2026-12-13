@@ -98,6 +98,8 @@ policy.
 
 Design specs:
 
+- [Peershare, optional payment and limits of recursive proofs](docs/architecture/decentralized-compute.md)
+- [Peershare measurements and proofs](docs/architecture/peershare-qualification.md)
 - [Falsification market](docs/falsification-market.md)
 - [Algorithmic game theory decentralization](docs/algorithmic-game-theory-decentralization.md)
 - [Token fuel economics](docs/token-fuel-economics.md)
