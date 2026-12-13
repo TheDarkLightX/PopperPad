@@ -69,6 +69,45 @@ consensus, a deployed contract, recursive proofs or cryptography.
 For the design choices, comparisons and evidence limits, see the
 [qualification record](../../docs/architecture/peershare-qualification.md).
 
+## Optional Lean checks
+
+The external model adds a distinct v2 genesis when `allow_init=True`.
+This pins the checker, Lean version and compiler revision. The original
+group and external v1 model retain their prior meanings and reject these
+offers. The independent [Rust reader](../../rust/popperpad-bundle/src/lean.rs)
+still works for free on its own.
+
+* `lean-review` names the exact proposition and public term, including
+  any terminal LF. A sponsor can reward an earlier check.
+* `lean-proof` names the proposition. An eligible provider may return a
+  qualifying term. No originality, independent effort or timing guarantee
+  follows from possessing that term.
+
+[replay.check](replay.py) uses the operator's absolute executable paths,
+reviewed Init proposition and choice to check. Only the term is peer data.
+Never run an offer as source or use it to select a compiler. Each operator
+must review the proposition independently. The local reader must exit
+successfully and produce exactly the expected result with no dependencies
+outside Init or accepted axioms. Missing tools, cancellation, timeout,
+unexpected output or rejection give no credit. The reader has limits.
+It is not a complete hostile-code sandbox.
+
+[The model](init_terms.py) assumes the local caller honestly supplies
+only its own successful observations, just as it assumes the current
+ledger state. There is no network decoder for an observation. Neither
+a signature nor a journal can supply it. Observations in Python are
+ordinary values, so a caller able to replace this trusted input or the
+local programs is outside the assumption. No external chain runs Lean
+or verifies such observations here.
+
+The [qualification test](../../tests/test_peer_init.py) first checks an
+unfunded public term. The recipient can then claim the optional ten
+credits and spend them on a different proof. Each payment is separately
+rechecked, including byte-for-byte agreement before report digests.
+The hosted proof job supplies the pinned compiler and native reader for
+`test_replay_with_real_pinned_reader`. Synthetic observations in the other
+tests exercise only the conditional accounting rules.
+
 ## Assumptions and omissions
 
 The trusted starting state, exact genesis, qualified keys, distinct operators,
@@ -89,5 +128,5 @@ acknowledge receipt. It cannot establish continuous storage or force an
 uncooperative buyer to acknowledge. Computation pays for a correct result
 and a review pays for a qualifying report. Both may be copied. Nothing
 proves who originally produced the work or how much CPU they used. The
-public Lean reader does not authorize payments. This experiment's service
-adapters cover native mathematical candidates and test fragments only.
+public Lean reader does not authorize payments. The external extension supports
+only the bounded public Init profile, with no general Lean job execution.

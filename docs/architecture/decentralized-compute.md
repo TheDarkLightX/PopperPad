@@ -96,12 +96,15 @@ public receipts. Test recoverability after provider and replica loss. A
 [proof of retrievability](https://eprint.iacr.org/2008/073.pdf) addresses a
 different property from prompt delivery by a named provider.
 
-The experimental review adapter supports native signed mathematical
-candidates. It recognizes a checked rejection only for a well-formed
-ordered pair whose square sum disagrees with the target. The independent
-Lean command makes no payment decision. A paid Lean adapter would need
-exact statement, proof and dependency hashes, a pinned isolated runtime
-and a separate, reproducible negative certificate before paying for failure.
+The native review adapter recognizes a checked rejection only for a
+well-formed ordered pair whose square sum disagrees with the target.
+A [separate opt-in model](../../models/peer_market/README.md#optional-lean-checks)
+uses the offline Init reader. It requires a first-hand positive check
+against the exact locally selected proposition and offered bytes. It
+cannot pay for failure. The reader itself makes no payment decision.
+A live service would additionally need a deterministic independently
+verifiable runtime, resource isolation, explicit dependency policy and
+an agreed interpretation of every outcome.
 
 ## Local and worldwide participation
 

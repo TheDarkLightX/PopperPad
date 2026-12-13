@@ -13,7 +13,9 @@ from popperpad.core.codec import canonical_hash, canonical_json_bytes, sha256_by
 from popperpad.core.peer_codec import MAX_FRAME, uint
 from popperpad.core.values import DeeplyImmutable
 
-from . import book
+from . import book, init_terms
+
+Observations = tuple[init_terms.Observation | None, ...]
 
 LIMIT = 64
 POLICIES = ("snapshot", "inputs")
@@ -44,12 +46,13 @@ def _current(state: book.State, tick: int) -> None:
         raise ValueError("round reversal")
 
 
-def direct(state: book.State, tick: int, action: Action) -> book.State:
+def direct(state: book.State, tick: int, action: Action, *,
+           local: init_terms.Observation | None = None) -> book.State:
     """Baseline for a ledger that evaluates the service itself."""
     _current(state, tick)
     if type(action) is not Action:
         raise ValueError("expected an action")
-    proposal = book.propose(state, action.command, tick, action.evidence, action.received)
+    proposal = book.propose(state, action.command, tick, action.evidence, action.received, local=local)
     return book._project(state, proposal)
 
 
@@ -59,9 +62,10 @@ def _snapshot(state: book.State) -> str:
     ])
 
 
-def _step(state: book.State, tick: int, index: int, action: Action) -> tuple[book.State, str]:
+def _step(state: book.State, tick: int, index: int, action: Action,
+          local: init_terms.Observation | None) -> tuple[book.State, str]:
     """Bind the complete source, evidence and transition in execution order."""
-    plan = book.propose(state, action.command, tick, action.evidence, action.received)
+    plan = book.propose(state, action.command, tick, action.evidence, action.received, local=local)
     source = next(c for c in state.unspent if c.key == plan.source)
     leaf = canonical_hash("popperpad/model/external/leaf/1", [
         plan.book, tick, index, source.key, book.output_id(source), plan.decision,
@@ -72,25 +76,27 @@ def _step(state: book.State, tick: int, index: int, action: Action) -> tuple[boo
 
 
 def _range(state: book.State, tick: int, actions: tuple[Action, ...],
-           lo: int, hi: int) -> tuple[book.State, str]:
+           lo: int, hi: int, local: Observations) -> tuple[book.State, str]:
     """Nonempty ordered range. Recompute the right side from the left result."""
     if hi == lo + 1:
-        return _step(state, tick, lo, actions[lo])
+        return _step(state, tick, lo, actions[lo], local[lo])
     mid = (lo + hi) // 2
-    intermediate, left = _range(state, tick, actions, lo, mid)
-    final, right = _range(intermediate, tick, actions, mid, hi)
+    intermediate, left = _range(state, tick, actions, lo, mid, local)
+    final, right = _range(intermediate, tick, actions, mid, hi, local)
     return final, canonical_hash("popperpad/model/external/join/1", [lo, mid, hi, left, right])
 
 
 def _replay(state: book.State, tick: int, actions: tuple[Action, ...],
-            policy: str) -> tuple[book.State, bytes]:
+            policy: str, local: Observations) -> tuple[book.State, bytes]:
     _current(state, tick)
     if type(policy) is not str or policy not in POLICIES or type(actions) is not tuple:
         raise ValueError("unsupported statement or batch")
     count = uint(len(actions), LIMIT, 1)
     if any(type(a) is not Action for a in actions):
         raise ValueError("expected actions")
-    final, digest = _range(state, tick, actions, 0, count)
+    if type(local) is not tuple or len(local) not in (0, count):
+        raise ValueError("unmatched local observation slots")
+    final, digest = _range(state, tick, actions, 0, count, local or (None,) * count)
     journal = {
         "domain": PROFILE, "contract": state.group.book, "round": tick,
         "policy": policy, "count": count, "effects": digest,
@@ -100,21 +106,24 @@ def _replay(state: book.State, tick: int, actions: tuple[Action, ...],
     return final, canonical_json_bytes(journal)
 
 
-def prepare(state: book.State, tick: int, actions: tuple[Action, ...], policy: str) -> bytes:
+def prepare(state: book.State, tick: int, actions: tuple[Action, ...], policy: str, *,
+            local: Observations = ()) -> bytes:
     """An untrusted submitter can prepare either candidate while disconnected."""
-    return _replay(state, tick, actions, policy)[1]
+    return _replay(state, tick, actions, policy, local)[1]
 
 
 def accept(current: book.State, tick: int, actions: tuple[Action, ...],
-           policy: str, statement: bytes) -> book.State:
+           policy: str, statement: bytes, *, local: Observations = ()) -> book.State:
     """Model a single atomic ledger invocation against current canonical state.
 
     The contract selects the domain, time and policy. Only the supplied
     action bytes and the proposed statement come from the submitter.
+    Optional Init checks are trusted first-hand observations, one slot
+    per action. They cannot come from the submitter or the statement.
     """
     if type(statement) is not bytes or not 0 < len(statement) <= 1024:
         raise ValueError("expected a bounded statement")
-    final, expected = _replay(current, tick, actions, policy)
+    final, expected = _replay(current, tick, actions, policy, local)
     if statement != expected:
         raise ValueError("statement changed or stale")
     return final

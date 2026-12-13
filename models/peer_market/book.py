@@ -17,6 +17,7 @@ from popperpad.core.rank import _keys
 from popperpad.core.values import DeeplyImmutable
 from popperpad.core.verifier import verify_ed25519_signature
 
+from . import init_terms
 from .evidence import check_task, report
 
 # Separate domains from one another, from payment systems and from the team API.
@@ -68,13 +69,21 @@ class Contract(DeeplyImmutable):
     address: str
     asset: str
     grants: tuple[tuple[str, int], ...]
+    allow_init: bool = False
 
     @property
     def book(self) -> str:
-        # The v1 identifier selects the entire fixed rule and signature profile.
-        return canonical_hash("popperpad/model/external/genesis/1", asdict(self))
+        data = asdict(self)
+        if data.pop("allow_init"):
+            return canonical_hash("popperpad/model/external/genesis/2", [
+                data, init_terms.CHECKER, init_terms.VERSION, init_terms.REVISION,
+            ])
+        # Never add a new service to the meaning of the original v1 ID.
+        return canonical_hash("popperpad/model/external/genesis/1", data)
 
     def validate(self) -> None:
+        if type(self.allow_init) is not bool:
+            raise ValueError("unknown contract profile")
         for pin in (self.network, self.address, self.asset):
             reference(pin)
         _validate_grants(self.grants)
@@ -139,7 +148,7 @@ def verifies(key: str, signature: bytes, message: bytes) -> bool:
                                     signature=signature, message=message)
 
 
-def _reserve(cell: Cell, buyer: str, body: dict, tick: int, child) -> tuple[Cell, ...]:
+def _reserve(cell: Cell, buyer: str, body: dict, tick: int, child, allow_init: bool) -> tuple[Cell, ...]:
     if buyer != cell.owner or cell.offer is not None:
         raise ValueError("unavailable funds")
     _keys(body, {"task", "provider", "price", "until"}, "reserve")
@@ -148,7 +157,7 @@ def _reserve(cell: Cell, buyer: str, body: dict, tick: int, child) -> tuple[Cell
     if body["provider"] is not None and principal_id(body["provider"]) == buyer:
         raise ValueError("self payment")
     task = body["task"]
-    check_task(task)
+    check_task(task, allow_init=allow_init)
     if task["kind"] == "storage" and not tick < task["period"] < until:
         raise ValueError("retrieval outside contract")
     escrow = child(0, buyer, price, canonical_json_bytes(body))
@@ -157,7 +166,7 @@ def _reserve(cell: Cell, buyer: str, body: dict, tick: int, child) -> tuple[Cell
     return escrow, child(1, buyer, cell.amount - price)
 
 
-def _resolve(cell, actor, action, body, tick, command, evidence, received):
+def _resolve(cell, actor, action, body, tick, command, evidence, received, local):
     if cell.offer is None:
         raise ValueError("missing escrow")
     offer = decode(cell.offer)
@@ -171,7 +180,7 @@ def _resolve(cell, actor, action, body, tick, command, evidence, received):
     if offer["provider"] is not None and actor != offer["provider"]:
         raise ValueError("wrong provider")
     task = offer["task"]
-    if canonical_json_bytes(body) != canonical_json_bytes(report(task, evidence, tick)):
+    if canonical_json_bytes(body) != canonical_json_bytes(report(task, evidence, tick, local=local)):
         raise ValueError("wrong report")
     if task["kind"] == "storage":
         if not verifies(cell.owner, received, acknowledgement(command)):
@@ -180,7 +189,8 @@ def _resolve(cell, actor, action, body, tick, command, evidence, received):
         raise ValueError("unexpected acknowledgement")
 
 
-def propose(state: State, command: bytes, tick: int, evidence: bytes = b"", received: bytes = b"") -> Proposal:
+def propose(state: State, command: bytes, tick: int, evidence: bytes = b"", received: bytes = b"",
+            *, local: init_terms.Observation | None = None) -> Proposal:
     """Evaluate one transaction with one consumed output and at most two new ones."""
     doc = decode(command)
     actor = signed(doc, COMMAND, {"book", "input", "tick", "action", "body"}, "actor")
@@ -192,6 +202,9 @@ def propose(state: State, command: bytes, tick: int, evidence: bytes = b"", rece
     if cell is None or tick < cell.since or key in state.retired:
         raise ValueError("spent, missing or future input")
     action, body = doc["action"], doc["body"]
+    allow_init = type(state.group) is Contract and state.group.allow_init
+    if local is not None and (not allow_init or action != "claim"):
+        raise ValueError("unexpected local replay")
     # The command commits to the digest of delivered evidence. Neither certificate
     # ordering nor a different set of eligible voters can create a second output.
     decision = canonical_hash(COMMAND, {k: v for k, v in doc.items() if k != "signature"})
@@ -202,9 +215,9 @@ def propose(state: State, command: bytes, tick: int, evidence: bytes = b"", rece
     if action == "reserve":
         if evidence or received:
             raise ValueError("unexpected service evidence")
-        outputs = _reserve(cell, actor, body, tick, child)
+        outputs = _reserve(cell, actor, body, tick, child, allow_init)
     else:
-        _resolve(cell, actor, action, body, tick, command, evidence, received)
+        _resolve(cell, actor, action, body, tick, command, evidence, received, local)
         outputs = (child(0, actor, cell.amount),)
     if sum(c.amount for c in outputs) != cell.amount:
         raise ValueError("supply changed")

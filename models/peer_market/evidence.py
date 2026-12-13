@@ -15,6 +15,8 @@ from popperpad.core.peer_reader import (
 )
 from popperpad.core.rank import _keys
 
+from . import init_terms
+
 RETRIEVAL = "popperpad/model/retrieval/1"
 
 
@@ -57,7 +59,7 @@ def review(candidate: bytes) -> str:
     return "valid"
 
 
-def check_task(task: dict) -> None:
+def check_task(task: dict, *, allow_init: bool = False) -> None:
     """The offer pins a specific service, target and verification policy."""
     if type(task) is not dict:
         raise ValueError("missing task")
@@ -67,6 +69,8 @@ def check_task(task: dict) -> None:
         reference(task["artifact"])
         if type(task["pay_rejections"]) is not bool or task["checker"] != READER_POLICY:
             raise ValueError("unknown review policy")
+    elif allow_init and kind in init_terms.KINDS:
+        init_terms.check_task(task)
     elif kind == "compute":
         _keys(task, {"kind", "claim", "checker"}, "computation")
         reference(task["claim"])
@@ -84,10 +88,14 @@ def check_task(task: dict) -> None:
         raise ValueError("unsupported service")
 
 
-def report(task: dict, evidence: bytes, tick: int) -> dict:
+def report(task: dict, evidence: bytes, tick: int, *, local: init_terms.Observation | None = None) -> dict:
     """Derive the decisive report from bytes, never from the seller's assertion."""
-    check_task(task)
     uint(tick)
+    if type(task) is dict and task.get("kind") in init_terms.KINDS:
+        return init_terms.report(task, evidence, local)
+    if local is not None:
+        raise ValueError("unexpected local replay")
+    check_task(task)
     if type(evidence) is not bytes or not 0 < len(evidence) <= MAX_FRAME:
         raise ValueError("missing or oversized evidence")
     artifact = sha256_bytes(evidence)

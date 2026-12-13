@@ -135,7 +135,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install .
+      - run: python -m pip install '.[dev]'
       - name: Check finite replacements and replay ZenoFCIS receipts
         shell: bash
         run: |
@@ -163,6 +163,14 @@ jobs:
         run: |
           export POPPERPAD_TEST_LEAN="$RUNNER_TEMP/lean-4.30.0-linux/bin/lean"
           cargo test --locked --manifest-path rust/popperpad-bundle/Cargo.toml --test public_replay -- --include-ignored
+      - name: Qualify the optional award against two independent local proof checks
+        run: |
+          set -euo pipefail
+          export POPPERPAD_TEST_LEAN="$RUNNER_TEMP/lean-4.30.0-linux/bin/lean"
+          export POPPERPAD_BUNDLE_BIN="$GITHUB_WORKSPACE/rust/popperpad-bundle/target/debug/popperpad-bundle"
+          export POPPERPAD_REQUIRE_INIT=1
+          cargo build --locked --manifest-path rust/popperpad-bundle/Cargo.toml --bin popperpad-bundle
+          python -m pytest -q -ra tests/test_peer_init.py::test_replay_with_real_pinned_reader
       - name: Preserve finite programs, receipts and counterexamples
         if: always()
         uses: actions/upload-artifact@v4
