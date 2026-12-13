@@ -110,6 +110,7 @@ def test_anonymous_check_then_retrospective_award_storage_and_cpu():
     paid, _ = p.submit(held, cmd, 6, problem)
     assert [paid.funds(k) for k in p.users] == [0, 0, 4, 6]
     assert paid.supply == 10 and all(c.offer is None for c in paid.unspent)
+    assert len(paid.retired) == 6 and paid.retired.isdisjoint(c.key for c in paid.unspent)
     assert review(p.math) == "valid"
 
 

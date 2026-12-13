@@ -68,6 +68,7 @@ class Cell(DeeplyImmutable):
 class State(DeeplyImmutable):
     group: Group
     unspent: tuple[Cell, ...]
+    retired: frozenset[str] = frozenset()
 
     def funds(self, owner: str) -> int:
         return sum(c.amount for c in self.unspent if c.owner == owner and c.offer is None)
@@ -161,7 +162,7 @@ def propose(state: State, command: bytes, tick: int, evidence: bytes = b"", rece
         raise ValueError("wrong group or round")
     key = reference(doc["input"])
     cell = next((c for c in state.unspent if c.key == key), None)
-    if cell is None or tick < cell.since:
+    if cell is None or tick < cell.since or key in state.retired:
         raise ValueError("spent, missing or future input")
     action, body = doc["action"], doc["body"]
     # The command commits to the digest of delivered evidence. Neither certificate
@@ -180,6 +181,10 @@ def propose(state: State, command: bytes, tick: int, evidence: bytes = b"", rece
         outputs = (child(0, actor, cell.amount),)
     if sum(c.amount for c in outputs) != cell.amount:
         raise ValueError("supply changed")
+    created = {c.key for c in outputs}
+    if (len(created) != len(outputs) or not created.isdisjoint(state.retired)
+            or any(c.key in created for c in state.unspent)):
+        raise ValueError("output key already used")
     return Proposal(book, key, decision, outputs)
 
 
@@ -215,4 +220,4 @@ def apply(state: State, command: bytes, tick: int, signatures: tuple[Signature, 
         raise ValueError("colliding output")
     if sum(c.amount for c in cells) != state.supply:
         raise ValueError("unbalanced transition")
-    return State(state.group, cells)
+    return State(state.group, cells, state.retired | {proposal.source})

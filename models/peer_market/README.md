@@ -30,7 +30,7 @@ even without faulty voters. There is no view change, membership change,
 conflict resolution, fair ordering or data availability protocol here.
 
 The single-input restriction avoids atomic commits across multiple inputs.
-It can strand small balances. The tuple state and vote history are simple
+It can strand small balances. The tuple state, retired input set and vote history are simple
 reference values, with linear lookup and replay costs. There is no issuance
 after genesis, conversion between groups or guarantee of future capacity.
 

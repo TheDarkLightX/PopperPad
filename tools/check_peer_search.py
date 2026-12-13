@@ -207,7 +207,10 @@ def main():
               [BOOL], square_filter(table))
     from peer_publications import compare_publications
 
+    from peer_services import compare_services
+
     compare_publications(binary, args.output, check, interval)
+    compare_services(binary, args.output, check, interval)
     if args.baseline:
         from peer_decisions import compare
 
