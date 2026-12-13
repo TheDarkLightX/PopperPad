@@ -112,6 +112,19 @@ def worker_tables():
     return tables
 
 
+def check_lean_rows(tables):
+    """Bind the Lean numerals to the source under test, including each period."""
+    path = Path(__file__).resolve().parents[1] / "formal/PeerSquares.lean"
+    source = path.read_text(encoding="utf-8")
+    declared = [line for line in source.splitlines() if line.startswith("def mod")]
+    expected = []
+    for table in tables:
+        rows = [(len(bits), int(bits[::-1], 2)) for bits in table]
+        expected.append(f"def mod{len(table)} : List Row := {rows}")
+    if declared != expected:
+        raise ValueError("worker tables differ from the Lean constants")
+
+
 def square_filter(table):
     """Evaluate every (target, first coordinate) residue for one stage."""
     def build(e, variant, target, x):
@@ -180,7 +193,9 @@ def main():
     check(binary, args.output, "offers", [BOOL] * 6 + [interval(0, 2)] * 2, [BOOL, BOOL], offers)
     check(binary, args.output, "rank",
           [BOOL, BOOL, interval(0, 7), interval(0, 8), interval(1, 8)], [BOOL], rank)
-    for table in worker_tables():
+    tables = worker_tables()
+    check_lean_rows(tables)
+    for table in tables:
         m = len(table)
         check(binary, args.output, f"squares-{m}", [interval(0, m - 1)] * 2,
               [BOOL], square_filter(table))
