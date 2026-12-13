@@ -206,6 +206,7 @@ def main():
         check(binary, args.output, f"squares-{m}", [interval(0, m - 1)] * 2,
               [BOOL], square_filter(table))
     from market_design import export
+    from peer_feedback import compare_feedback
     from peer_init import compare_init
     from peer_publications import compare_publications
     from peer_services import compare_services
@@ -218,6 +219,7 @@ def main():
     compare_sharing(binary, args.output, check, interval)
     compare_settlement(binary, args.output, check, interval)
     compare_init(binary, args.output, check, interval)
+    compare_feedback(binary, args.output, check, interval)
     if args.baseline:
         from peer_decisions import compare
 

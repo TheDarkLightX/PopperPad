@@ -1,6 +1,7 @@
 # Peershare qualification record
 
-Read this alongside the [design and rollout conditions](decentralized-compute.md).
+Read this alongside the [design and rollout conditions](decentralized-compute.md)
+and the [experiment on automated capacity advice](peershare-feedback.md).
 All signers, balances and jobs in the comparisons below are synthetic.
 The public programs run offline. Use a healthy machine with the development
 dependencies installed. Heavy checks run on hosted machines on the development
