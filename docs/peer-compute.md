@@ -23,7 +23,12 @@ popperpad peer doctor
 
 Compare the printed `runtime` hashes on both machines. A difference means
 the local arithmetic programs differ. Install the same revision and post
-a fresh job if necessary. The diagnostic samples local sensors once without
+a fresh job if necessary. The optimized worker changes this hash. Existing
+signed jobs need their original matching worker. To replace a pending job,
+wait for any live lease to end, check the status, cancel the open job and
+post a new one. Never edit the signed record.
+
+The diagnostic samples local sensors once without
 creating an identity, running a job or granting consent. A clear sample alone
 does not establish that the sandbox works or the machine is safe to run.
 

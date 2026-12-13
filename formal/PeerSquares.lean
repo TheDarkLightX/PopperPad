@@ -85,4 +85,11 @@ theorem direct_prefix (hit : Nat → Bool) (xs ys : List Nat) :
   | nil => rfl
   | cons x xs ih => cases hx : hit x <;> simp [List.find?, hx, ih]
 
+-- Compare the cost of two adjacent full lifts, each with at least one
+-- survivor. Their final cardinality is the same for coprime widths.
+theorem order_cost (p q a b : Nat) :
+    p + (a+1)*q ≤ q + (b+1)*p ↔ a*q ≤ b*p := by
+  rw [Nat.succ_mul, Nat.succ_mul]
+  omega
+
 end PeerSquares

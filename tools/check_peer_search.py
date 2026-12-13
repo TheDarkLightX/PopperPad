@@ -7,6 +7,8 @@ Each model also has a deliberately incorrect replacement that must be refuted.
 from __future__ import annotations
 
 import argparse
+import ast
+import hashlib
 import json
 import math
 import subprocess
@@ -90,6 +92,55 @@ def rank(e, variant, modular, found, x, target, modulus):
     return [e("And", hit, found if variant == "wrong" else e("Not", found))]
 
 
+def worker_tables():
+    """Read the literal tables from the checked-in child without executing it."""
+    path = Path(__file__).resolve().parents[1] / "src/popperpad/peer/_kernel.py"
+    source = path.read_bytes()
+    print("kernel sha256", hashlib.sha256(source).hexdigest())
+    tree = ast.parse(source)
+    assignment, = [s for s in tree.body if isinstance(s, ast.Assign)
+                   and any(isinstance(t, ast.Name) and t.id == "SQUARE_FILTERS" for t in s.targets)]
+    tables = ast.literal_eval(assignment.value)
+    if type(tables) is not tuple or not tables:
+        raise ValueError("missing tables")
+    for table in tables:
+        if type(table) is not tuple or len(table) < 2:
+            raise ValueError("invalid square filter")
+        if any(type(row) is not str or not row or set(row) - {"0", "1"}
+               or len(table) % len(row) for row in table):
+            raise ValueError("invalid residue period")
+    return tables
+
+
+def square_filter(table):
+    """Evaluate every (target, first coordinate) residue for one stage."""
+    def build(e, variant, target, x):
+        def mod(value, m):
+            divisor = e("Int", str(m))
+            return e("Sub", value, e("Mul", divisor, e("DivFloor", value, divisor)))
+
+        yes, no = e("Bool", True), e("Bool", False)
+        result = no
+        if variant == "reference":
+            square = e("Mul", x, x)
+            for b in range(len(table)):
+                total = e("Add", square, e("Int", str(b*b)))
+                match = e("Eq", target, mod(total, len(table)))
+                result = e("Select", match, yes, result)
+        else:
+            positions = {width: mod(x, width) for width in sorted(set(map(len, table)))}
+            for n, row in enumerate(table):
+                hit = no
+                for i, bit in enumerate(row):
+                    if bit == "1" and not (variant == "wrong" and n == i == 0):
+                        matches = e("Eq", positions[len(row)], e("Int", str(i)))
+                        hit = e("Select", matches, yes, hit)
+                result = e("Select", e("Eq", target, e("Int", str(n))), hit, result)
+        return [result]
+
+    return build
+
+
 def check(binary, directory, name, inputs, outputs, build):
     def run(label, verdict, *args):
         result = subprocess.run([binary, "--no-kb", *args], cwd=directory,
@@ -129,6 +180,10 @@ def main():
     check(binary, args.output, "offers", [BOOL] * 6 + [interval(0, 2)] * 2, [BOOL, BOOL], offers)
     check(binary, args.output, "rank",
           [BOOL, BOOL, interval(0, 7), interval(0, 8), interval(1, 8)], [BOOL], rank)
+    for table in worker_tables():
+        m = len(table)
+        check(binary, args.output, f"squares-{m}", [interval(0, m - 1)] * 2,
+              [BOOL], square_filter(table))
 
 
 if __name__ == "__main__":

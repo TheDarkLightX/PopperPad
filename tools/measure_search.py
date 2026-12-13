@@ -1,17 +1,16 @@
-"""Deterministic CPU comparisons for the closed worker's arithmetic only.
+"""Compare numeric work only, charging filter setup on every request.
 
-All variants build their filter once per request. Every arm returns a trace
-of chunk endpoints and witnesses, checked against exhaustive enumeration.
-Imported by measure_peer.py. No identity, network, subprocess or issuer access.
+The unfiltered reference preserves the original loop and the other controls
+compare the best fixed filters from development. The separate child timings
+in measure_peer.py run the actual isolated programs from both checkouts.
 """
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import random
-import statistics
 import time
+from pathlib import Path
 
 from popperpad.peer import _kernel as kernel
 
@@ -28,15 +27,43 @@ def original(start, stop, op, target, modulus, witness):
     return witness
 
 
-def scan(start, stop, target, mask):
-    for n in range(start, stop):
-        if mask and not mask[n % len(mask)]:
+def fixed_lift(n):
+    period, offsets = 1, (0,)
+    for m in (16, 3, 5, 7):
+        width = m // 2 if m == 16 else m
+        squares = {x*x % m for x in range(width)}
+        lifted = []
+        for base in range(0, period * width, period):
+            for offset in offsets:
+                a = base + offset
+                if (n - a*a) % m in squares:
+                    lifted.append(a)
+        period, offsets = period * width, tuple(lifted)
+        if not offsets:
+            break
+    return period, offsets
+
+
+def control(n, factors, ordered):
+    """Reconstruct a competing fixed wheel once per job."""
+    period, offsets = 1, (0,)
+    rows = [CONTROLS[q][n % q] for q in factors]
+    if "0" in rows:
+        return 1, ()
+    if ordered:
+        rows.sort(key=lambda row: (row.count("1") - 1) / len(row))
+    for row in rows:
+        if len(row) == 1:
             continue
-        other = target - n*n
-        b = math.isqrt(other)
-        if b*b == other:
-            return n, b
-    return None
+        span = period * len(row)
+        lifted = []
+        for base in range(0, span, period):
+            for offset in offsets:
+                x = base + offset
+                if row[x % len(row)] == "1":
+                    lifted.append(x)
+        period, offsets = span, tuple(lifted)
+    return period, offsets
 
 
 def masks(m):
@@ -49,75 +76,32 @@ def masks(m):
     return tuple(rows)
 
 
-TABLES = {m: masks(m) for m in (16, 3, 9, 5, 7, 11)}
-SHORTLIST = ((16, 3, 5, 7), (16, 9, 5, 7), (16, 9, 5, 11))
+CONTROLS = {m: masks(m) for m in (16, 9, 5, 11)}
 
 
-def compressed(target, stop, factors, sort):
-    rows = [TABLES[m][target % m] for m in factors]
-    if "0" in rows:
-        return 1, ()
-    if sort:
-        rows.sort(key=lambda bits: (bits.count("1") - 1) / len(bits))
-    period, offsets = 1, (0,)
-    for bits in rows:
-        width = len(bits)
-        if width == 1:
-            continue
-        span = period * width
-        if span > stop:
-            break
-        lifted = []
-        for base in range(0, span, period):
-            for offset in offsets:
-                a = base + offset
-                if bits[a % width] == "1":
-                    lifted.append(a)
-        period, offsets = span, tuple(lifted)
-    return period, offsets
-
-
-def trace(job, method, factors):
+def trace(job, method):
     lo, hi, op, n, modulus = job
-    answer = wheel = mask = None
+    answer = wheel = None
     events = []
-    if method == "mask":
-        squares = {i*i % 64 for i in range(32)}
-        mask = tuple((n - i*i) % 64 in squares for i in range(32))
-    elif method == "lift":
-        wheel = kernel.square_wheel(n, hi, factors)
-    elif method.startswith(("ordered-", "table-")):
-        kind, raw = method.split("-")
-        prefix = min(hi, int(raw))
-        if prefix:
-            for a in range(lo, prefix):
-                rest = n - a*a
-                b = math.isqrt(rest)
-                if b*b == rest:
-                    answer = a, b
-                    break
-            if answer is not None:
-                return [(answer[0]+1, answer)]
-            if prefix == hi:
-                return [(hi, None)]
-            lo = prefix
-        wheel = compressed(n, hi, factors, kind == "ordered")
-    end = min(hi, job[0] + kernel.CHUNK)
+    if method == "lift":
+        wheel = fixed_lift(n)
+    elif method in ("static", "ordered"):
+        wheel = control(n, (16, 9, 5, 11), method == "ordered")
     while lo < hi:
+        end = min(hi, lo + kernel.CHUNK)
         if method == "original":
             answer = original(lo, end, op, n, modulus, answer)
-        elif method == "rank":
-            answer = kernel.rank_chunk(lo, end, op, n, modulus, answer)
-        elif wheel:
+        elif method != "worker":
             answer = kernel.square_chunk(lo, end, n, wheel)
+        elif op == "two-squares":
+            answer, wheel = kernel.square_step(lo, end, n, wheel)
         else:
-            answer = scan(lo, end, n, mask)
+            answer = kernel.rank_chunk(lo, end, op, n, modulus, answer)
         if op == "two-squares" and answer is not None:
             events.append((answer[0] + 1, answer))
             break
         events.append((end, answer if end == hi else None))
         lo = end
-        end = min(hi, lo + kernel.CHUNK)
     return events
 
 
@@ -145,38 +129,22 @@ def panels(seed):
     return {"long": long, "early": early, "next": other, "tiny": tiny, "rank": ranks}
 
 
-def measure(panel, rotation):
+def arithmetic(seed):
+    panel = panels(seed)
     rows = {}
     for group, jobs in panel.items():
-        if group == "rank":
-            cases = [("original", ()), ("rank", ())]
-        else:
-            cases = [("original", ()), ("scan", ()), ("mask", ())]
-            cases.extend(("lift", f) for f in SHORTLIST)
-            cases.extend((f"{kind}-{prefix}", f) for f in SHORTLIST
-                         for prefix in (0, 64, 128) for kind in ("ordered", "table"))
-        random.Random(117 + len(group) + rotation).shuffle(cases)
-        expected = [trace(job, "original", ()) for job in jobs]
-        for method, factors in cases:
-            key = method + ("-" + str(math.prod(factors)) if factors else "")
+        cases = ["original", "worker"]
+        if group == "long":
+            cases.extend(("lift", "static", "ordered"))
+        random.Random(seed + len(group)).shuffle(cases)
+        expected = [trace(job, "original") for job in jobs]
+        for method in cases:
             clock = time.monotonic_ns()
             cpu = time.process_time_ns()
-            observed = [trace(job, method, factors) for job in jobs]
+            observed = [trace(job, method) for job in jobs]
             elapsed = [time.process_time_ns() - cpu, time.monotonic_ns() - clock]
             if observed != expected:
-                raise ValueError(f"trace mismatch {group} {key} {rotation}")
-            rows.setdefault(group, {})[key] = elapsed
-    return {"rotation": rotation, "input": hashlib.sha256(repr(panel).encode()).hexdigest(), "costs": rows}
-
-
-def development():
-    panel = {}
-    for seed in (117, 6117, 31643, 72047):
-        for name, jobs in panels(seed).items():
-            panel.setdefault(name, []).extend(jobs)
-    rows = [measure(panel, i) for i in range(7)]
-    for r in rows:
-        print("search-sample", json.dumps(r, sort_keys=True))
-    totals = {k: statistics.median(r["costs"]["long"][k][0] for r in rows)
-              for k in rows[0]["costs"]["long"]}
-    print("search-median-ns", json.dumps(totals, sort_keys=True))
+                raise ValueError(f"trace mismatch {group} {method} {seed}")
+            rows.setdefault(group, {})[method] = elapsed
+    return {"seed": seed, "input": hashlib.sha256(repr(panel).encode()).hexdigest(),
+            "kernel": hashlib.sha256(Path(kernel.__file__).read_bytes()).hexdigest(), "costs": rows}

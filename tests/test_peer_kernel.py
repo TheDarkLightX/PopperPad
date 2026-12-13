@@ -25,34 +25,50 @@ def direct(target, start, stop):
 def test_square_filter_preserves_every_small_first_witness_and_miss():
     for target in range(1, 8192):
         stop = math.isqrt(target // 2) + 1
-        wheel = kernel.square_wheel(target, stop, kernel.SQUARE_MODULI)
-        assert kernel.square_chunk(0, stop, target, wheel) == direct(target, 0, stop)
+        wheel = kernel.square_wheel(target, stop)
+        expected = direct(target, 0, stop)
+        assert kernel.square_chunk(0, stop, target, wheel) == expected
+        assert kernel.square_step(0, stop, target, None)[0] == expected
     # Each permitted slice has its own first solution.
-    wheel = kernel.square_wheel(65, 6, kernel.SQUARE_MODULI)
+    wheel = kernel.square_wheel(65, 6)
     assert kernel.square_chunk(0, 6, 65, wheel) == (1, 8)
     assert kernel.square_chunk(2, 6, 65, wheel) == (4, 7)
 
 
-def test_each_lift_matches_one_composite_residue_table_in_order():
-    for length in range(1, len(kernel.SQUARE_MODULI) + 1):
-        factors = kernel.SQUARE_MODULI[:length]
-        modulus = math.prod(factors)
-        period = modulus // 2
-        squares = {x*x % modulus for x in range(modulus)}
-        for i in range(min(128, modulus)):
-            target = (i * 1000003) % modulus
-            expected = tuple(x for x in range(period) if (target - x*x) % modulus in squares)
-            actual, offsets = kernel.square_wheel(target, period, factors)
-            assert offsets == expected
-            if offsets:
-                assert actual == period
+def test_each_worker_row_is_the_shortest_exact_pattern():
+    for table in kernel.SQUARE_FILTERS:
+        m = len(table)
+        for n, row in enumerate(table):
+            possible = {a for a in range(m) for b in range(m) if (a*a + b*b) % m == n}
+            bits = "".join("1" if a in possible else "0" for a in range(m))
+            assert row * (m // len(row)) == bits
+            assert all(bits[:k] * (m // k) != bits for k in range(1, len(row)))
+
+
+def test_all_lifted_offsets_match_the_composite_modulus_in_order():
+    modulus = math.prod(map(len, kernel.SQUARE_FILTERS))
+    period = modulus // 2
+    squares = {x*x % modulus for x in range(modulus)}
+    for target in range(modulus):
+        expected = tuple(x for x in range(period) if (target - x*x) % modulus in squares)
+        span, offsets = kernel.square_wheel(target, period)
+        assert period % span == 0
+        assert tuple(base + x for base in range(0, period, span) for x in offsets) == expected
+
+
+def test_prefix_and_partial_wheels_agree_on_both_sides_of_each_boundary():
+    for stop in (127, 128, 129, 130, 359, 360, 361, 839, 840, 841, 2519, 2520, 2521):
+        for delta in (0, 1, 3, 7, 11, 27, 90):
+            target = 2 * (stop - 1)**2 + delta
+            result, _ = kernel.square_step(0, stop, target, None)
+            assert result == direct(target, 0, stop)
 
 
 def test_slices_at_partial_periods_and_maximum_target():
     for target in (2 * CHUNK**2, 2 * CHUNK**2 + 322, 3**18 + 7**12, (1 << 53) - 1,
                    1234567**2 + 90000000**2):
         stop = math.isqrt(target // 2) + 1
-        wheel = kernel.square_wheel(target, stop, kernel.SQUARE_MODULI)
+        wheel = kernel.square_wheel(target, stop)
         for start in (0, wheel[0] - 1, CHUNK - 2, CHUNK, stop - 1, max(0, stop - CHUNK), 1234500):
             if start < stop:
                 end = min(stop, start + CHUNK)

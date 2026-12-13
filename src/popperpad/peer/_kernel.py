@@ -11,9 +11,18 @@ import resource
 import sys
 
 CHUNK = 16384
-# The first stage has period 8 because (a + 8)**2 == a**2 modulo 16.
-# Each following odd modulus extends the preceding period by its own factor.
-SQUARE_MODULI = (16, 9, 5, 7)
+SQUARE_PREFIX = 128
+
+# Table length is the modulus m. Row n % m is the shortest repeating
+# pattern of possible first coordinates for a*a + b*b == n (mod m).
+# The exhaustive tests and tools/check_peer_search.py reconstruct the relation.
+SQUARE_FILTERS = (
+    ("1000", "11001001", "01", "0", "10", "01100011", "0", "0",
+     "0010", "10011100", "01", "0", "0", "00110110", "0", "0"),
+    ("100", "110100101", "011", "0", "101100110", "011", "0", "100111100", "011"),
+    ("1", "11001", "01001", "00110", "10110"),
+    ("1000000", "1110011", "1101101", "0101101", "1011110", "0110011", "0011110"),
+)
 
 
 def linux():
@@ -87,24 +96,31 @@ def darwin():
         raise RuntimeError("isolation refused")
 
 
-def square_wheel(target, stop, moduli):
-    """Build increasing offsets that can still give a square in each period."""
+def square_wheel(target, stop):
+    """Build increasing offsets for just the periods that fit this job."""
+    rows = [table[target % len(table)] for table in SQUARE_FILTERS]
+    if "0" in rows:
+        return 1, ()
+    # With coprime widths p,q and a,b survivors, two stages visit
+    # p + a*q or q + b*p cells per incoming offset. Sort (a-1)/p
+    # using an exact common denominator. Truncation only weakens pruning.
+    scale = math.prod(map(len, rows))
+    rows.sort(key=lambda row: (row.count("1") - 1) * (scale // len(row)))
     period, offsets = 1, (0,)
-    for modulus in moduli:
-        width = modulus // 2 if modulus % 4 == 0 else modulus
+    for row in rows:
+        width = len(row)
+        if width == 1:
+            continue
         span = period * width
         if span > stop:
             break
-        squares = {b * b % modulus for b in range(width)}
         lifted = []
         for base in range(0, span, period):
             for offset in offsets:
                 a = base + offset
-                if (target - a*a) % modulus in squares:
+                if row[a % width] == "1":
                     lifted.append(a)
         period, offsets = span, tuple(lifted)
-        if not offsets:
-            break
     return period, offsets
 
 
@@ -125,6 +141,22 @@ def square_chunk(start, stop, target, wheel):
             if b*b == other:
                 return a, b
     return None
+
+
+def square_step(start, stop, target, wheel):
+    """Probe a short prefix before paying for the filter, once per job."""
+    if wheel is None:
+        until = min(start + SQUARE_PREFIX, stop)
+        for a in range(start, until):
+            other = target - a*a
+            b = math.isqrt(other)
+            if b*b == other:
+                return (a, b), None
+        if until == stop:
+            return None, None
+        wheel = square_wheel(target, stop)
+        start = until
+    return square_chunk(start, stop, target, wheel), wheel
 
 
 def rank_chunk(start, stop, op, target, modulus, witness):
@@ -167,9 +199,7 @@ def run():
         if op == "two-squares":
             # No per-job arithmetic until the first permit. Even an empty
             # wheel advances at most one chunk for each subsequent permit.
-            if wheel is None:
-                wheel = square_wheel(target, stop, SQUARE_MODULI)
-            witness = square_chunk(cursor, end, target, wheel)
+            witness, wheel = square_step(cursor, end, target, wheel)
             if witness is not None:
                 end = witness[0] + 1
         else:

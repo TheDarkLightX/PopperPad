@@ -120,18 +120,58 @@ def catalog(rng, observed, costs, counts):
         counts[label] = calls
 
 
+def isolated(observed, costs, memory_mib):
+    """Two fixed synthetic jobs. Include startup, permits, duty cycle and reaping."""
+    from tempfile import TemporaryDirectory
+
+    from popperpad.core.peer_exchange import Caps
+    from popperpad.peer import execution
+
+    source = Path(execution.__file__).with_name("_kernel.py").read_bytes()
+    width, word = 1 << 16, 1 << 32
+    for op, lo, stop, n, modulus, expected in (
+        ("two-squares", 0, width + 1, 2 * width**2, None, [width, width]),
+        ("mod-equals", word - width, word, word - 1, word, word - 1),
+    ):
+        counters = []
+
+        def permit():
+            counters.append(True)
+
+        progress = []
+        problem = Problem(sha256_bytes(b"fixture"), "01" * 32, "02" * 32, sha256_bytes(source),
+                          lo, stop, op, n, modulus)
+        caps = Caps(stop - lo, 5, memory_mib << 20, 120)
+        with TemporaryDirectory() as folder:
+            before = time.monotonic_ns()
+            result, usage = execution.execute(
+                source, problem, caps, Path(folder), time.monotonic() + caps.wall_seconds,
+                permit, lambda label, completed: progress.append((label, completed)))
+            elapsed = time.monotonic_ns() - before
+        witness = result["output"]["witness"]
+        if (witness != expected or progress[-1] != ("computing", stop - lo)
+                or len(counters) != 1 + (stop - lo + 16383) // 16384):
+            raise ValueError("unexpected isolated result")
+        observed.append((op, witness, progress[-1], len(counters)))
+        costs["child-" + op] = [usage["cpu_us"] * 1000, elapsed]
+    return hashlib.sha256(source).hexdigest()
+
+
 def sample(seed):
     rng = random.Random(seed)
     observed, costs, counts = [], {}, {}
     planning(rng, observed, costs)
     catalog(rng, observed, costs, counts)
+    child = None
+    if "POPPERPAD_TEST_WORKER_MIB" in os.environ:
+        child = isolated(observed, costs, int(os.environ["POPPERPAD_TEST_WORKER_MIB"]))
     return dict(seed=seed, outputs=sha256_bytes(repr(observed).encode("ascii")),
                 source=[digest(m.__file__) for m in (peer_plan, journal)],
-                costs=costs, counts=counts)
+                costs=costs, counts=counts, child=child)
 
 
 def compare(baseline, candidate):
-    pairs = []
+    pairs, samples = [], []
     for seed in range(88417, 88424):
         row = {}
         order = ("before", "after") if seed % 2 else ("after", "before")
@@ -139,12 +179,23 @@ def compare(baseline, candidate):
             tree = baseline if arm == "before" else candidate
             src = tree.resolve() / "src"
             env = dict(os.environ, PYTHONPATH=str(src), PYTHONHASHSEED="27")
-            data = subprocess.check_output([sys.executable, "-B", __file__, "--sample", str(seed)],
-                                           env=env, text=True)
+            command = [sys.executable, "-B", __file__, "--sample", str(seed)]
+            if arm == "after":
+                command.append("--arithmetic")
+            data = subprocess.check_output(command, env=env, text=True)
             value = json.loads(data)
             expected = [digest(src / "popperpad" / f) for f in ("core/peer_plan.py", "peer/journal.py")]
             if value["source"] != expected or value["seed"] != seed:
                 raise ValueError("unexpected measurement source")
+            kernel = digest(src / "popperpad/peer/_kernel.py")
+            if "POPPERPAD_TEST_WORKER_MIB" in env and value["child"] != kernel:
+                raise ValueError("unexpected isolated source")
+            if arm == "after":
+                numeric = value.pop("arithmetic")
+                if numeric["kernel"] != kernel or numeric["seed"] != seed:
+                    raise ValueError("unexpected arithmetic source")
+                samples.append(numeric)
+                print("search-sample", json.dumps(numeric, sort_keys=True))
             row[arm] = value
         if row["before"]["outputs"] != row["after"]["outputs"]:
             raise ValueError(f"result disagreement at seed {seed}")
@@ -154,6 +205,13 @@ def compare(baseline, candidate):
         ratios = [statistics.median(r["before"]["costs"][case][i] / r["after"]["costs"][case][i]
                                     for r in pairs) for i in (0, 1)]
         print(f"peer-ratio {case} cpu={ratios[0]:.3f} wall={ratios[1]:.3f}")
+    if len({s["input"] for s in samples}) != len(samples):
+        raise ValueError("repeated arithmetic input panel")
+    for case in samples[0]["costs"]:
+        values = [s["costs"][case] for s in samples]
+        ratios = [statistics.median(v["original"][i] / v["worker"][i] for v in values)
+                  for i in (0, 1)]
+        print(f"search-ratio {case} cpu={ratios[0]:.3f} wall={ratios[1]:.3f}")
 
 
 if __name__ == "__main__":
@@ -161,11 +219,14 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--baseline", type=Path)
     group.add_argument("--sample", type=int)
+    parser.add_argument("--arithmetic", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.sample is not None:
-        print(json.dumps(sample(args.sample)))
-    else:
-        from measure_search import development
+        result = sample(args.sample)
+        if args.arithmetic:
+            from measure_search import arithmetic
 
+            result["arithmetic"] = arithmetic(args.sample)
+        print(json.dumps(result))
+    else:
         compare(args.baseline, Path(__file__).resolve().parents[1])
-        development()

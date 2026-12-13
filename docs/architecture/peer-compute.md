@@ -87,6 +87,34 @@ lease at that head. One unavailable ID invalidates the whole batch. Batches
 can observe different heads. Contention, expiry, membership, debt and local
 controls are rechecked during actual work.
 
+## Numeric search
+
+The rank worker selects the predicate once per chunk. It tests every
+position in the signed interval, including the suffix after a hit. The
+independent reader can calculate the first matching position directly.
+
+For a square job, test up to 128 first coordinates directly. If needed,
+take one row for the target from each of the tables modulo 16, 9, 5 and 7.
+A one at position a says that some b satisfies the equation modulo that
+factor. Each row stores its shortest repeating pattern. An empty row
+eliminates the whole search. Otherwise expand the surviving offsets in
+ascending blocks, stopping before the period would exceed the first
+permitted interval. The full period divides 2,520. Using fewer rows can
+only add candidates to the exact integer square root test.
+
+For two full stages of coprime widths p and q with a and b surviving
+offsets, the two orders visit p + a*q or q + b*p cells per incoming
+offset. Sorting by (a-1)/p gives the cheaper order for every adjacent
+pair. This cost counts cells during construction. It excludes interpreter
+overhead and the work remaining after a partial construction.
+
+Apply the offsets in order to each permitted interval. Every integer
+solution must survive each modular test. The exact test therefore finds
+the same first pair. Even if there are no offsets the child needs a fresh
+permit before advancing across another chunk. A miss on this profile
+cannot earn credits. The runtime digest binds the worker source including
+its tables. See the [upgrade instructions](../peer-compute.md#install-the-same-revision-on-each-machine).
+
 ## Limits and trust
 
 - Only public integer data enters the local numeric program. The supervisor
@@ -148,6 +176,15 @@ previous to current process CPU and elapsed times. A ratio above one means
 the current version took less time. The catalog fixture measures ordered
 reads of an in-memory projection, excluding quorum, signatures and network.
 
+Arithmetic samples compare the unfiltered loop, the deployed functions
+and alternative filters on generated inputs. Every method must reproduce
+the same chunk boundaries and answers. The arithmetic times include
+per-request setup. Set `POPPERPAD_TEST_WORKER_MIB=128` on a compatible
+healthy host to also compare two fixed jobs using each checkout's actual
+isolated child. Those samples report child CPU and wall time from launch
+through reaping, including supervision delays in the wall measurement.
+They use synthetic permits and exclude networking and journal writes.
+
 With an export from the guide, run
 `"$POPPERPAD_BUNDLE_BIN" check-dir checked-answer/bundle checked-answer/options.json`
 and compare the returned bundle root with the separately retained citation.
@@ -167,6 +204,10 @@ has two devices, capacities 0–3, one job and four target choices. The
 offer model has two entries and two requested keys, including a missing
 key. It treats current eligibility as an input. The rank model compares
 the decision to record a match for both operations with positions 0–7,
-targets 0–8 and moduli 1–8. `formal/PeerOrder.zal`
+targets 0–8 and moduli 1–8. Four more checks read the literal filter rows
+from the worker and compare every target and position residue with direct
+enumeration of the second coordinate. The test suite also checks the
+ordered composite table over 5,040 targets and 2,520 positions each.
+`formal/PeerOrder.zal`
 models finite control observations on one order. The models do not establish
 a refinement proof of the deployed Python, Rust, platform or transport stack.
