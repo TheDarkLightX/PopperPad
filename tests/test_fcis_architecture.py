@@ -44,6 +44,7 @@ CORE_MODULES = (
     "popperpad.core.peer_control",
     "popperpad.core.peer_exchange",
     "popperpad.core.peer_plan",
+    "popperpad.core.peer_pool",
     "popperpad.core.peer_reader",
     "popperpad.core.peer_receipt",
     "popperpad.core.peershare",

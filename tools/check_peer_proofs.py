@@ -33,6 +33,8 @@ MODULES = {
                  "collision", "funded_payment", "projection", "conservation", "no_repeat"},
     "PeerFeedback": {"queue_window", "veto", "limited", "history", "oracle", "project_gap",
                      "exact_range", "bracket", "two_candidates", "optimal", "translated"},
+    "PeerPool": {"subset_price", "maximum_points", "repriced", "selected_tight",
+                 "split_bound", "allocation_bound", "conserved", "retain_provider"},
     "PeerBehavior": {"missing_square", "incomplete_rank", "no_authority",
                      "square_accounts", "rank_accounts"},
 }
