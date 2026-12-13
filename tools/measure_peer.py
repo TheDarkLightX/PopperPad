@@ -165,4 +165,7 @@ if __name__ == "__main__":
     if args.sample is not None:
         print(json.dumps(sample(args.sample)))
     else:
+        from measure_search import development
+
         compare(args.baseline, Path(__file__).resolve().parents[1])
+        development()

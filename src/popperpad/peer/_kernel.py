@@ -11,6 +11,9 @@ import resource
 import sys
 
 CHUNK = 16384
+# The first stage has period 8 because (a + 8)**2 == a**2 modulo 16.
+# Each following odd modulus extends the preceding period by its own factor.
+SQUARE_MODULI = (16, 9, 5, 7)
 
 
 def linux():
@@ -84,6 +87,59 @@ def darwin():
         raise RuntimeError("isolation refused")
 
 
+def square_wheel(target, stop, moduli):
+    """Build increasing offsets that can still give a square in each period."""
+    period, offsets = 1, (0,)
+    for modulus in moduli:
+        width = modulus // 2 if modulus % 4 == 0 else modulus
+        span = period * width
+        if span > stop:
+            break
+        squares = {b * b % modulus for b in range(width)}
+        lifted = []
+        for base in range(0, span, period):
+            for offset in offsets:
+                a = base + offset
+                if (target - a*a) % modulus in squares:
+                    lifted.append(a)
+        period, offsets = span, tuple(lifted)
+        if not offsets:
+            break
+    return period, offsets
+
+
+def square_chunk(start, stop, target, wheel):
+    """Check only this permitted slice, including both partial end blocks."""
+    period, offsets = wheel
+    if not offsets:
+        return None
+    for base in range(start - start % period, stop, period):
+        for offset in offsets:
+            a = base + offset
+            if a < start:
+                continue
+            if a >= stop:
+                return None
+            other = target - a*a
+            b = math.isqrt(other)
+            if b*b == other:
+                return a, b
+    return None
+
+
+def rank_chunk(start, stop, op, target, modulus, witness):
+    """Evaluate every predicate, including the suffix after the first match."""
+    if op == "equals":
+        for n in range(start, stop):
+            if n == target and witness is None:
+                witness = n
+    else:
+        for n in range(start, stop):
+            if n % modulus == target and witness is None:
+                witness = n
+    return witness
+
+
 def run():
     cpu, space = map(int, sys.argv[1:3])
     # Parse only trusted supervisor-generated bounded scalar parameters.
@@ -101,23 +157,23 @@ def run():
     else:
         raise RuntimeError("unsupported host")
     check_resident(space)
-    witness = None
+    witness = wheel = None
     cursor = start
     os.write(1, b"ready\n")
     while cursor < stop:
         if os.read(0, 1) != b"+":
             return
         end = min(cursor + CHUNK, stop)
-        for n in range(cursor, end):
-            if op == "two-squares":
-                other = target - n*n
-                root = math.isqrt(other)
-                if root*root == other:
-                    witness = [n, root]
-                    end = n + 1
-                    break
-            elif (n == target if op == "equals" else n % modulus == target) and witness is None:
-                witness = n
+        if op == "two-squares":
+            # No per-job arithmetic until the first permit. Even an empty
+            # wheel advances at most one chunk for each subsequent permit.
+            if wheel is None:
+                wheel = square_wheel(target, stop, SQUARE_MODULI)
+            witness = square_chunk(cursor, end, target, wheel)
+            if witness is not None:
+                end = witness[0] + 1
+        else:
+            witness = rank_chunk(cursor, end, op, target, modulus, witness)
         check_resident(space)
         cursor = end
         done = cursor == stop or (op == "two-squares" and witness is not None)
