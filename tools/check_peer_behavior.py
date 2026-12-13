@@ -9,9 +9,11 @@ import hashlib
 import json
 import math
 import os
+import resource
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 CHUNK = 1 << 14
@@ -66,6 +68,12 @@ def child(source, job, permits, memory_mib, cwd):
     return result.stdout
 
 
+def child_ns():
+    # This observer runs one child at a time and reaps it before reading again.
+    r = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return round((r.ru_utime + r.ru_stime) * 1e9)
+
+
 def compare_workers(baseline: Path, candidate: Path, memory_mib: int):
     kernels = [(root / "src/popperpad/peer/_kernel.py").read_bytes()
                for root in (baseline, candidate)]
@@ -84,27 +92,37 @@ def compare_workers(baseline: Path, candidate: Path, memory_mib: int):
     if (sys.platform == "darwin" and os.getenv("GITHUB_ACTIONS") == "true"
             and hashes[0] == BASE_KERNEL and memory_mib == 128):
         paired_mib = 512
-    checks = [(0, paired_mib), (1, paired_mib)]
-    if paired_mib != memory_mib:
-        checks.insert(0, (1, memory_mib))
     print(f"worker-budget candidate={memory_mib} paired={paired_mib} MiB", flush=True)
     count = 0
-    for job in fixtures():
+    for fixture, job in enumerate(fixtures()):
+        arms = (1, 0) if fixture % 2 else (0, 1)
+        checks = [(index, paired_mib) for index in arms]
+        if paired_mib != memory_mib:
+            checks.insert(0, (1, memory_mib))
         chunks = (job[1] - job[0] + CHUNK - 1) // CHUNK
         cases = [b"+" * i for i in range(chunks + 1)]
         if chunks > 1:
             cases.append(b"+-+")
         for permits in cases:
             required = expected(job, permits)
+            costs = {}
             for index, mib in checks:
                 label = f"kernel={hashes[index]} MiB={mib} job={job} input={permits!r}"
                 with tempfile.TemporaryDirectory() as folder:
                     try:
+                        cpu, wall = child_ns(), time.monotonic_ns()
                         output = child(kernels[index], job, permits, mib, folder)
+                        if mib == paired_mib:
+                            costs[("before", "after")[index]] = [child_ns() - cpu, time.monotonic_ns() - wall]
                     except RuntimeError as exc:
                         raise RuntimeError(f"{label} {exc}") from exc
                     if output != required or any(Path(folder).iterdir()):
                         raise ValueError(f"trace mismatch {label} {output!r} expected {required!r}")
+            if not permits or (chunks > 1 and permits in (b"+", b"+-+")):
+                case = {b"": "eof", b"+": "one-eof", b"+-+": "one-stop"}[permits]
+                report = dict(case=case, fixture=fixture, memory=paired_mib, costs=costs,
+                              frames=hashlib.sha256(required).hexdigest())
+                print("worker-refusal", json.dumps(report, sort_keys=True), flush=True)
             count += 1
     print("worker-traces", count, "paired permit streams", *hashes, flush=True)
     return paired_mib

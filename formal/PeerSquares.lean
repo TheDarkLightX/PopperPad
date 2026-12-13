@@ -466,7 +466,7 @@ theorem direct_cost (hit : Nat → Bool) (lo len : Nat) :
   | zero => simp [probes, endOfScan]
   | succ k ih =>
     cases h : hit lo with
-    | true => simp [List.range', probes, List.find?, h, endOfScan]
+    | true => simp [List.range', probes, h, endOfScan]
     | false =>
       have step := ih (lo + 1)
       rw [show lo + 1 + k = lo + Nat.succ k by omega] at step

@@ -177,7 +177,7 @@ def compare(baseline, candidate):
 
         paired_mib = compare_workers(baseline, candidate, int(os.environ["POPPERPAD_TEST_WORKER_MIB"]))
     pairs, samples = [], []
-    for seed in range(88417, 88424):
+    for seed in range(9347091, 9347098):
         row = {}
         order = ("before", "after") if seed % 2 else ("after", "before")
         for arm in order:

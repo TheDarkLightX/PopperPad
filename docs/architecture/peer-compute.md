@@ -206,6 +206,11 @@ the fixture additionally runs both revisions with the full test suite's
 512 MiB limit. Linux pairs use 128 MiB. The log identifies both budgets.
 Real workers always use the locally granted limit.
 
+These launch-to-reap observations also cover EOF before the first
+permit, EOF after one nonfinal chunk and an explicit stop after that
+chunk. Each costs entry gives child CPU and elapsed nanoseconds, in
+that order. Parent time outside the process call is excluded.
+
 With an export from the guide, run
 `"$POPPERPAD_BUNDLE_BIN" check-dir checked-answer/bundle checked-answer/options.json`
 and compare the returned bundle root with the separately retained citation.
