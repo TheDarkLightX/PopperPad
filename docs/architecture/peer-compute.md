@@ -140,6 +140,14 @@ export POPPERPAD_BUNDLE_BIN="$PWD/rust/popperpad-bundle/target/debug/popperpad-b
 python -m pytest -q -ra tests
 ```
 
+For a paired comparison, give `python tools/measure_peer.py --baseline PATH`
+a trusted checkout of the earlier version. The branch runners use
+`63ae4bd173338e3f137fcbb90c9e96116bcebf6f`. Seven fresh pairs alternate
+run order. The tool compares output digests and reports median ratios of
+previous to current process CPU and elapsed times. A ratio above one means
+the current version took less time. The catalog fixture measures ordered
+reads of an in-memory projection, excluding quorum, signatures and network.
+
 With an export from the guide, run
 `"$POPPERPAD_BUNDLE_BIN" check-dir checked-answer/bundle checked-answer/options.json`
 and compare the returned bundle root with the separately retained citation.

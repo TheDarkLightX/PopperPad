@@ -101,3 +101,14 @@ jobs:
         run: |
           popperpad peer --help
           python -m pytest -q -ra tests/test_peer*.py tests/test_fcis_architecture.py
+      - name: Check out the fixed peer measurement baseline
+        if: github.event_name == 'push' && github.ref == 'refs/heads/agent/peer-compute'
+        uses: actions/checkout@v4
+        with:
+          ref: 63ae4bd173338e3f137fcbb90c9e96116bcebf6f
+          path: .peer-baseline
+          sparse-checkout: src
+          persist-credentials: false
+      - name: Compare peer outputs and report paired CPU and wall times
+        if: github.event_name == 'push' && github.ref == 'refs/heads/agent/peer-compute'
+        run: python -B tools/measure_peer.py --baseline .peer-baseline
