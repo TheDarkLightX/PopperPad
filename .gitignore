@@ -15,3 +15,6 @@ rust/popperpad-core/target/
 popperpad_data/
 tools/zeno_adp_vectors/target/
 tools/zeno_adp_vectors/Cargo.lock
+rust/popperpad-python/target/
+src/popperpad/_native*.so
+src/popperpad/_native*.pyd

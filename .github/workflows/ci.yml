@@ -70,6 +70,11 @@ jobs:
       - name: Test Python-Rust parity kernel
         run: cargo test --manifest-path rust/popperpad-core/Cargo.toml --all-targets
 
+      - name: Check the Python binding
+        run: |
+          cargo fmt --manifest-path rust/popperpad-python/Cargo.toml -- --check
+          cargo clippy --manifest-path rust/popperpad-python/Cargo.toml --locked --all-targets -- -D warnings
+
   peer-compute:
     name: Peer compute on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -91,8 +96,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install the package and test dependencies
-        run: python -m pip install '.[dev]'
+      - name: Build from the source distribution
+        run: |
+          python -m pip install build
+          python -m build --sdist
+          archive=("$PWD"/dist/popperpad-*.tar.gz)
+          test "${#archive[@]}" -eq 1
+          python -m pip install "popperpad[dev] @ file://${archive[0]}"
+      - name: Compare the installed Rust module with the pinned reference
+        run: |
+          export PYO3_PYTHON="$(command -v python)"
+          cargo test --locked --manifest-path rust/popperpad-python/Cargo.toml --test installed -- --nocapture
       - name: Test and build the independent reader
         run: |
           cargo test --manifest-path rust/popperpad-core/Cargo.toml --all-targets

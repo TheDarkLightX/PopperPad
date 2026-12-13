@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ..core.codec import canonical_json_bytes, sha256_bytes
 from ..core.peer_codec import decode
-from ..core.peer_control import Gate
+from .._native import Gate
 from ..core.peer_exchange import Caps
 from .content import Bundle
 from .execution import execute

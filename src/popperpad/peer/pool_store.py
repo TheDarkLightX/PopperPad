@@ -7,6 +7,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from .._native import service_effect
 from ..core import peer_board as rules
 from ..core.codec import canonical_json_bytes, sha256_bytes
 from ..core.peer_codec import decode, principal_id
@@ -123,7 +124,7 @@ class Store:
             else:
                 rules.replay(parts, order.question)
             credit = award.credit(order.holder)
-            code, next_spent = rules.service_effect(
+            code, next_spent = service_effect(
                 credit, self.spent(order), order.price, repeated=existing is not None, verified=True,
                 original=award.provider == self.peer and original is not None and sha256_bytes(original) == award.ref)
             if code == 0:

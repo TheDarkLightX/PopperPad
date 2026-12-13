@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Mapping, Protocol
 
-from .core.check import AggregateVerdict, CheckSummary, RunIntent, decide_check_summary, recipe_applies
+from .core.check import AggregateVerdict, CheckSummary, RunIntent
 from .core.evidence import (
     CapturedOutput,
     CheckExecution,
@@ -63,7 +63,9 @@ class _PadLike(Protocol):
 
 
 def _recipe_matches_intent(recipe: Mapping[str, Any], intent: RunIntent) -> bool:
-    return recipe_applies(str(recipe.get("verdict_on_pass", "support")), intent)
+    from ._native import recipe_applies
+
+    return recipe_applies(str(recipe.get("verdict_on_pass", "support")), intent.value)
 
 
 def _captured_outputs(result: RunRecipeResult) -> tuple[CapturedOutput, ...]:
@@ -146,12 +148,15 @@ class CheckEngine:
         recipe_refs = tuple(hypothesis.get("check_recipe_refs", ()) or ())
         require(recipe_refs, "hypothesis has no check recipes")
 
+        from ._native import aggregate
+
         outcomes: list[_RecipeOutcome] = []
         for recipe in self._matching_recipes(recipe_refs, intent):
             outcomes.append(self._run_one_recipe(recipe, intent, hyp_ref, context_ref))
 
         categories = tuple(outcome.category for outcome in outcomes)
-        verdict = decide_check_summary(CheckSummary(intent=intent, categories=categories))
+        summary = CheckSummary(intent=intent, categories=categories)
+        verdict = AggregateVerdict(aggregate(summary.intent.value, summary.categories))
         if not outcomes:
             return RunResult(
                 ok=False,

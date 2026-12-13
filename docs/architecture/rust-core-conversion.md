@@ -24,6 +24,28 @@ checks, provenance, signed evidence and a restricted local Lean replay.
 Reuse both crates. Preserve the reader's independence from publication.
 File counts locate the work. They cannot measure how much authority moved.
 
+## Which callers use Rust
+
+The installed check engine uses the Rust evidence decision and recipe
+filter. The foreground Peershare worker uses the Rust poll state machine.
+The original provider journal uses the Rust service effect in its existing
+transaction. The Python implementation of each rule remains pinned as an
+independent reference. The team worker still uses its source-locked gate.
+Probe collection, signature checks, key custody, transaction locking and
+actual delivery remain in their previous locations.
+
+The [native binding](../../rust/popperpad-python/src/lib.rs) converts
+values in process. It has no networking, payment or database API. A
+missing extension or unexpected transition is an error. Rebuild the
+package after changing its Rust dependencies. The lockfile lives with
+the binding, outside the portable kernel. To check a freshly installed
+wheel in the active Python environment, run the following command.
+
+```sh
+PYO3_PYTHON="$(command -v python)" cargo test --locked \
+  --manifest-path rust/popperpad-python/Cargo.toml --test installed
+```
+
 ## Order of conversion
 
 Every name below refers to a module in `src/popperpad/core`. The module

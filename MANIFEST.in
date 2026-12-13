@@ -1,0 +1,5 @@
+include rust/popperpad-python/Cargo.toml rust/popperpad-python/Cargo.lock
+recursive-include rust/popperpad-python/src *.rs
+include rust/popperpad-core/Cargo.toml
+recursive-include rust/popperpad-core/src *.rs
+recursive-include rust/popperpad-core/contracts *.json

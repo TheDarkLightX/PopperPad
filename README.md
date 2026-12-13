@@ -132,10 +132,12 @@ Evidence records include captured blob refs plus run metadata (argv, duration, t
 
 ## CLI (MVP)
 
-Install (editable):
+Source builds require Python 3.10 or later and Rust 1.87 or later with Cargo.
+The package builds its Rust decision module during installation. Reinstall
+after editing Rust sources, even with an editable install.
 
 ```bash
-pip install -e .[dev]
+python -m pip install -e '.[dev]'
 ```
 
 Run the bounded FCIS JSONL adapter (one canonical request and response per
