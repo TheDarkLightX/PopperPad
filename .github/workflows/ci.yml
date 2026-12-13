@@ -143,9 +143,7 @@ jobs:
           tar --zstd -xf lean.tar.zst
           lean="$RUNNER_TEMP/lean-4.30.0-linux/bin/lean"
           "$lean" --version
-          for proof in PeerExchange PeerSearch PeerSquares; do
-            "$lean" -j 1 "$GITHUB_WORKSPACE/formal/$proof.lean"
-          done
+          python3 "$GITHUB_WORKSPACE/tools/check_peer_proofs.py" "$lean" peer-checks/lean-audit.json
       - name: Preserve finite programs, receipts and counterexamples
         if: always()
         uses: actions/upload-artifact@v4

@@ -72,7 +72,18 @@ theorem tally_full (keys es : List Edge) :
   | cons e es ih =>
     rw [tally, List.length_cons, List.forall_mem_cons, ← ih]
     have bound := tally_le keys es
-    split <;> simp_all <;> omega
+    by_cases h : e ∈ keys
+    · rw [if_pos h]
+      constructor
+      · intro equal
+        exact ⟨h, by omega⟩
+      · rintro ⟨_, equal⟩
+        omega
+    · rw [if_neg h]
+      constructor
+      · intro equal
+        omega
+      · exact fun pair => (h pair.1).elim
 
 theorem tally_insert (e : Edge) (keys es : List Edge) (fresh : e ∉ keys)
     (distinct : es.Nodup) :
@@ -139,6 +150,90 @@ theorem checked_assignments (workers jobs : List Nat) (eligible : Nat → Nat �
     ∀ e ∈ assignments, e.1 ∈ workers ∧ e.2 ∈ jobs ∧ eligible e.1 e.2 = true := by
   rw [transpose _ _ da (graph_unique _ _ _ dw dj), tally_full]
   simp only [← graph_mem]
+
+def link (capacity : Nat → Nat) (target : Nat → Option Nat) (steps : Nat → Nat)
+    (worker job : Nat) : Bool :=
+  decide ((target job = none ∨ target job = some worker) ∧ steps job ≤ capacity worker)
+
+def available (workers covered : List Nat) (capacity : Nat → Nat) (w : Nat) :=
+  if w ∈ workers ∧ w ∉ covered then some (capacity w) else none
+
+def heights (workers covered : List Nat) (capacity : Nat → Nat) :=
+  (workers.filter fun w => decide (w ∉ covered)).map capacity
+
+theorem height_list (workers covered : List Nat) (capacity : Nat → Nat) (c : Nat) :
+    c ∈ heights workers covered capacity ↔ ∃ w, available workers covered capacity w = some c := by
+  simp only [heights, List.mem_map, List.mem_filter, decide_eq_true_eq]
+  constructor
+  · rintro ⟨w, valid, eq⟩
+    exact ⟨w, by rw [available, if_pos valid, eq]⟩
+  · rintro ⟨w, h⟩
+    unfold available at h
+    split at h
+    · next valid => exact ⟨w, valid, Option.some.inj h⟩
+    · contradiction
+
+def fullGap (workers jobs left right : List Nat) (capacity : Nat → Nat)
+    (target : Nat → Option Nat) (steps : Nat → Nat) : Prop :=
+  ∃ w j, (w,j) ∈ graph workers jobs (link capacity target steps) ∧ w ∉ left ∧ j ∉ right
+
+def fastGap (workers jobs left right : List Nat) (capacity : Nat → Nat)
+    (target : Nat → Option Nat) (steps : Nat → Nat) : Prop :=
+  ∃ j ∈ jobs, j ∉ right ∧
+    match target j with
+    | none => steps j ≤ peak (heights workers left capacity)
+    | some w => fits (available workers left capacity) (steps j) w
+
+theorem same_gap (workers jobs left right : List Nat) (capacity : Nat → Nat)
+    (target : Nat → Option Nat) (steps : Nat → Nat) (positive : ∀ j ∈ jobs, 0 < steps j) :
+    fullGap workers jobs left right capacity target steps ↔
+    fastGap workers jobs left right capacity target steps := by
+  have reduce (j : Nat) (hj : j ∈ jobs) :=
+    uncovered_edge _ _ (height_list workers left capacity) (target j) (steps j) (positive j hj)
+  constructor
+  · rintro ⟨w, j, edge, hw, hj⟩
+    obtain ⟨present, listed, ok⟩ := (graph_mem _ _ _ _ _).mp edge
+    simp only [link, decide_eq_true_eq] at ok
+    obtain ⟨named, enough⟩ := ok
+    exact ⟨j, listed, hj, (reduce j listed).mp
+      ⟨w, named, capacity w, by rw [available, if_pos ⟨present, hw⟩], enough⟩⟩
+  · rintro ⟨j, listed, hj, test⟩
+    obtain ⟨w, named, c, atKey, enough⟩ := (reduce j listed).mpr test
+    unfold available at atKey
+    split at atKey
+    · next valid =>
+        obtain ⟨present, hw⟩ := valid
+        have eq := Option.some.inj atKey
+        subst c
+        exact ⟨w, j, (graph_mem _ _ _ _ _).mpr
+          ⟨present, listed, by simp only [link, decide_eq_true_eq]; exact ⟨named, enough⟩⟩, hw, hj⟩
+    · contradiction
+
+-- Ordered rejection matters. Even when both premises fail, the same
+-- uncovered-edge rejection is returned before the assignment check.
+inductive Verdict where
+  | uncovered
+  | ineligible
+  | accepted
+
+def check (gap complete : Prop) (outcome : Verdict) : Prop :=
+  match outcome with
+  | .uncovered => gap
+  | .ineligible => ¬gap ∧ ¬complete
+  | .accepted => ¬gap ∧ complete
+
+theorem same_verdict (workers jobs left right : List Nat) (capacity : Nat → Nat)
+    (target : Nat → Option Nat) (steps : Nat → Nat) (positive : ∀ j ∈ jobs, 0 < steps j)
+    (assignments : List Edge) (dw : workers.Nodup) (dj : jobs.Nodup)
+    (da : assignments.Nodup) (outcome : Verdict) :
+    check (fullGap workers jobs left right capacity target steps)
+      (tally assignments (graph workers jobs (link capacity target steps)) = assignments.length)
+      outcome ↔
+    check (fastGap workers jobs left right capacity target steps)
+      (∀ e ∈ assignments, e.1 ∈ workers ∧ e.2 ∈ jobs ∧ link capacity target steps e.1 e.2 = true)
+      outcome := by
+  rw [same_gap workers jobs left right capacity target steps positive,
+      checked_assignments _ _ _ _ dw dj da]
 
 -- A rank scan records the physical predicate calls as well as the retained
 -- answer. In particular, a match in a prior chunk does not skip the suffix.

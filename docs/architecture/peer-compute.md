@@ -203,10 +203,24 @@ and compare the returned bundle root with the separately retained citation.
 The tests use fresh temporary keys, loopback sockets, small numeric problems
 and injected sensor samples. They include replay, budget and role changes,
 charge and refund, alternate holder, wrong answer and interrupted delivery.
-The planner tests compare against enumeration. With Lean 4.30, run
-`lean -j 1` on each of `formal/PeerExchange.lean` (accounting),
-`formal/PeerSearch.lean` (coverage and ordered lookup) and
-`formal/PeerSquares.lean` (square residues and first-witness preservation).
+The planner tests compare against enumeration. With Lean 4.30.0, run
+`python tools/check_peer_proofs.py "$(command -v lean)" peer-audit.json`.
+It builds fresh modules with one thread, checks the theorem dependencies
+and records SHA-256 digests of the source files. `PeerSearch` covers the
+checker, catalog and rank scan. `PeerSquares` proves the worker tables
+retain every solution, the lifted offsets remain ordered and the same
+first witness appears in every finite permit history. `PeerExchange`
+covers the credit supply and one terminal effect per posted order.
+`PeerBehavior` relates both search histories to those account updates.
+
+These proofs compare valid numeric requests under the same inputs to
+authorization, clocks, the exact root function and the reader. Pauses
+and stops can appear anywhere in the input history. Execution time can
+change which events a real worker sees. The proof does not identify the
+different runtime hashes, signed orders, resource meters or wall times.
+A byte comparison of unchanged control, reader and exchange sources and
+the isolated worker tests provide separate implementation checks.
+
 Run `python tools/check_peer_search.py /path/to/zeno-fcis peer-checks`
 with ZenoFCIS 2.8.0 and a new output directory. It compares reference
 and replacement models over every declared input, replays the receipts
