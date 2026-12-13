@@ -1,0 +1,47 @@
+{
+  "schema": "zeno-fcis/synthesis-problem/1",
+  "profile": "zeno-fcis/finite-i128/1",
+  "inputs": [
+    {"name":"has_support","type":{"kind":"bool"}},
+    {"name":"has_refutation","type":{"kind":"bool"}},
+    {"name":"challenge","type":{"kind":"bool"}},
+    {"name":"prove","type":{"kind":"bool"}},
+    {"name":"group_absent_invalid_valid","type":{"kind":"int","min":0,"max":2}},
+    {"name":"previous_check","type":{"kind":"bool"}},
+    {"name":"fits_timeout","type":{"kind":"bool"}}
+  ],
+  "outputs": [
+    {"name":"state_unknown_supported_falsified_disputed","type":{"kind":"int","min":0,"max":3}},
+    {"name":"closed_review_absent_invalid_inspect_over_budget_candidate","type":{"kind":"int","min":0,"max":6}}
+  ],
+  "contract": {
+    "nodes": [
+      ["input",0], ["input",1], ["input",2], ["input",3], ["input",4], ["input",5], ["input",6],
+      ["input",7], ["input",8],
+      ["int",0], ["int",1], ["int",2], ["int",3], ["int",4], ["int",5], ["int",6],
+      ["select",0,12,11], ["select",0,10,9], ["select",1,16,17], ["eq",7,18],
+      ["select",6,15,14], ["select",5,13,20],
+      ["eq",4,10], ["select",22,12,21], ["eq",4,9], ["select",24,11,23],
+      ["not",3], ["and",2,26], ["select",27,25,9],
+      ["eq",7,10], ["select",29,28,9], ["eq",7,9], ["select",31,25,30],
+      ["eq",7,12], ["select",33,10,32], ["eq",8,34], ["and",19,35]
+    ],
+    "roots": [36]
+  },
+  "sketch": {
+    "nodes": [
+      ["input",0], ["input",1], ["input",2], ["input",3], ["input",4], ["input",5], ["input",6],
+      ["int",0], ["int",1], ["int",2], ["int",4], ["int",5], ["int",6],
+      ["select",0,8,7], ["select",1,9,7], ["add",13,14],
+      {"hole":1,"alternatives":[["input",3],["not",3]]},
+      ["and",2,16],
+      {"hole":2,"alternatives":[["input",0],["not",0],["input",2]]},
+      ["select",0,17,18],
+      {"hole":3,"alternatives":[["select",6,11,12],["select",6,12,11]]},
+      ["select",5,10,20], ["lt",4,9], ["add",4,9],
+      {"hole":4,"alternatives":[["select",22,21,23],["select",22,23,21]]},
+      ["select",19,24,7], ["select",0,8,7], ["select",1,26,25]
+    ],
+    "roots": [15,27]
+  }
+}

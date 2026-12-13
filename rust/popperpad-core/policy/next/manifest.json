@@ -1,0 +1,70 @@
+{
+  "abi": {
+    "inputs": [
+      "has_support",
+      "has_refutation",
+      "challenge",
+      "prove",
+      "group_absent_invalid_valid",
+      "previous_check",
+      "fits_timeout"
+    ],
+    "outputs": [
+      "state_unknown_supported_falsified_disputed",
+      "closed_review_absent_invalid_inspect_over_budget_candidate"
+    ]
+  },
+  "assignments_evaluated": 24,
+  "authority": "none",
+  "certificate": "23632bb0d1666b0f53811043d18ec0741c0cb93244ef6f4dc8e5ab4aa41d47d9",
+  "contract": "3eba11537fb249fa4718a2338e0cbd82dc358422eabfd8c87a52e6599724d5cf",
+  "emitter_sha256": "645f9437c199fb17de6c306059f44e21773e946d64ff868ffc7af67a24d8272e",
+  "files": [
+    {
+      "bytes": 2103,
+      "path": "problem.json",
+      "sha256": "f76186b6543176b047e9e1c14929aa3527d01ec011b194cf3a7877b58f56ca84"
+    },
+    {
+      "bytes": 1918,
+      "path": "program.zcve",
+      "sha256": "98ca019aacdcbc3022b67e558d83fba97e122ba0b7640104ea5a76ad403a4b32"
+    },
+    {
+      "bytes": 2401,
+      "path": "transition.rs",
+      "sha256": "02cfcc88d62cd10ff25f98efbb5b8e15a2e31c82a708fce205b5de78e9fc7e38"
+    },
+    {
+      "bytes": 31226,
+      "path": "vectors.json",
+      "sha256": "bcca2e884354ae530279365d51f91efcccc60e1fc1773149427372eb2e6c82d8"
+    }
+  ],
+  "first_counterexample": {
+    "input": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "output": [
+      0,
+      0
+    ]
+  },
+  "input_coverage": 192,
+  "integer_encoding": "safe-number-or-decimal-string/1",
+  "profile": "zeno-fcis/finite-i128/1",
+  "runtime_conformance": "not-run",
+  "schema": "zeno-fcis/synthesis-artifact/2",
+  "status": "selected",
+  "target": {
+    "language": "rust",
+    "revision": 3
+  },
+  "trace": "7739ace1186eca896bf36631b91ca3ec886fb1933f605ccaaefddb86b072cdd6"
+}

@@ -87,6 +87,8 @@ Design specs:
 - [Chain adapter matrix](docs/chain-adapter-matrix.md)
 - [Tau Net adapter](docs/tau-net-adapter-spec.md)
 - [Strict FCIS architecture](docs/architecture/strict-fcis.md)
+- [Rust conversion plan](docs/architecture/rust-conversion.md)
+- [Hypothesis networks and model-assisted extraction (proposal)](docs/architecture/hypothesis-networks.md)
 - [Hostile bundle import FCIS boundary](docs/architecture/hostile-import-fcis.md)
 
 ## Recipe capabilities (v1)
@@ -131,6 +133,18 @@ Add objects:
 popperpad add --pad ./pad --json hypothesis.json
 popperpad add --pad ./pad --json recipe.json
 ```
+
+To [preview the next checks](docs/next-checks.md), install the optional Rust
+planner once. The preview reads the existing pad and suggests whole commands
+that fit the limit and combined timeout. It never runs the recipes.
+
+```bash
+cargo install --path rust/popperpad-core --bin popperpad-next-core
+popperpad next --pad ./pad --limit 2 --budget-ms 30000
+```
+
+Add `--inspect` to review the selected recipes or press **n** in the TUI.
+Run only recipes you have reviewed and trust.
 
 Run checks:
 

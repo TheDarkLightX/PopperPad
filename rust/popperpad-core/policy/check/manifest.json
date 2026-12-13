@@ -1,0 +1,62 @@
+{
+  "abi": {
+    "inputs": [
+      "prove",
+      "any_pass",
+      "any_fail",
+      "any_inconclusive"
+    ],
+    "outputs": [
+      "inconclusive_pass_fail"
+    ]
+  },
+  "assignments_evaluated": 16,
+  "authority": "none",
+  "certificate": "9cf793091dfc4022929a818ccc3a9b7199752fc278d7afc4f3b4d06a100becdf",
+  "contract": "f416e634ff8f465226b835e65a544f15cfa4fd9fa70e29e0b768f4fde398a8c0",
+  "emitter_sha256": "645f9437c199fb17de6c306059f44e21773e946d64ff868ffc7af67a24d8272e",
+  "files": [
+    {
+      "bytes": 1203,
+      "path": "problem.json",
+      "sha256": "5524335871bf746a428fcf5cf505f2531bdb7efb825e83abab625fce31bb3032"
+    },
+    {
+      "bytes": 1008,
+      "path": "program.zcve",
+      "sha256": "ecc12847fd2303161aa565fd15dc0f132d54bdf685ed9193238088c2fc010664"
+    },
+    {
+      "bytes": 1357,
+      "path": "transition.rs",
+      "sha256": "5afe45440d55fbde39ea2cfa7fe03b06560ab2c556a52591641bd784eef6a17a"
+    },
+    {
+      "bytes": 2010,
+      "path": "vectors.json",
+      "sha256": "943024cc2cfa70190aa92fb38f9bd095b7a51d3fb536d61a291b0bd641b3c8c7"
+    }
+  ],
+  "first_counterexample": {
+    "input": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "output": [
+      1
+    ]
+  },
+  "input_coverage": 16,
+  "integer_encoding": "safe-number-or-decimal-string/1",
+  "profile": "zeno-fcis/finite-i128/1",
+  "runtime_conformance": "not-run",
+  "schema": "zeno-fcis/synthesis-artifact/2",
+  "status": "selected",
+  "target": {
+    "language": "rust",
+    "revision": 3
+  },
+  "trace": "0d1e12ac6a16c0afd0db620fb6df4fa765a1bc24c6d079dab2d10c9dd495477c"
+}

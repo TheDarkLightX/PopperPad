@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from .advice import describe, preview
 from .core.codec import canonical_json_bytes, sha256_bytes
 from .core.result import Reject
 from .discovery.kurate import (
@@ -112,6 +113,18 @@ def _cmd_refute(pad: PopperPad, ns: argparse.Namespace) -> int:
     rep = pad.run_hypothesis(str(ns.hypothesis_ref), context_ref=ns.context, mode="refute")
     _print({"ok": rep.ok, "verdict": rep.verdict, "evidence_refs": rep.evidence_refs, "edge_refs": rep.edge_refs})
     return 0 if rep.ok else 1
+
+
+def _cmd_next(pad: PopperPad, ns: argparse.Namespace) -> int:
+    view = preview(
+        pad, limit=ns.limit, budget_ms=ns.budget_ms,
+        context_ref=ns.context, challenge=ns.challenge, inspect=ns.inspect,
+    )
+    if ns.json:
+        _print(view)
+    else:
+        print(describe(view))
+    return 0 if view["ok"] else 1
 
 
 def _cmd_status(pad: PopperPad, ns: argparse.Namespace) -> int:
@@ -436,6 +449,27 @@ def _configure_refute(p: argparse.ArgumentParser) -> None:
     p.add_argument("--context", default=None, help="Optional context ref (sha256:<64hex>)")
 
 
+def _configure_next(p: argparse.ArgumentParser) -> None:
+    def nonnegative(value: str) -> int:
+        number = int(value)
+        if number < 0:
+            raise argparse.ArgumentTypeError("expected a nonnegative integer")
+        return number
+
+    def positive(value: str) -> int:
+        number = nonnegative(value)
+        if not 1 <= number <= 32:
+            raise argparse.ArgumentTypeError("expected a limit from 1 to 32")
+        return number
+
+    p.add_argument("--limit", type=positive, default=1, help="Maximum proposed commands from 1 to 32 (default 1)")
+    p.add_argument("--budget-ms", type=nonnegative, help="Cap the sum of recipe timeouts in ms")
+    p.add_argument("--context", help="Use one recorded context (default is each claim's own context)")
+    p.add_argument("--challenge", action="store_true", help="Also consider refuting supported hypotheses")
+    p.add_argument("--inspect", action="store_true", help="Show full selected recipes, including inline data")
+    p.add_argument("--json", action="store_true", help="Include every group, reason and evidence ref")
+
+
 def _configure_status(p: argparse.ArgumentParser) -> None:
     p.add_argument("hypothesis_ref", help="Hypothesis ref (sha256:<64hex>)")
     p.add_argument("--context", default=None, help="Optional context ref (sha256:<64hex>)")
@@ -535,6 +569,7 @@ COMMANDS: list[Command] = [
         _configure_plan_checks,
         _cmd_plan_checks,
     ),
+    Command("next", "Preview the next checks without running recipes", _configure_next, _cmd_next),
     Command("doctor", "Consistency checks (hash chain + object validation)", _configure_doctor, _cmd_doctor),
     Command("checkpoint", "Write a checkpoint object (log head + event count)", _configure_checkpoint, _cmd_checkpoint),
     Command("query", "List objects by schema (best-effort, scans log)", _configure_query, _cmd_query),
@@ -579,7 +614,8 @@ def main(argv: list[str] | None = None) -> int:
     ns = parser.parse_args(argv)
     command = registry[ns.cmd]
     pad = PopperPad(root=Path(ns.pad))
-    pad.init()
+    if ns.cmd != "next":
+        pad.init()
     return command.run(pad, ns)
 
 

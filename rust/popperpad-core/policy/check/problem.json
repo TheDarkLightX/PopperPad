@@ -1,0 +1,37 @@
+{
+  "schema": "zeno-fcis/synthesis-problem/1",
+  "profile": "zeno-fcis/finite-i128/1",
+  "inputs": [
+    {"name":"prove","type":{"kind":"bool"}},
+    {"name":"any_pass","type":{"kind":"bool"}},
+    {"name":"any_fail","type":{"kind":"bool"}},
+    {"name":"any_inconclusive","type":{"kind":"bool"}}
+  ],
+  "outputs": [
+    {"name":"inconclusive_pass_fail","type":{"kind":"int","min":0,"max":2}}
+  ],
+  "contract": {
+    "nodes": [
+      ["input",0], ["input",1], ["input",2], ["input",3], ["input",4],
+      ["int",0], ["int",1], ["int",2],
+      ["eq",4,5], ["eq",4,6], ["eq",4,7],
+      ["select",1,9,8], ["select",2,10,11],
+      ["select",2,10,8], ["select",3,8,13], ["select",1,9,14],
+      ["select",0,12,15]
+    ],
+    "roots": [16]
+  },
+  "sketch": {
+    "nodes": [
+      ["input",0], ["input",1], ["input",2], ["input",3],
+      ["int",0], ["int",1], ["int",2],
+      {"hole":1,"alternatives":[["input",3],["not",3],["input",2]]},
+      ["select",0,2,7], ["select",8,6,4],
+      ["select",2,9,4],
+      {"hole":2,"alternatives":[["input",2],["and",0,2],["and",1,3]]},
+      ["select",11,6,5],
+      {"hole":3,"alternatives":[["select",1,10,12],["select",1,12,10]]}
+    ],
+    "roots": [13]
+  }
+}

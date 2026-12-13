@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -10,10 +12,12 @@ from rich.text import Text
 from rich.tree import Tree
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Container, Horizontal, Vertical
+from textual.containers import Container, Horizontal, Vertical, VerticalScroll
 from textual.reactive import reactive
+from textual.screen import ModalScreen
 from textual.widgets import Footer, Header, Label, ListItem, ListView, Static
 
+from .advice import describe, preview
 from .pad import PopperPad
 
 
@@ -53,7 +57,7 @@ Screen {
 }
 
 .stat-value {
-    color: $text-bold;
+    color: $text;
     text-style: bold;
 }
 
@@ -194,6 +198,52 @@ class DetailWidget(Static):
                 tree.add(f"[yellow]{key}[/]: [white]{val_str}[/]")
 
 
+class NextScreen(ModalScreen):
+    """Keep inspection on the same proposal until the user refreshes."""
+
+    BINDINGS = [
+        Binding("escape", "dismiss", "Back"),
+        Binding("i", "inspect", "Toggle recipes"),
+        Binding("r", "replan", "Refresh"),
+    ]
+
+    def __init__(self, pad: PopperPad) -> None:
+        super().__init__()
+        self.pad = pad
+        self.view: dict[str, Any] = {}
+        self.expanded = False
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(classes="detail"):
+            yield Static("Reading the pad…", id="next-checks", markup=False)
+        yield Footer()
+
+    async def on_mount(self) -> None:
+        await self.action_replan()
+
+    async def action_replan(self) -> None:
+        self.expanded = False
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            self.view = await asyncio.get_running_loop().run_in_executor(
+                worker, lambda: preview(self.pad, inspect=True)
+            )
+        self._show_plan()
+
+    def action_inspect(self) -> None:
+        self.expanded = not self.expanded
+        self._show_plan()
+
+    def _show_plan(self) -> None:
+        view = self.view
+        if view.get("ok") and not self.expanded:
+            view = dict(view, suggestions=[
+                {k: v for k, v in s.items() if k != "recipes"} for s in view["suggestions"]
+            ])
+        text = describe(view, inspect_hint="i")
+        self.query_one("#next-checks", Static).update(Text(text))
+        self.query_one(VerticalScroll).scroll_home(animate=False)
+
+
 class PopperPadTUI(App):
     """PopperPad textual TUI — minimal, polished, keyboard-driven."""
 
@@ -204,6 +254,7 @@ class PopperPadTUI(App):
         Binding("r", "refresh", "Refresh"),
         Binding("d", "doctor", "Doctor"),
         Binding("s", "status", "Status"),
+        Binding("n", "next_checks", "Next checks"),
     ]
 
     def __init__(self, pad_root: Path) -> None:
@@ -232,6 +283,9 @@ class PopperPadTUI(App):
     def action_refresh(self) -> None:
         self.query_one(DashboardWidget).refresh()
         self.query_one(ObjectListWidget).refresh_objects()
+
+    def action_next_checks(self) -> None:
+        self.push_screen(NextScreen(self.pad))
 
     def action_doctor(self) -> None:
         report = self.pad.doctor(strict=False)
