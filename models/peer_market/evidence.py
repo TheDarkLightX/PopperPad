@@ -2,38 +2,56 @@
 
 from __future__ import annotations
 
-from popperpad.core.codec import canonical_json_bytes, sha256_bytes
-from popperpad.core.peer_codec import MAX_FRAME, decode, reference, uint
-from popperpad.core.peer_reader import MAX_RECORD, READER_POLICY, WORD, check_answer, read_problem, result_for
+from popperpad.core.codec import canonical_hash, canonical_json_bytes, sha256_bytes
+from popperpad.core.peer_codec import MAX_FRAME, decode, digest, reference, uint
+from popperpad.core.peer_reader import (
+    MAX_RECORD,
+    READER_POLICY,
+    WORD,
+    check_bundle,
+    envelope,
+    read_problem,
+    result_for,
+)
 from popperpad.core.rank import _keys
 
 RETRIEVAL = "popperpad/model/retrieval/1"
 
 
 def review(candidate: bytes) -> str:
-    """An anonymous, fee-free review of a signed claim and proposed answer.
+    """Anonymous, fee-free review of the exact bytes shared by the peer CLI.
 
     A decisive rejection requires a well-formed square witness with a
     demonstrably wrong sum. Failure to verify alone carries no such meaning.
     """
     try:
-        doc = decode(candidate, limit=3 * MAX_RECORD)
-        _keys(doc, {"science", "answer"}, "review")
-        problem = read_problem(canonical_json_bytes(doc["science"]))
-        answer = doc["answer"]
-        raw = canonical_json_bytes(answer)
-        if len(raw) > MAX_RECORD:
-            return "unknown"
-        if problem.operation == "two-squares":
+        doc = decode(candidate, limit=4 * MAX_RECORD)
+        fields = ("manifest", "science", "answer")
+        _keys(doc, set(fields), "review")
+        manifest, claim, raw = (canonical_json_bytes(doc[name]) for name in fields)
+        root = canonical_hash("bundle-manifest/v1", doc["manifest"])
+        try:
+            check_bundle(manifest, claim, raw, expected=root)
+        except ValueError:
+            if max(len(manifest), len(raw)) > MAX_RECORD:
+                return "unknown"
+            problem = read_problem(claim)
+            if problem.operation != "two-squares":
+                return "unknown"
+            answer = doc["answer"]
             pair = answer["output"]["witness"]
             if type(pair) is not list or len(pair) != 2:
                 return "unknown"
             a, b = (uint(v, WORD) for v in pair)
             if a > b or raw != canonical_json_bytes(result_for(problem, pair)):
                 return "unknown"
-            if a*a + b*b != problem.target:
-                return "checked-rejection"
-        check_answer(problem, doc["science"], answer)
+            name, at = (doc["manifest"][k] for k in ("bundle_id", "created_at"))
+            if not all(type(v) is str and v for v in (name, at)):
+                return "unknown"
+            rebuilt = envelope(problem.claim, digest(answer), name, at)
+            if manifest != canonical_json_bytes(rebuilt) or a*a + b*b == problem.target:
+                return "unknown"
+            return "checked-rejection"
     except (ValueError, KeyError, TypeError):
         return "unknown"
     return "valid"

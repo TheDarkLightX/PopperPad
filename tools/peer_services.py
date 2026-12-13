@@ -17,7 +17,7 @@ def rewards():
     from models.peer_market.evidence import review
     from popperpad.core.codec import canonical_json_bytes as encode
     from popperpad.core.codec import sha256_bytes as ref
-    from popperpad.core.peer_reader import READER_POLICY, read_problem, result_for
+    from popperpad.core.peer_reader import READER_POLICY, envelope, read_problem, result_for
     from popperpad.peer.identity import sign
     from popperpad.peer.publication import publish
     from popperpad.science import principal
@@ -41,9 +41,11 @@ def rewards():
 
     proof = publish({"kind": "two-squares", "n": 65, "question": "65"}, [1, 8]).parts()
     claim = proof["science"]
-    wrong = result_for(read_problem(encode(claim)), [2, 7])
-    inputs = (b"unavailable", encode({"science": claim, "answer": proof["answer"]}),
-              encode({"science": claim, "answer": wrong}))
+    problem = read_problem(encode(claim))
+    wrong = result_for(problem, [2, 7])
+    manifest = envelope(problem.claim, ref(encode(wrong)), "bad-pair", "today")
+    inputs = (b"unavailable", encode(proof),
+              encode({"science": claim, "answer": wrong, "manifest": manifest}))
     labels = ("unknown", "valid", "checked-rejection")
     # Compare the *joint result*. Free scientific status is visible for
     # every setting, including missing, refunded or declined offers.

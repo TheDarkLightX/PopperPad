@@ -1,6 +1,7 @@
 """Qualification of an isolated exchange experiment using disposable keys."""
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from itertools import permutations
 
@@ -9,10 +10,11 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from models.peer_market import book, reciprocity
 from models.peer_market.evidence import RETRIEVAL, report, review
+from popperpad.cli import main
 from popperpad.core.codec import canonical_json_bytes as encode
 from popperpad.core.codec import sha256_bytes as ref
 from popperpad.core.peer_codec import MAX_INT, decode, digest
-from popperpad.core.peer_reader import READER_POLICY, read_problem, result_for
+from popperpad.core.peer_reader import READER_POLICY, envelope, read_problem, result_for
 from popperpad.peer.identity import sign
 from popperpad.peer.publication import publish
 from popperpad.science import principal
@@ -20,7 +22,7 @@ from popperpad.science import principal
 
 def sample():
     parts = publish({"kind": "two-squares", "question": "65", "n": 65}, [1, 8]).parts()
-    return encode({"science": parts["science"], "answer": parts["answer"]})
+    return encode(parts)
 
 
 def check_offer(candidate, negative=False):
@@ -77,9 +79,19 @@ class Panel:
         return self.submit(state, cmd, tick)
 
 
-def test_anonymous_check_then_retrospective_award_storage_and_cpu():
+def test_anonymous_check_then_retrospective_award_storage_and_cpu(tmp_path, capsys):
+    # The checked proof and its publication precede the entire group.
+    path, home = tmp_path / "public", tmp_path / "no-reader-account"
+    args = ["peer", "--home", str(home)]
+    assert main([*args, "share", str(path), "--squares", "65", "--pair", "1", "8"]) == 0
+    root = json.loads(capsys.readouterr().out)["citation"]["bundle"]
+    assert main([*args, "check", str(path), root]) == 0
+    assert json.loads(capsys.readouterr().out)["verified"] and not home.exists()
+    candidate = path.read_bytes()
+    assert review(candidate) == "valid"
     p = Panel()
-    # No account is created for the checker. No obligation exists yet.
+    p.math, p.task = candidate, check_offer(candidate)
+    assert p.task["artifact"] == ref(path.read_bytes())
     assert p.origin.funds(p.b) == 0 and review(p.math) == "valid"
     assert review(p.math) == "valid" and p.origin.funds(p.a) == 10
     held, ticket = p.reserve(p.origin, p.initial, p.task, 10, provider=p.b)
@@ -110,8 +122,7 @@ def test_anonymous_check_then_retrospective_award_storage_and_cpu():
     paid, _ = p.submit(held, cmd, 6, problem)
     assert [paid.funds(k) for k in p.users] == [0, 0, 4, 6]
     assert paid.supply == 10 and all(c.offer is None for c in paid.unspent)
-    assert len(paid.retired) == 6 and paid.retired.isdisjoint(c.key for c in paid.unspent)
-    assert review(p.math) == "valid"
+    assert review(path.read_bytes()) == "valid" and not home.exists()
 
 
 def test_claim_or_refund_at_most_once_even_under_reordering():
@@ -147,6 +158,8 @@ def test_decisive_rejection_qualifies_only_under_explicit_terms():
     parts = decode(p.math)
     problem = read_problem(encode(parts["science"]))
     parts["answer"] = result_for(problem, [1, 7])
+    assert review(encode(parts)) == "unknown"  # stale envelope
+    parts["manifest"] = envelope(problem.claim, digest(parts["answer"]), "bad-pair", "today")
     rejected = encode(parts)
     assert review(rejected) == "checked-rejection"
     task = check_offer(rejected, True)

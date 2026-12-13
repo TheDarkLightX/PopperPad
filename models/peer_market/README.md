@@ -19,6 +19,20 @@ a proof. Bob uses four to retrieve a storage fragment from Carol and six
 for a verified computation from Dan. A separate test reverses a local
 debt by swapping a check for computation.
 
+### From a public file to an optional reward
+
+The file produced by `peer share` is the exact candidate in the test. The
+reader first checks the desired `citation.bundle` reference offline. The
+sponsor's review offer pins the SHA-256 digest of **every byte of that file**,
+including its final LF. The bundle reference commits to the manifest,
+while the candidate digest commits to the whole canonical packet. The
+provider signs the claim on the particular reserved output. A sponsor
+choosing a payee for an earlier report does not prove prior authorship.
+
+For a computation the requester instead pins the signed problem digest,
+since the result is unknown when the job is requested. Evidence uses the
+same three-part packet and is rechecked before any model transition.
+
 ## Assumptions and omissions
 
 The trusted starting state, exact genesis, qualified keys, distinct operators,
