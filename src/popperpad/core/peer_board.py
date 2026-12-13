@@ -279,3 +279,31 @@ def delivery(raw: bytes, order: Ticket, award: Grant) -> tuple[str, int]:
         raise ValueError("different ticket or charge")
     remaining = uint(doc["remaining"], award.credit(order.holder) - order.price)
     return replay(doc["parts"], order.question), remaining
+
+
+def provider_for(pledged: tuple[str, ...], selected: str | None) -> str:
+    """An explicit key or the sole other provider from the saved signed view."""
+    if selected is not None:
+        if principal_id(selected) not in pledged:
+            raise ValueError("provider did not pledge in the saved view")
+        return selected
+    if len(pledged) != 1:
+        raise ValueError("expected a sole pledged provider, choose --provider explicitly")
+    return principal_id(pledged[0])
+
+
+def service_effect(credit: int, spent: int, price: int, *, original: bool, repeated: bool,
+                   verified: bool) -> tuple[int, int]:
+    """Local facts after validation. 0 refuses, 1 replays, 2 commits."""
+    uint(credit)
+    uint(spent)
+    uint(price, 1 << 32)
+    if any(type(flag) is not bool for flag in (original, repeated, verified)):
+        raise ValueError("expected local decisions")
+    if not (original and verified and spent <= credit):
+        return 0, spent
+    if repeated:
+        return 1, spent
+    if price == 0 or price > credit - spent:
+        return 0, spent
+    return 2, spent + price

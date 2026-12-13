@@ -14,6 +14,7 @@ proof need not refute its mathematical statement.
 | Ask anyone, donate a local run, return a known answer or prioritize people who helped you | [Peershare](../peershare.md) works through files with no ledger. Only an explicit local command can enable the worker. |
 | Publish a square witness or a complete rank answer, recheck it and copy it onward | [Available offline](../peer-compute.md#check-and-share-for-free) with no account, order, sponsor or balance. |
 | Replay a bounded public Lean Init proof term | [Available offline](../peer-compute.md#check-a-lean-proof-without-joining-a-group) with a locally reviewed statement, pinned compiler and empty axiom census. |
+| Divide public work and redeem provider service | [Public pools](../peershare-pools.md) allocate from independently observed offers. Each provider keeps its own original journal. No global settlement or discovery service. |
 | Use a laptop as a worker, make gifts, trade favors and spend credits | [Experimental team service](peer-compute.md) with signed controls, one trusted issuer and one voter disk per team. Keep it on a trusted network. |
 | Signed bilateral balances, optional awards, spending across services, shared or external settlement | [Isolated model](../../models/peer_market/README.md) with ephemeral test signers. No live balances. |
 | Worldwide discovery and reliable settlement among strangers, persistent multi-operator issuance, managed storage, general proof workers and cash | Proposed or outside scope. None is enabled by deploying the team CLI. |

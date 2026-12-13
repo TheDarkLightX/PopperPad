@@ -76,13 +76,32 @@ class Store:
         rules.grant(raw, self.peer, view, tally)
         return self.save("grant", view.pool, raw)
 
-    def request(self, award: rules.Grant, question: dict, price: int, runtime: str):
+    def _ticket(self, award: rules.Grant, question: dict, price: int, runtime: str):
         raw = self._sign({"domain": rules.REQUEST, "holder": self.peer, "grant": award.ref,
                           "provider": award.provider, "question": question, "price": price})
         order = rules.ticket(raw, award, runtime)
+        return order, raw
+
+    def request(self, award: rules.Grant, question: dict, price: int, runtime: str):
+        order, raw = self._ticket(award, question, price, runtime)
         return order, self.save("ticket", order.ref, raw)
 
-    def _spent(self, order: rules.Ticket) -> int:
+    def authorize(self, binding: str, award: rules.Grant, question: dict, price: int, runtime: str):
+        """The authorization and the exact signed command survive a failed export."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            order, raw = self._ticket(award, question, price, runtime)
+            if self.get("authorization", binding) is not None:
+                raise ValueError("already authorized this request")
+            prior = self.get("ticket", order.ref)
+            if prior is None:
+                self._append("ticket", order.ref, raw)
+            elif prior != raw:
+                raise ValueError("different saved ticket")
+            self._append("authorization", binding, raw)
+        return order, raw
+
+    def spent(self, order: rules.Ticket) -> int:
         row = self.db.execute("SELECT coalesce(sum(price),0) FROM served WHERE grant_id=? AND holder=?",
                               (order.grant, order.holder)).fetchone()
         return row[0]
@@ -91,17 +110,27 @@ class Store:
         original = self.get("grant", award.pool)
         if award.provider != self.peer or original is None or sha256_bytes(original) != award.ref:
             raise ValueError("requires original provider journal")
-        return rules.debit(award, order, self._spent(order))
+        return rules.debit(award, order, self.spent(order))
 
     def deliver(self, award: rules.Grant, order: rules.Ticket, parts: dict) -> bytes:
         """Commit charge and exact response together. No file or worker operation here."""
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             existing = self.get("delivery", order.ref)
+            original = self.get("grant", award.pool)
             if existing is not None:
                 rules.delivery(existing, order, award)
+            else:
+                rules.replay(parts, order.question)
+            credit = award.credit(order.holder)
+            code, next_spent = rules.service_effect(
+                credit, self.spent(order), order.price, repeated=existing is not None, verified=True,
+                original=award.provider == self.peer and original is not None and sha256_bytes(original) == award.ref)
+            if code == 0:
+                raise ValueError("uncommitted or unaffordable service")
+            if existing is not None:
                 return existing
-            remaining = self.check_charge(award, order)
+            remaining = credit - next_spent
             raw = self._sign({"domain": rules.DELIVERY, "provider": self.peer, "ticket": order.ref,
                               "parts": parts, "price": order.price, "remaining": remaining})
             rules.delivery(raw, order, award)
@@ -143,3 +172,19 @@ def opened(home: Path, *, join: bool = False):
             if not row:
                 raise ValueError("missing pool identity")
             yield Store(db, _read_key(key_path, principal_id(row[0])))
+
+
+def retained(home: Path, kind: str, binding: str) -> tuple[str, bytes]:
+    """Read only the public identity and an existing signed record."""
+    state = home / "pool"
+    private(home, directory=True)
+    private(state, directory=True)
+    path = state / "service.sqlite"
+    private(path)
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        row = db.execute("SELECT identity.peer, records.raw FROM identity, records "
+                         "WHERE identity.id=1 AND records.kind=? AND records.binding=?",
+                         (kind, binding)).fetchone()
+        if row is None:
+            raise ValueError("no retained authorization")
+        return principal_id(row[0]), row[1]

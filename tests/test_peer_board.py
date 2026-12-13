@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import socket
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from popperpad.cli import main
 from popperpad.core import peer_board as rules
 from popperpad.core.codec import canonical_json_bytes as encode
 from popperpad.core.peer_codec import decode
-from popperpad.peer import cli, share_worker
+from popperpad.peer import cli, identity, pool_auto, share_worker
 from popperpad.peer.pool_files import Board, location
 from popperpad.peer.pool_store import opened
 
@@ -231,3 +232,85 @@ def test_automatic_commit_requires_every_requested_job(send):
     assert done["pending"] == 0 and done["unassigned"] == 1 and "issued" not in done
     assert done["provisional"][who]["awards"]
     assert not Board.read(Path("public"), pid).grant_path(who).exists()
+
+
+def test_automatic_request_and_offline_collection(send, tmp_path, monkeypatch):
+    page, a, b, complete = earned(send)
+    grant = complete["issued"]["ref"]
+    board = Board.read(Path("public"), page[1])
+    send("reader", "ask", "q", "--equals", 2, "--stop", 4)
+    assert send("b", "pool", "request", *page, "q", "--max-charge", 3, fail=True)
+    assert send("b", "pool", "request", *page, "q", "--provider", b, "--max-charge", 4, fail=True)
+    assert not list(Path("public").glob("redeem-*"))
+    with monkeypatch.context() as m:
+        m.setattr(pool_auto, "publish", lambda *_: (_ for _ in ()).throw(OSError("interrupted")))
+        assert send("b", "pool", "request", *page, "q", "--max-charge", 4, fail=True)
+    automatic = send("b", "pool", "request", *page, "q", "--max-charge", 4)
+    assert automatic["provider"] == a and automatic["grant"] == grant and automatic["replayed"]
+    assert send("b", "pool", "request", *page, "q", "--max-charge", 1, fail=True)
+    ticket = automatic["ticket"]
+    retained = board.ticket_path(ticket).read_bytes()
+    manual = send("b", "pool", "redeem", *page, a, grant, "q", "--max-charge", 4)
+    assert manual["ticket"] == ticket and board.ticket_path(ticket).read_bytes() == retained
+    assert send("b", "pool", "collect", *page, "q", fail=True)
+    with opened(tmp_path / "a") as store:
+        award = board.grant(a)
+        order = rules.ticket(retained, award, board.page.runtime)
+        store.db.execute("""CREATE TEMP TRIGGER interrupt BEFORE INSERT ON records
+                         WHEN new.kind='delivery' BEGIN SELECT raise(ABORT,'power loss'); END""")
+        data = decode(retained)
+        from popperpad.peer import peershare
+
+        answer = peershare.answer(encode(data["question"]), order.request, 2).parts()
+        with pytest.raises(sqlite3.IntegrityError):
+            store.deliver(award, order, answer)
+        assert store.spent(order) == 0 and store.get("delivery", ticket) is None
+    paid = send("a", "pool", "return", *page, ticket, "--rank", 2)
+    assert paid["remaining_at_delivery"] == 2
+    delivery = board.delivery_path(ticket)
+    previous = delivery.read_bytes()
+    delivery.unlink()
+    monkeypatch.setattr(share_worker, "solve", forbidden)
+    assert send("a", "pool", "next", *page, *LIMITS)["replayed"]
+    assert delivery.read_bytes() == previous
+    assert send("a", "pool", "next", *page, *LIMITS)["reason"] == "no eligible service"
+    # The original holder needs neither a signing key nor a public ticket to read its receipt.
+    board.ticket_path(ticket).unlink()
+    monkeypatch.setattr(identity, "sign", forbidden)
+    monkeypatch.setattr(pool_auto, "opened", forbidden)
+    result = send("b", "pool", "collect", *page, "q", "--out", "got")
+    assert result["verified"] and result["remaining_at_delivery"] == 2
+    assert send("reader", "check", "got", "--against", "q")["verified"]
+    assert send("b", "pool", "collect", *page, "rank", fail=True)
+
+
+def test_multiple_pledges_require_a_local_choice_even_when_one_grant_is_missing(send):
+    _, _, page, a, _ = make_pool(send)
+    # A third offer cannot do the four or six step jobs, but may pledge service.
+    c = send("c", "pool", "join", *page, "--steps", 1, "--pledge", 20)["peer"]
+    send("b", "pool", "answer", *page, "--rank", 3)
+    send("a", "pool", "answer", *page, "--pair", 4, 7, "--issue-complete")
+    send("reader", "ask", "new", "--equals", 0, "--stop", 1)
+    assert "--provider" in send("b", "pool", "request", *page, "new", "--max-charge", 1, fail=True)
+    assert not list(Path("public").glob("redeem-*"))
+    ok = send("b", "pool", "request", *page, "new", "--provider", a, "--max-charge", 1)
+    assert ok["provider"] == a and not ok["replayed"]
+    assert send("b", "pool", "request", *page, "new", "--provider", c, "--max-charge", 1, fail=True)
+
+
+def test_real_next_one_smallest_affordable_ticket(send, monkeypatch):
+    monkeypatch.setattr(share_worker, "clear", lambda: True)
+    page, _, _, _ = earned(send)
+    for n in (5, 2, 3):
+        send("reader", "ask", f"q{n}", "--equals", 1, "--stop", n)
+        send("b", "pool", "request", *page, f"q{n}", "--max-charge", n)
+    assert send("a", "pool", "next", *page, *LIMITS, fail=True)
+    send("a", "worker", "enable")
+    first = send("a", "pool", "next", *page, *LIMITS)
+    assert first["ran"] and first["price"] == 2
+    assert send("b", "pool", "collect", *page, "q2")["remaining_at_delivery"] == 4
+    assert send("b", "pool", "collect", *page, "q5", fail=True)
+    second = send("a", "pool", "next", *page, *LIMITS)
+    assert second["ran"] and second["price"] == 3
+    assert not send("a", "pool", "next", *page, *LIMITS)["ran"]
+    assert send("b", "pool", "collect", *page, "q3")["remaining_at_delivery"] == 1

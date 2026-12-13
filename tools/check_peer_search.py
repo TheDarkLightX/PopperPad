@@ -207,6 +207,7 @@ def main():
               [BOOL], square_filter(table))
     from market_design import export
     from peer_feedback import compare_feedback
+    from peer_grant import compare_grant
     from peer_init import compare_init
     from peer_pool import compare_pool
     from peer_publications import compare_publications
@@ -220,6 +221,7 @@ def main():
     compare_sharing(binary, args.output, check, interval)
     compare_settlement(binary, args.output, check, interval)
     compare_init(binary, args.output, check, interval)
+    compare_grant(binary, args.output, check, interval)
     compare_pool(binary, args.output, check, interval)
     compare_feedback(binary, args.output, check, interval)
     if args.baseline:

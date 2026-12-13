@@ -5,6 +5,10 @@ things you exchange are a small request file, its ID and a small answer
 file. No team, payment, login, elected verifier or always-on machine.
 Send the files by a channel you choose. The CLI never sends them for you.
 
+**Sharing a queue across devices?** [Start a pool](peershare-pools.md)
+to divide public requests, recheck replies automatically and optionally
+earn credits redeemable from an individual provider.
+
 The [design and rollout plan](architecture/decentralized-compute.md)
 explains optional rewards and transferable credits. The
 [qualification record](architecture/peershare-qualification.md) covers

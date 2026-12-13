@@ -60,6 +60,12 @@ policy.
 You can donate a bounded run, supply a known answer, or just read and
 share. No server, account or balance is required.
 
+[Pool public work across devices](docs/peershare-pools.md) with
+`popperpad peershare pool`. Each participating computer can choose a
+compatible request, run one bounded job and recheck replies. Devices may
+also pledge future service and accept their own signed credits. The
+experimental pool exchanges files through a folder you copy or sync.
+
 ## Check and share math offline
 
 [Check a result or publish a small proof](docs/peer-compute.md#check-and-share-for-free)

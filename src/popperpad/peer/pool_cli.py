@@ -45,6 +45,14 @@ def configure(group) -> None:
     redeem = action("redeem", "Authorize a service charge for one public question", award=True)
     redeem.add_argument("file", type=Path)
     redeem.add_argument("--max-charge", type=int, required=True, help="One service unit per candidate step")
+    request = action("request", "Authorize a question using your saved contribution and a verified grant")
+    request.add_argument("file", type=Path)
+    request.add_argument("--provider", help="Required if several other providers pledged in your view")
+    request.add_argument("--max-charge", type=int, required=True)
+    collect = action("collect", "Recheck a delivered answer against your local request and authorization")
+    collect.add_argument("file", type=Path)
+    collect.add_argument("--out", type=Path)
+    limits(action("next", "Recover an unpublished receipt or serve one affordable authorized ticket"))
     serve = action("serve", "Run one authorized service ticket, commit the charge and publish the result")
     give = action("return", "Supply a known answer for one ticket and commit the charge")
     receipt = action("receipt", "Verify a delivered answer and its provider's signed charge", award=True)
@@ -72,6 +80,15 @@ def handle(ns) -> dict:
     if op == "create":
         return create_page(folder, [(int(n), Path(q)) for n, q in ns.need], ns.slots)
     board = Board.read(folder, ns.pool)
+    if op in ("request", "collect", "next"):
+        from . import pool_auto
+
+        if op == "request":
+            return pool_auto.request(home, board, ns.file, ns.max_charge, ns.provider)
+        if op == "collect":
+            return pool_auto.collect(home, board, ns.file, ns.out)
+        caps = Caps(ns.steps, ns.cpu_seconds, ns.memory_mib << 20, ns.wall_seconds)
+        return pool_auto.next_service(home, board, caps)
     if op == "status":
         return pool.status(board, board.observe(ns.view))
     if op == "result":

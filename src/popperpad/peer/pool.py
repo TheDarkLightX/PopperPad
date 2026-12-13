@@ -190,19 +190,25 @@ def serve(home: Path, board: Board, ticket: str, *, caps: Caps | None = None,
     with opened(home) as store:
         award = board.grant(store.peer)
         order = _order(board, award, ticket)
-        raw = store.get("delivery", order.ref)
-        replayed = raw is not None
-        usage = None
-        if raw is None:
-            store.check_charge(award, order)
-            parts, usage = _answer(home, store, "service", ticket, order.question, order.request,
-                                   caps, witness, retry)
-            raw = store.deliver(award, order, parts)
-        root, balance = rules.delivery(raw, order, award)
-        publish(board.delivery_path(ticket), raw)
-        return {"ticket": ticket, "holder": order.holder, "bundle": root,
-                "price": order.price, "remaining_at_delivery": balance, "usage": usage,
-                "replayed": replayed, "ran": usage is not None}
+        return serve_order(home, store, board, award, order, caps=caps, witness=witness, retry=retry)
+
+
+def serve_order(home: Path, store: Store, board: Board, award: rules.Grant, order: rules.Ticket,
+                *, caps: Caps | None, witness=None, retry: bool = False) -> dict:
+    ticket = order.ref
+    raw = store.get("delivery", order.ref)
+    replayed = raw is not None
+    usage = None
+    if raw is None:
+        store.check_charge(award, order)
+        parts, usage = _answer(home, store, "service", ticket, order.question, order.request,
+                               caps, witness, retry)
+        raw = store.deliver(award, order, parts)
+    root, balance = rules.delivery(raw, order, award)
+    publish(board.delivery_path(ticket), raw)
+    return {"ticket": ticket, "holder": order.holder, "bundle": root,
+            "price": order.price, "remaining_at_delivery": balance, "usage": usage,
+            "replayed": replayed, "ran": usage is not None}
 
 
 def receipt(board: Board, provider: str, grant: str, ticket: str, original: Path, out: Path | None) -> dict:

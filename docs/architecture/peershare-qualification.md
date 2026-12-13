@@ -7,6 +7,107 @@ The public programs run offline. Use a healthy machine with the development
 dependencies installed. Heavy checks run on hosted machines on the development
 branch. The measurements here are revision-specific.
 
+## Check a whole pool without re-solving every quota
+
+The [pool workflow](../peershare-pools.md) is independent of the team
+issuer. This calculation assumes shared tasks with positive value, one
+slot per offer and a fixed runtime. Eligibility must be a single step
+threshold. Device-specific affinities, varying job duration and arbitrary
+subsets of compatible workers are outside the model.
+
+[The planner](../../src/popperpad/core/peer_pool.py) sorts devices by
+capacity and gives each the most valuable remaining job that it can run.
+The earliest device can take such a job in some optimum. If that job
+was assigned later, exchange the two jobs. The later device can also do
+the earlier device's job. If the desired job was unused, the replacement
+cannot decrease value. Remove that device and job and repeat.
+
+There is an independent check. Give each device i a nonnegative price
+u(i) and each job j a nonnegative price v(j). Require
+
+    u(i) + v(j) >= w(j)    on every eligible edge.
+
+Summing over any legal matching charges each device and job at most
+once, so the sum of all prices bounds the value of any matching. Require
+equality with the actual value. Check the matching and its vertex cover
+independently for maximum count. These mathematical prices are unrelated
+to service charges.
+
+To construct prices, sorted devices form a line. Every unmatched job
+requires all eligible devices to carry at least its weight. Sweep forward
+to accumulate those lower bounds. Every matched job can also run on all
+devices from its first eligible position up to its assigned position.
+Merge overlapping intervals in a backward sweep and use the rightmost
+lower bound throughout each merged interval. The job price is the
+difference between its value and the assigned device's price.
+
+For verification, the eligible devices of each job form a suffix. The
+suffix minimum device price checks the inequality for every eligible
+edge at once. Sorting, the heap and binary searches take O((n+m) log(n+m))
+time and linear auxiliary space for n devices and m jobs. No pair matrix
+is needed. The checker rejects a bad certificate even when the matching
+looks reasonable.
+
+For a total cap of k slots, keep the top k assignments in the same full
+matching. Charge a common cutoff t equal to the last selected weight
+when truncating. Use zero for an unrestricted plan and the maximum
+weight for a zero cap. Replace each device price by max(0, u(i)-t)
+and each eligible job price by max(0, w(j)-max(t, cheapest(j))).
+Ineligible jobs cost zero. The new prices cover the amount above t
+on every eligible edge. The upper bound is now k times t plus the sum
+of reduced prices. Equality certifies the chosen prefix. Removing a
+specific device changes the graph, so this shortcut no longer applies.
+
+[The Lean proof](../../formal/PeerPool.lean) proves the weighted bound
+for feasible matchings and tight certificates, the repricing inequality
+and service rounding bounds. It assumes correct edge and price inputs.
+It does not certify the Python implementation or the honesty of providers.
+
+### Small exhaustive comparison
+
+Run `python -m tools.measure_pool` to enumerate 1..3 workers and 0..4
+jobs, each with one of two step sizes and two positive values. The
+[exponential referee](../../tools/pool_referee.py) enumerates assignments
+without using the planner. On all 4,774 panels and 16,368 quota queries,
+the result attained both maximum count and value. Include empty queues,
+unequal capacities, ties and no eligible jobs.
+
+| Alternative at full capacity | Higher points with this planner | Equal points | Lower points |
+| --- | ---: | ---: | ---: |
+| Assign in input order to first available fit | 1,646 | 3,128 | 0 |
+| Assign largest need first to first available fit | 299 | 4,475 | 0 |
+| Prior matching engine with input-order priority | 1,461 | 3,313 | 0 |
+
+These are counts of synthetic panels, without a claim about the
+distribution of real demand. Separate [finite checks](../../tools/peer_pool.py)
+cover 768 combinations of assignments and 135 proportional splits and
+refute wrong outputs. The [workflow tests](../../tests/test_peer_board.py)
+exercise copied folders, changed membership, unsigned changes, partial
+issuance, duplicate submissions, recovery and service consumption.
+
+### What a delivery commits
+
+The [delivery rules](../../src/popperpad/core/peer_board.py) separate
+three outcomes. Refusal leaves the balance alone. Replaying an old
+ticket returns its prior answer. Only an affordable, fresh, locally
+verified fulfillment on the original provider journal creates a charge.
+The private database commits that charge and the complete signed delivery
+in one transaction before publication. A holder can authorize more
+requests than the balance covers. The provider cannot accept all of
+them when that would exceed the signed grant.
+
+[PeerGrant.lean](../../formal/PeerGrant.lean) proves that any sequence
+of those transitions from an empty account has distinct charged ticket
+IDs and total charges bounded by the grant. After intervening transactions,
+the same ticket still cannot charge twice. This assumes the original
+serialized journal, correct ticket identity and truthful local checks.
+The theorem does not model SQLite, signatures, durability, file transfer
+or fork detection. The [finite comparison](../../tools/peer_grant.py)
+checks the application rule against a separate arithmetic referee with
+wrong acceptance and duplicate charge controls. The tests also interrupt
+a local transaction between the charge and the receipt, then simulate
+public output loss after a successful commit.
+
 ## Who gets a turn
 
 The objective is to maximize the sum of selected local contribution counts

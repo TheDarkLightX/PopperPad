@@ -101,18 +101,21 @@ class Board:
     def delivery_path(self, ticket: str) -> Path:
         return self.path / f"delivery-{reference(ticket)[7:]}.json"
 
-    def current(self) -> bytes:
+    def names(self, pattern: re.Pattern, maximum: int) -> list[str]:
         keys = []
         with os.scandir(self.path) as entries:
             for index, entry in enumerate(entries, 1):
                 if index > MAX_ENTRIES:
                     raise ValueError("pool directory too large")
-                match = OFFER_NAME.fullmatch(entry.name)
+                match = pattern.fullmatch(entry.name)
                 if match:
-                    uint(len(keys) + 1, MAX_DEVICES)
+                    uint(len(keys) + 1, maximum)
                     keys.append(match[1])
+        return sorted(keys)
+
+    def current(self) -> bytes:
         offers = []
-        for k in sorted(keys):
+        for k in self.names(OFFER_NAME, MAX_DEVICES):
             record = decode(read_file(self.offer_path(k), MAX_RECORD))
             if record.get("peer") != k:
                 raise ValueError("different offer key")

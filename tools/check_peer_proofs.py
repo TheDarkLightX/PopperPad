@@ -35,6 +35,8 @@ MODULES = {
                      "exact_range", "bracket", "two_candidates", "optimal", "translated"},
     "PeerPool": {"subset_price", "maximum_points", "repriced", "selected_tight",
                  "split_bound", "allocation_bound", "conserved", "retain_provider"},
+    "PeerGrant": {"exact_commit", "charged", "step_valid", "any_history", "from_empty",
+                  "repeated_no_effect", "no_repeat"},
     "PeerBehavior": {"missing_square", "incomplete_rank", "no_authority",
                      "square_accounts", "rank_accounts"},
 }
