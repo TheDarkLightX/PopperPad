@@ -10,9 +10,11 @@ import hashlib
 import json
 import math
 import random
+import statistics
 import time
 
 from popperpad.peer import _kernel as kernel
+
 
 def original(start, stop, op, target, modulus, witness):
     for n in range(start, stop):
@@ -88,7 +90,12 @@ def trace(job, method, factors):
         kind, raw = method.split("-")
         prefix = min(hi, int(raw))
         if prefix:
-            answer = kernel.square_chunk(lo, prefix, n, (prefix, range(prefix)))
+            for a in range(lo, prefix):
+                rest = n - a*a
+                b = math.isqrt(rest)
+                if b*b == rest:
+                    answer = a, b
+                    break
             if answer is not None:
                 return [(answer[0]+1, answer)]
             if prefix == hi:
@@ -134,22 +141,21 @@ def panels(seed):
                       (lo, hi, "equals", hi, None)))
     early = [squares(rng.randrange(20000, 60000)**2 + i*i) for i in range(64)]
     tiny = [squares(rng.randrange(1, 8192)) for _ in range(128)]
-    return {"long": long, "early": early, "tiny": tiny, "rank": ranks}
+    other = [squares(rng.randrange(20000, 60000)**2 + i*i) for i in range(64, 128)]
+    return {"long": long, "early": early, "next": other, "tiny": tiny, "rank": ranks}
 
 
-def measure(seed, rotation):
-    panel = panels(seed)
+def measure(panel, rotation):
     rows = {}
     for group, jobs in panel.items():
-        cases = [("original", ())]
         if group == "rank":
-            cases.append(("rank", ()))
+            cases = [("original", ()), ("rank", ())]
         else:
-            cases.extend((("scan", ()), ("mask", ())))
+            cases = [("original", ()), ("scan", ()), ("mask", ())]
             cases.extend(("lift", f) for f in SHORTLIST)
-            cases.extend((kind+"-"+str(prefix), f) for f in SHORTLIST
-                         for prefix in (0, 16, 64, 128) for kind in ("ordered", "table"))
-        random.Random(seed + len(group) + rotation).shuffle(cases)
+            cases.extend((f"{kind}-{prefix}", f) for f in SHORTLIST
+                         for prefix in (0, 64, 128) for kind in ("ordered", "table"))
+        random.Random(117 + len(group) + rotation).shuffle(cases)
         expected = [trace(job, "original", ()) for job in jobs]
         for method, factors in cases:
             key = method + ("-" + str(math.prod(factors)) if factors else "")
@@ -158,12 +164,19 @@ def measure(seed, rotation):
             observed = [trace(job, method, factors) for job in jobs]
             elapsed = [time.process_time_ns() - cpu, time.monotonic_ns() - clock]
             if observed != expected:
-                raise ValueError(f"trace mismatch {group} {key} {seed}")
+                raise ValueError(f"trace mismatch {group} {key} {rotation}")
             rows.setdefault(group, {})[key] = elapsed
-    return {"seed": seed, "input": hashlib.sha256(repr(panel).encode()).hexdigest(), "costs": rows}
+    return {"rotation": rotation, "input": hashlib.sha256(repr(panel).encode()).hexdigest(), "costs": rows}
 
 
 def development():
-    rows = [measure(seed, i) for seed in (117, 6117) for i in range(3)]
+    panel = {}
+    for seed in (117, 6117, 31643, 72047):
+        for name, jobs in panels(seed).items():
+            panel.setdefault(name, []).extend(jobs)
+    rows = [measure(panel, i) for i in range(7)]
     for r in rows:
         print("search-sample", json.dumps(r, sort_keys=True))
+    totals = {k: statistics.median(r["costs"]["long"][k][0] for r in rows)
+              for k in rows[0]["costs"]["long"]}
+    print("search-median-ns", json.dumps(totals, sort_keys=True))

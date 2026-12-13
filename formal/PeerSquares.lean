@@ -25,45 +25,37 @@ theorem full_period (m x : Nat) : residue m (x % m) = residue m x := by
   unfold residue
   rw [Nat.mul_mod x x m]
 
-def keep (m width n x : Nat) : Bool :=
-  decide ((n - residue m x) % m ∈ (List.range width).map (residue m))
-
-theorem keep_solution (m width : Nat) (positive : 0 < width)
-    (cycle : ∀ x, residue m (x % width) = residue m x)
-    (a b : Nat) : keep m width (a*a + b*b) a = true := by
-  unfold keep
-  apply decide_eq_true
-  rw [List.mem_map]
-  refine ⟨b % width, List.mem_range.mpr (Nat.mod_lt _ positive), ?_⟩
-  rw [cycle]
-  unfold residue
-  have rest : a*a + b*b - a*a % m = b*b + m * (a*a / m) := by
-    have := Nat.mod_add_div (a*a) m
-    omega
-  rw [rest, Nat.add_mul_mod_self_left]
+-- A finite row is sufficient at every magnitude when its width divides the
+-- modulus. The checked premise concerns just the two original residues.
+theorem checked_row (m width a b : Nat) (positive : 0 < m) (periodDivides : width ∣ m)
+    (accept : Nat → Bool)
+    (checked : ∀ u < m, ∀ v < m, (u*u + v*v) % m = (a*a + b*b) % m →
+      accept (u % width) = true) :
+    accept (a % width) = true := by
+  rw [← Nat.mod_mod_of_dvd a periodDivides]
+  apply checked _ (Nat.mod_lt _ positive) (b % m) (Nat.mod_lt _ positive)
+  rw [Nat.add_mod, Nat.add_mod (a*a) (b*b)]
+  change (residue m (a % m) + residue m (b % m)) % m =
+         (residue m a + residue m b) % m
+  rw [full_period, full_period]
 
 -- Given the previous surviving offset a % p, a stage constructs the
 -- corresponding offset for the longer period and the new test retains it.
-theorem lift_solution (p m width : Nat) (hp : 0 < p) (hw : 0 < width)
-    (cycle : ∀ x, residue m (x % width) = residue m x) (a b : Nat) :
+theorem lift_solution (p width a : Nat) (hp : 0 < p) (hw : 0 < width)
+    (accept : Nat → Bool) (kept : accept (a % width) = true) :
     ∃ k, k < width ∧ a % (p * width) = p*k + a % p ∧
-      keep m width (a*a + b*b) (p*k + a % p) = true := by
+      accept ((p*k + a % p) % width) = true := by
   let r := a % (p * width)
   have bound : r < p * width := Nat.mod_lt _ (Nat.mul_pos hp hw)
   have old : r % p = a % p := Nat.mod_mod_of_dvd _ (Nat.dvd_mul_right p width)
   have form : p*(r/p) + a % p = r := by
     rw [← old, Nat.add_comm, Nat.mod_add_div]
-  have same : residue m r = residue m a := by
-    rw [← cycle r, ← cycle a]
-    exact congrArg (residue m) (Nat.mod_mod_of_dvd a (Nat.dvd_mul_left width p))
+  have same : r % width = a % width := Nat.mod_mod_of_dvd a (Nat.dvd_mul_left width p)
   refine ⟨r/p, (Nat.div_lt_iff_lt_mul hp).mpr ?_, form.symm, ?_⟩
   · rw [Nat.mul_comm]
     exact bound
-  · rw [form]
-    have pass := keep_solution m width hw cycle a b
-    unfold keep at pass ⊢
-    rw [same]
-    exact pass
+  · rw [form, same]
+    exact kept
 
 -- Expansion in block order cannot invert two offsets from different blocks.
 theorem ordered_blocks (p i j x y : Nat) (inside : x < p) (earlier : i < j) :
@@ -85,5 +77,12 @@ theorem first_witness (n : Nat) (allowed hit : Nat → Bool)
       obtain ⟨b, eq⟩ := sound x hx
       have hk := necessary x b eq
       simp [List.filter, List.find?, hk, hx]
+
+-- A direct prefix may use the same leftmost answer rule before any setup.
+theorem direct_prefix (hit : Nat → Bool) (xs ys : List Nat) :
+    (xs ++ ys).find? hit = ((xs.find? hit).or (ys.find? hit)) := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => cases hx : hit x <;> simp [List.find?, hx, ih]
 
 end PeerSquares
