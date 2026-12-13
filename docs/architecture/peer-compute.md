@@ -207,7 +207,10 @@ The planner tests compare against enumeration. With Lean 4.30.0, run
 `python tools/check_peer_proofs.py "$(command -v lean)" peer-audit.json`.
 It builds fresh modules with one thread, checks the theorem dependencies
 and records SHA-256 digests of the source files. `PeerSearch` covers the
-checker, catalog and rank scan. `PeerSquares` proves the worker tables
+checker, catalog and rank scan. Its `maximum_plan` theorem shows that an
+accepted matching runs at least as many jobs as any eligible matching on
+the same snapshot. It assumes the structural checks on distinct endpoints
+and equal cover size. `PeerSquares` proves the worker tables
 retain every solution, the lifted offsets remain ordered and the same
 first witness appears in every finite permit history. `PeerExchange`
 covers the credit supply and one terminal effect per posted order.

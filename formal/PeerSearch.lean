@@ -54,11 +54,11 @@ theorem ordered_offers {α : Type} (active requests : List Nat)
 -- already require unique worker IDs, job IDs and assignment endpoints.
 abbrev Edge := Nat × Nat
 
-def tally (keys : List Edge) : List Edge → Nat
+def tally {α : Type} [DecidableEq α] (keys : List α) : List α → Nat
   | [] => 0
   | e :: es => (if e ∈ keys then 1 else 0) + tally keys es
 
-theorem tally_le (keys es : List Edge) : tally keys es ≤ es.length := by
+theorem tally_le {α : Type} [DecidableEq α] (keys es : List α) : tally keys es ≤ es.length := by
   induction es with
   | nil => simp [tally]
   | cons e es ih =>
@@ -85,7 +85,7 @@ theorem tally_full (keys es : List Edge) :
         omega
       · exact fun pair => (h pair.1).elim
 
-theorem tally_insert (e : Edge) (keys es : List Edge) (fresh : e ∉ keys)
+theorem tally_insert {α : Type} [DecidableEq α] (e : α) (keys es : List α) (fresh : e ∉ keys)
     (distinct : es.Nodup) :
     tally (e :: keys) es = (if e ∈ es then 1 else 0) + tally keys es := by
   induction es with
@@ -100,7 +100,7 @@ theorem tally_insert (e : Edge) (keys es : List Edge) (fresh : e ∉ keys)
       simp only [tally, List.mem_cons, eq, rev, false_or, step]
       omega
 
-theorem transpose (keys es : List Edge) (unique : keys.Nodup) (distinct : es.Nodup) :
+theorem transpose {α : Type} [DecidableEq α] (keys es : List α) (unique : keys.Nodup) (distinct : es.Nodup) :
     tally keys es = tally es keys := by
   induction keys with
   | nil =>
@@ -234,6 +234,55 @@ theorem same_verdict (workers jobs left right : List Nat) (capacity : Nat → Na
       outcome := by
   rw [same_gap workers jobs left right capacity target steps positive,
       checked_assignments _ _ _ _ dw dj da]
+
+-- Each edge of any competing matching must spend at least one of the
+-- cover vertices. Counting both endpoints may overestimate this cost.
+theorem charge (left right : List Nat) (xs : List Edge)
+    (covered : ∀ e ∈ xs, e.1 ∈ left ∨ e.2 ∈ right) :
+    xs.length ≤ tally left (xs.map Prod.fst) + tally right (xs.map Prod.snd) := by
+  induction xs with
+  | nil => simp
+  | cons e xs ih =>
+    have rest := ih (fun x hx => covered x (List.mem_cons_of_mem _ hx))
+    simp only [List.length_cons, List.map_cons, tally]
+    rcases covered e List.mem_cons_self with h | h
+    · rw [if_pos h]
+      omega
+    · rw [if_pos h]
+      omega
+
+def Matching (edges chosen : List Edge) : Prop :=
+  (chosen.map Prod.fst).Nodup ∧ (chosen.map Prod.snd).Nodup ∧
+  ∀ e ∈ chosen, e ∈ edges
+
+-- left and right are the two sets after removing duplicate cover entries.
+-- There is no assumption about the order in which the allocator chose jobs.
+theorem maximum_plan (workers jobs left right : List Nat) (capacity : Nat → Nat)
+    (target : Nat → Option Nat) (steps : Nat → Nat) (positive : ∀ j ∈ jobs, 0 < steps j)
+    (plan : List Edge) (uniqueLeft : left.Nodup) (uniqueRight : right.Nodup)
+    (onceW : (plan.map Prod.fst).Nodup) (onceJ : (plan.map Prod.snd).Nodup)
+    (size : left.length + right.length = plan.length)
+    (passed : check (fastGap workers jobs left right capacity target steps)
+      (∀ e ∈ plan, e.1 ∈ workers ∧ e.2 ∈ jobs ∧ link capacity target steps e.1 e.2 = true)
+      .accepted) :
+    Matching (graph workers jobs (link capacity target steps)) plan ∧
+    ∀ other, Matching (graph workers jobs (link capacity target steps)) other →
+      other.length ≤ plan.length := by
+  obtain ⟨noGap, fitsPlan⟩ := passed
+  refine ⟨⟨onceW, onceJ, fun e he => (graph_mem _ _ _ e.1 e.2).mpr (fitsPlan e he)⟩, ?_⟩
+  rintro other ⟨uniqueW, uniqueJ, legal⟩
+  have cover : ∀ e ∈ other, e.1 ∈ left ∨ e.2 ∈ right := by
+    intro e he
+    by_cases l : e.1 ∈ left
+    · exact Or.inl l
+    apply Or.inr
+    apply Classical.byContradiction
+    intro r
+    exact noGap ((same_gap workers jobs left right capacity target steps positive).mp ⟨e.1, e.2, legal e he, l, r⟩)
+  have bound := charge left right other cover
+  rw [transpose _ _ uniqueLeft uniqueW, transpose _ _ uniqueRight uniqueJ] at bound
+  rw [← size]
+  exact Nat.le_trans bound (Nat.add_le_add (tally_le _ _) (tally_le _ _))
 
 -- A rank scan records the physical predicate calls as well as the retained
 -- answer. In particular, a match in a prior chunk does not skip the suffix.
