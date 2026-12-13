@@ -49,4 +49,159 @@ theorem ordered_offers {α : Type} (active requests : List Nat)
     requests.mapM (fun k => if k ∈ active ∧ visible k then some (payload k) else none) := by
   simp [List.mem_filter]
 
+-- The old verifier counts matching edges while traversing the graph.
+-- The new verifier visits assignments instead. The structural checks
+-- already require unique worker IDs, job IDs and assignment endpoints.
+abbrev Edge := Nat × Nat
+
+def tally (keys : List Edge) : List Edge → Nat
+  | [] => 0
+  | e :: es => (if e ∈ keys then 1 else 0) + tally keys es
+
+theorem tally_le (keys es : List Edge) : tally keys es ≤ es.length := by
+  induction es with
+  | nil => simp [tally]
+  | cons e es ih =>
+    rw [tally, List.length_cons]
+    split <;> omega
+
+theorem tally_full (keys es : List Edge) :
+    tally keys es = es.length ↔ ∀ e ∈ es, e ∈ keys := by
+  induction es with
+  | nil => simp [tally]
+  | cons e es ih =>
+    rw [tally, List.length_cons, List.forall_mem_cons, ← ih]
+    have bound := tally_le keys es
+    split <;> simp_all <;> omega
+
+theorem tally_insert (e : Edge) (keys es : List Edge) (fresh : e ∉ keys)
+    (distinct : es.Nodup) :
+    tally (e :: keys) es = (if e ∈ es then 1 else 0) + tally keys es := by
+  induction es with
+  | nil => simp [tally]
+  | cons x xs ih =>
+    obtain ⟨hx, tail⟩ := List.nodup_cons.mp distinct
+    have step := ih tail
+    by_cases eq : e = x
+    · subst x
+      simp [tally, fresh, step, hx]
+    · have rev : x ≠ e := Ne.symm eq
+      simp only [tally, List.mem_cons, eq, rev, false_or, step]
+      omega
+
+theorem transpose (keys es : List Edge) (unique : keys.Nodup) (distinct : es.Nodup) :
+    tally keys es = tally es keys := by
+  induction keys with
+  | nil =>
+    rw [tally]
+    clear distinct
+    induction es with
+    | nil => rfl
+    | cons x xs ih =>
+      simp [tally, ih]
+  | cons e keys ih =>
+    obtain ⟨fresh, tail⟩ := List.nodup_cons.mp unique
+    rw [tally_insert e keys es fresh distinct, ih tail, tally]
+
+-- Enumerate the exact bipartite graph for one typed snapshot.
+def graph (workers jobs : List Nat) (eligible : Nat → Nat → Bool) : List Edge :=
+  workers.flatMap fun w => (jobs.filter (eligible w)).map fun j => (w, j)
+
+theorem graph_mem (workers jobs : List Nat) (eligible : Nat → Nat → Bool) (w j : Nat) :
+    (w, j) ∈ graph workers jobs eligible ↔
+      w ∈ workers ∧ j ∈ jobs ∧ eligible w j = true := by
+  simp [graph, List.mem_flatMap, List.mem_map]
+
+theorem graph_unique (workers jobs : List Nat) (eligible : Nat → Nat → Bool)
+    (dw : workers.Nodup) (dj : jobs.Nodup) : (graph workers jobs eligible).Nodup := by
+  induction workers with
+  | nil => simp [graph]
+  | cons w ws ih =>
+    obtain ⟨outside, tail⟩ := List.nodup_cons.mp dw
+    change List.Pairwise (· ≠ ·)
+      (((jobs.filter (eligible w)).map fun j => (w, j)) ++ graph ws jobs eligible)
+    rw [List.pairwise_append]
+    refine ⟨?_, ih tail, ?_⟩
+    · rw [List.pairwise_map]
+      have unique : (jobs.filter (eligible w)).Pairwise (· ≠ ·) := dj.filter _
+      apply unique.imp
+      intro x y ne eq
+      exact ne (congrArg Prod.snd eq)
+    · intro x hx y hy eq
+      obtain ⟨j, _, rfl⟩ := List.mem_map.mp hx
+      subst y
+      exact outside ((graph_mem _ _ _ _ _).mp hy).1
+
+theorem checked_assignments (workers jobs : List Nat) (eligible : Nat → Nat → Bool)
+    (assignments : List Edge) (dw : workers.Nodup) (dj : jobs.Nodup)
+    (da : assignments.Nodup) :
+    tally assignments (graph workers jobs eligible) = assignments.length ↔
+    ∀ e ∈ assignments, e.1 ∈ workers ∧ e.2 ∈ jobs ∧ eligible e.1 e.2 = true := by
+  rw [transpose _ _ da (graph_unique _ _ _ dw dj), tally_full]
+  simp only [← graph_mem]
+
+-- A rank scan records the physical predicate calls as well as the retained
+-- answer. In particular, a match in a prior chunk does not skip the suffix.
+structure Scan where
+  calls : List (Nat × Bool)
+  witness : Option Nat
+
+def scan (hit : Nat → Bool) : Option Nat → List Nat → Scan
+  | prior, [] => ⟨[], prior⟩
+  | prior, x :: xs =>
+    let matched := hit x
+    let next := if matched && prior.isNone then some x else prior
+    let rest := scan hit next xs
+    ⟨(x, matched) :: rest.calls, rest.witness⟩
+
+theorem full_scan (hit : Nat → Bool) (prior : Option Nat) (xs : List Nat) :
+    (scan hit prior xs).calls = xs.map (fun x => (x, hit x)) ∧
+    (scan hit prior xs).witness = prior.or (xs.find? hit) := by
+  induction xs generalizing prior with
+  | nil => cases prior <;> simp [scan, Option.or]
+  | cons x xs ih =>
+    cases prior <;> cases hx : hit x <;>
+      simp [scan, hx, List.find?, Option.or, ih]
+
+def literal (modular : Bool) (target modulus : Nat) :=
+  scan fun x => (if modular then x % modulus else x) == target
+
+def dispatch (modular : Bool) (target modulus : Nat) :=
+  if modular then scan (fun x => x % modulus == target)
+  else scan (fun x => x == target)
+
+theorem rank_dispatch (modular : Bool) (target modulus : Nat) :
+    dispatch modular target modulus = literal modular target modulus := by
+  cases modular <;> rfl
+
+inductive Poll where
+  | permit
+  | hold
+  | stop
+
+structure Progress where
+  calls : List (Nat × Bool)
+  cursor : Nat
+  done : Bool
+  output : Option Nat
+
+def rankTrace (chunk : Option Nat → List Nat → Scan) (hi : Nat) :
+    List Poll → Nat → Option Nat → List Progress
+  | [], _, _ => []
+  | .stop :: _, _, _ => []
+  | .hold :: rest, lo, prior => rankTrace chunk hi rest lo prior
+  | .permit :: rest, lo, prior =>
+    if lo < hi then
+      let last := min (lo + 16384) hi
+      let seen := chunk prior (List.range' lo (last-lo))
+      if last = hi then [⟨seen.calls, hi, true, seen.witness⟩]
+      else ⟨seen.calls, last, false, none⟩ :: rankTrace chunk hi rest last seen.witness
+    else []
+
+theorem all_rank_traces (modular : Bool) (target modulus lo hi : Nat)
+    (prior : Option Nat) (controls : List Poll) :
+    rankTrace (dispatch modular target modulus) hi controls lo prior =
+    rankTrace (literal modular target modulus) hi controls lo prior := by
+  rw [rank_dispatch]
+
 end PeerSearch

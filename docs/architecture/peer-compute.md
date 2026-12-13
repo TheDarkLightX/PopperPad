@@ -188,6 +188,14 @@ isolated child. Those samples report child CPU and wall time from launch
 through reaping, including supervision delays in the wall measurement.
 They use synthetic permits and exclude networking and journal writes.
 
+The comparison checks 39 permit streams byte for byte against a separate
+specification. Each hosted Mac run checks the candidate at 128 MiB.
+The historical program can intermittently refuse macOS sandbox startup
+at that limit. For reproducible paired checks and times on hosted macOS,
+the fixture additionally runs both revisions with the full test suite's
+512 MiB limit. Linux pairs use 128 MiB. The log identifies both budgets.
+Real workers always use the locally granted limit.
+
 With an export from the guide, run
 `"$POPPERPAD_BUNDLE_BIN" check-dir checked-answer/bundle checked-answer/options.json`
 and compare the returned bundle root with the separately retained citation.

@@ -397,7 +397,7 @@ theorem slice_first {n : Nat} {w : Wheel} (s : Sound n w) (lo hi : Nat)
   apply same_first hit ((blocks_order s _ _).filter _) (range_order _ _)
   intro a ha
   obtain ⟨b, hn⟩ := exactHit a ha
-  rw [slice_mem s lo hi a b hn, direct_mem]
+  exact (slice_mem s lo hi a b hn).trans (direct_mem lo hi a).symm
 
 theorem range_split (lo left right : Nat) :
     List.range' lo (left + right) =

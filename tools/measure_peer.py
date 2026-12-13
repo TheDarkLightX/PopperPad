@@ -123,14 +123,10 @@ def catalog(rng, observed, costs, counts):
 def isolated(observed, costs, memory_mib):
     """Two fixed synthetic jobs. Include startup, permits, duty cycle and reaping."""
     from tempfile import TemporaryDirectory
-    from unittest.mock import patch
 
     from popperpad.core.peer_exchange import Caps
     from popperpad.peer import execution
 
-    # Preserve setup diagnostics in this disposable synthetic process only.
-    # The peer service always suppresses child stderr.
-    diagnostic = SimpleNamespace(Popen=subprocess.Popen, PIPE=subprocess.PIPE, DEVNULL=None)
     source = Path(execution.__file__).with_name("_kernel.py").read_bytes()
     width, word = 1 << 16, 1 << 32
     for op, lo, stop, n, modulus, expected in (
@@ -146,7 +142,7 @@ def isolated(observed, costs, memory_mib):
         problem = Problem(sha256_bytes(b"fixture"), "01" * 32, "02" * 32, sha256_bytes(source),
                           lo, stop, op, n, modulus)
         caps = Caps(stop - lo, 5, memory_mib << 20, 120)
-        with TemporaryDirectory() as folder, patch.object(execution, "subprocess", diagnostic):
+        with TemporaryDirectory() as folder:
             before = time.monotonic_ns()
             result, usage = execution.execute(
                 source, problem, caps, Path(folder), time.monotonic() + caps.wall_seconds,
@@ -171,14 +167,15 @@ def sample(seed):
         child = isolated(observed, costs, int(os.environ["POPPERPAD_TEST_WORKER_MIB"]))
     return dict(seed=seed, outputs=sha256_bytes(repr(observed).encode("ascii")),
                 source=[digest(m.__file__) for m in (peer_plan, journal)],
-                costs=costs, counts=counts, child=child)
+                costs=costs, counts=counts, child=child, child_mib=os.getenv("POPPERPAD_TEST_WORKER_MIB"))
 
 
 def compare(baseline, candidate):
+    paired_mib = None
     if "POPPERPAD_TEST_WORKER_MIB" in os.environ:
         from check_peer_behavior import compare_workers
 
-        compare_workers(baseline, candidate, int(os.environ["POPPERPAD_TEST_WORKER_MIB"]))
+        paired_mib = compare_workers(baseline, candidate, int(os.environ["POPPERPAD_TEST_WORKER_MIB"]))
     pairs, samples = [], []
     for seed in range(88417, 88424):
         row = {}
@@ -187,6 +184,8 @@ def compare(baseline, candidate):
             tree = baseline if arm == "before" else candidate
             src = tree.resolve() / "src"
             env = dict(os.environ, PYTHONPATH=str(src), PYTHONHASHSEED="27")
+            if paired_mib is not None:
+                env["POPPERPAD_TEST_WORKER_MIB"] = str(paired_mib)
             command = [sys.executable, "-B", __file__, "--sample", str(seed)]
             if arm == "after":
                 command.append("--arithmetic")
@@ -198,6 +197,8 @@ def compare(baseline, candidate):
             kernel = digest(src / "popperpad/peer/_kernel.py")
             if "POPPERPAD_TEST_WORKER_MIB" in env and value["child"] != kernel:
                 raise ValueError("unexpected isolated source")
+            if value["child_mib"] != env.get("POPPERPAD_TEST_WORKER_MIB"):
+                raise ValueError("unexpected memory budget")
             if arm == "after":
                 numeric = value.pop("arithmetic")
                 if numeric["kernel"] != kernel or numeric["seed"] != seed:

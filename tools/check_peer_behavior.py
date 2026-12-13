@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import subprocess
 import sys
 import tempfile
@@ -76,6 +77,17 @@ def compare_workers(baseline: Path, candidate: Path, memory_mib: int):
             if (baseline / relative).read_bytes() != (candidate / relative).read_bytes():
                 raise ValueError(f"recheck the behavior contract for changed dependency {name}")
 
+    # The old macOS worker can refuse trusted sandbox setup at 128 MiB.
+    # Always test the candidate at the requested limit. Only on hosted Macs
+    # add a second comparison at the full suite's allowance for *both* arms.
+    paired_mib = memory_mib
+    if (sys.platform == "darwin" and os.getenv("GITHUB_ACTIONS") == "true"
+            and hashes[0] == BASE_KERNEL and memory_mib == 128):
+        paired_mib = 512
+    checks = [(0, paired_mib), (1, paired_mib)]
+    if paired_mib != memory_mib:
+        checks.insert(0, (1, memory_mib))
+    print(f"worker-budget candidate={memory_mib} paired={paired_mib} MiB", flush=True)
     count = 0
     for job in fixtures():
         chunks = (job[1] - job[0] + CHUNK - 1) // CHUNK
@@ -84,14 +96,15 @@ def compare_workers(baseline: Path, candidate: Path, memory_mib: int):
             cases.append(b"+-+")
         for permits in cases:
             required = expected(job, permits)
-            for index, program in enumerate(kernels):
-                label = f"kernel={hashes[index]} job={job} input={permits!r}"
+            for index, mib in checks:
+                label = f"kernel={hashes[index]} MiB={mib} job={job} input={permits!r}"
                 with tempfile.TemporaryDirectory() as folder:
                     try:
-                        output = child(program, job, permits, memory_mib, folder)
+                        output = child(kernels[index], job, permits, mib, folder)
                     except RuntimeError as exc:
                         raise RuntimeError(f"{label} {exc}") from exc
                     if output != required or any(Path(folder).iterdir()):
                         raise ValueError(f"trace mismatch {label} {output!r} expected {required!r}")
             count += 1
     print("worker-traces", count, "paired permit streams", *hashes, flush=True)
+    return paired_mib
