@@ -2,11 +2,16 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict
 from pathlib import Path
 
+from ..core.peer_codec import uint
 from ..core.peer_exchange import Caps
+from ..core.peer_reader import read_problem
+from ..core.peershare import MAX_HISTORY, MAX_PEERS, suggest
 from . import peershare, publication
 from .cli import _report, _spec, answer_options, limits, problem_options
+from .client import runtime_id
 
 
 def configure(parser: argparse.ArgumentParser) -> None:
@@ -26,6 +31,15 @@ def configure(parser: argparse.ArgumentParser) -> None:
         supplier.add_argument("out", type=Path, help="New answer file")
     answer_options(answer)
     limits(solve)
+    plan = group.add_parser("plan", help="Preview local reciprocity and rotating turns without starting jobs")
+    plan.add_argument("--want", nargs=3, metavar=("CONTACT", "QUESTION", "REQUEST"),
+                      action="append", required=True, help="One request per local contact")
+    plan.add_argument("--helped-by", nargs=3, metavar=("CONTACT", "ANSWER", "REQUEST"),
+                      action="append", default=[], help="A useful past reply you attribute to this contact")
+    plan.add_argument("--turn", type=int, required=True, help="Local turn index starting at zero")
+    plan.add_argument("--steps", type=int, required=True, help="Maximum search steps for each request")
+    plan.add_argument("--slots", type=int, default=1, help="Maximum number of suggestions")
+    plan.add_argument("--interval", type=int, default=4, help="Guarantee one rotating choice every N turns")
     worker = group.add_parser("worker", help="Explicitly enable or control local foreground donations")
     worker.add_argument("control", choices=("enable", "disable", "pause", "resume", "cancel", "status"))
     check = group.add_parser("check", help="Check a response against a request or a known bundle")
@@ -43,6 +57,15 @@ def handle(ns) -> dict:
         bundle = (publication.check(ns.file, ns.root) if ns.root is not None
                   else peershare.response(ns.file, ns.request))
         return _report(ns, bundle)
+    if ns.action == "plan":
+        uint(len(ns.want), MAX_PEERS, 1)
+        uint(len(ns.helped_by), MAX_HISTORY)
+        requests = tuple((name, read_problem(peershare.request(Path(file), pin)))
+                         for name, file, pin in ns.want)
+        history = tuple((name, read_problem(peershare.response(Path(file), pin).science))
+                        for name, file, pin in ns.helped_by)
+        return asdict(suggest(requests, history, runtime=runtime_id(), steps=ns.steps,
+                              slots=ns.slots, interval=ns.interval, turn=ns.turn))
     if ns.action == "worker":
         from .share_worker import control
 

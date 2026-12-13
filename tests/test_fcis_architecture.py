@@ -46,6 +46,7 @@ CORE_MODULES = (
     "popperpad.core.peer_plan",
     "popperpad.core.peer_reader",
     "popperpad.core.peer_receipt",
+    "popperpad.core.peershare",
     "popperpad.core.provenance",
     "popperpad.core.rank",
     "popperpad.core.recipe",

@@ -24,6 +24,8 @@ MODULES = {
     "PeerCells": {"change_preserves", "commit_facts", "ledger_history", "from_genesis",
                   "pinned_provider", "exclusive_deadline", "exact_window", "only_qualified_transfer",
                   "distinct_after", "distinct_through_history"},
+    "Peershare": {"due_in_range", "own_turn", "other_turn", "rotation", "exact_slots",
+                  "maximum_score", "one_replacement", "repeats", "cumulative_loss"},
     "PeerBehavior": {"missing_square", "incomplete_rank", "no_authority",
                      "square_accounts", "rank_accounts"},
 }

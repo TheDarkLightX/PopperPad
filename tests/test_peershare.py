@@ -181,3 +181,41 @@ def test_real_disconnected_worker_and_independent_check(send, tmp_path, monkeypa
         assert native["citation"]["bundle_root"] == report["citation"]["bundle"]
         assert native["claims"] == [{"claim_ref": key, "status": "exact",
                                      "reason": "replay_verified", "outcome": report["output"]}]
+
+
+def test_local_priority_rotates_after_verified_help_without_creating_authority(send, tmp_path, monkeypatch):
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    monkeypatch.setattr(share_worker, "control", forbidden)
+    monkeypatch.setattr(share_worker, "solve", forbidden)
+    a = send("alex", "ask", "q1", "--squares", 25)["request"]
+    b = send("bob", "ask", "q2", "--squares", 10)["request"]
+    large = send("other", "ask", "q3", "--squares", 1000)["request"]
+    old = send("me", "ask", "old", "--squares", 65)["request"]
+    send("bob", "answer", "old", old, "a", "--pair", 1, 8)
+    order = ["--want", "alex", "q1", a, "--want", "bob", "q2", b]
+    work = ["me", "plan", "--steps", 6, "--want", "other", "q3", large]
+    assert send(*work, *order, "--turn", 0)["selected"][0]["label"] == "alex"
+    credit = ["--helped-by", "bob", "a", old]
+    for t in range(8):
+        plan = send(*work, *order, *credit, "--turn", t)
+        assert plan["eligible"] == 2 and plan["skipped"] == ["other"]
+        assert len(plan["selected"]) == 1
+        contact = plan["selected"][0]
+        assert contact["request"] == (a if t == 3 else b)
+        assert contact["contributions"] == int(t != 3)
+        assert plan["due"] == {3: "alex", 7: "bob"}.get(t)
+        assert plan["score_loss"] == int(t == 3)
+        if t == 3:
+            assert plan == send(*work, *order[4:], *order[:4], *credit, "--turn", t)
+    assert not (tmp_path / "me").exists()
+
+    assert send(*work, *order, *credit, *credit, "--turn", 0, fail=True)
+    assert send(*work, *order, *order, "--turn", 0, fail=True)
+    assert send(*work, *order, "--helped-by", "bob", "a", a, "--turn", 0, fail=True)
+    again = send("me", "ask", "again", "--squares", 65)["request"]
+    send("alex", "answer", "again", again, "a2", "--pair", 4, 7)
+    assert send(*work, *order, *credit, "--helped-by", "alex", "a2", again, "--turn", 0, fail=True)
+    assert send(*work, *order, "--turn", 0, "--want", "dan", "q1", a, fail=True)
+    assert send(*work, *order, "--turn", 0, "--want", "bob", "old", old, fail=True)
+    (tmp_path / "a").write_bytes(b"{}\n")
+    assert send(*work, *order, *credit, "--turn", 0, fail=True)
