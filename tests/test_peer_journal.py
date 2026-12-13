@@ -9,7 +9,7 @@ from popperpad.authority import Site, Unavailable
 from popperpad.cas import ContentAddressedStore
 from popperpad.core.codec import canonical_json_bytes, sha256_bytes
 from popperpad.core.peer_codec import decode
-from popperpad.core.peer_exchange import COMMAND, Caps
+from popperpad.core.peer_exchange import COMMAND, Caps, offered
 from popperpad.core.peer_reader import result_for
 from popperpad.peer.client import Client, science
 from popperpad.peer.identity import sign
@@ -66,6 +66,41 @@ class Team:
 @pytest.fixture
 def team(tmp_path):
     return Team(tmp_path)
+
+
+def test_batched_offers_recheck_only_requested_jobs_at_the_current_head(team, monkeypatch):
+    t = team
+    t.member(t.a, "requester")
+    t.member(t.b)
+    record = science(t.a, t.issuer, {"kind": "two-squares", "question": "sum", "n": 65})
+    jobs = [t.send(t.a, "post", record=record, mode="gift", amount=0,
+                   worker=None, topic=topic)["job"] for topic in ["math"] * 7 + ["other"]]
+    seen = []
+
+    def observed(deal, buyer, epoch, now):
+        seen.append(deal.terms.order.job)
+        return offered(deal, buyer, epoch, now)
+
+    monkeypatch.setattr("popperpad.peer.journal.offered", observed)
+    selected = [jobs[4], jobs[0]]
+    result = t.book.offers("math", selected)
+    assert seen == selected
+    assert [sha256_bytes(canonical_json_bytes(item)) for item in result] == selected
+    for missing in (jobs[-1], sha256_bytes(b"unknown offer")):
+        with pytest.raises(ValueError, match="offers changed"):
+            t.book.offers("math", [jobs[0], missing])
+    with pytest.raises(ValueError, match="duplicate job"):
+        t.book.offers("math", [jobs[0], jobs[0]])
+
+    t.send(t.b, "claim", job=jobs[4], mode="gift", amount=0, limit=0, caps=asdict(CAPS))
+    with pytest.raises(ValueError, match="offers changed"):
+        t.book.offers("math", selected)
+    t.now = t.book.read_order(jobs[4]).lease.expires
+    assert t.book.offers("math", selected) == result
+    t.member(t.a, "none")
+    t.member(t.a, "requester")
+    with pytest.raises(ValueError, match="offers changed"):
+        t.book.offers("math", selected)
 
 
 def test_one_claim_concurrent_revocation_and_retry_after_expiry(team):

@@ -68,12 +68,24 @@ or zero when all are matched. Select all devices with dedicated jobs, all
 other devices above T, and all shared jobs requiring at most T steps.
 When the sweep left the last unmatched device, it had already exhausted
 those shared jobs. Each selected vertex therefore accounts for one distinct
-assignment. The independent checker visits every possible device-job edge,
-verifies coverage and a feasible matching of the same size. This certifies
-maximum cardinality on the supplied snapshot. It does not optimize time,
-price or fairness. Construction takes O((D+J) log(D+J)) time and O(D+J)
-space. Direct checking costs O(DJ) time. Contention, expiry, membership,
-debt and local controls are rechecked during actual work.
+assignment. The independent checker considers the devices outside the
+proposed cover. A shared job outside that cover exposes an uncovered edge
+exactly when the largest remaining capacity reaches its step requirement.
+For a targeted job, only its own device counts. An empty set of remaining
+devices has no edges. The checker separately looks up both endpoints of
+each assignment and checks eligibility, uniqueness and the cover size.
+
+With D devices and J jobs, construction takes O((D+J) log(D+J)) time.
+Verification takes O(D+J) expected time with hash tables. Both use O(D+J)
+space. This certifies maximum cardinality on the supplied snapshot.
+Time, price and fairness remain separate considerations.
+
+Topic discovery scans the active orders. Each follow-up batch checks up to
+six requested IDs against the active index in request order. It reacquires
+the journal head and checks the clock, topic, membership generation and
+lease at that head. One unavailable ID invalidates the whole batch. Batches
+can observe different heads. Contention, expiry, membership, debt and local
+controls are rechecked during actual work.
 
 ## Limits and trust
 

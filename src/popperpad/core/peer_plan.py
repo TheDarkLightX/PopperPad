@@ -53,7 +53,7 @@ def inputs(selectors: tuple[Selection, ...], offers: tuple[Terms, ...], now: int
 
 
 def verify(devices: tuple[tuple[str, int], ...], slots: tuple[Slot, ...], plan: Plan) -> None:
-    """Check each possible edge directly, independent of sorting and heap logic."""
+    """Check coverage and the matching without relying on the allocator's sweep."""
     capacities = dict(devices)
     offers = {s.job: s for s in slots}
     if len(capacities) != len(devices) or len(offers) != len(slots):
@@ -65,15 +65,25 @@ def verify(devices: tuple[tuple[str, int], ...], slots: tuple[Slot, ...], plan: 
     size = len(plan.assignments)
     if len(match) != size or len(set(match.values())) != size or len(workers) + len(jobs) != size:
         raise ValueError("matching and cover disagree")
-    witnessed = 0
-    for worker, steps in devices:
+    # An uncovered shared job has an uncovered edge exactly when the largest
+    # uncovered device can run it. A dedicated job can only use its own key.
+    uncovered = {key: n for key, n in devices if key not in workers}
+    if uncovered:
+        largest = max(uncovered.values())
         for slot in slots:
-            if slot.target in (None, worker) and slot.steps <= steps:
-                if worker not in workers and slot.job not in jobs:
-                    raise ValueError("uncovered edge")
-                witnessed += match.get(worker) == slot.job
-    if witnessed != size:
-        raise ValueError("ineligible assignment")
+            if slot.job in jobs:
+                continue
+            capacity = largest if slot.target is None else uncovered.get(slot.target)
+            if capacity is not None and slot.steps <= capacity:
+                raise ValueError("uncovered edge")
+
+    # Check the actual endpoints independently, even if the cover is valid.
+    for worker, job in plan.assignments:
+        slot = offers.get(job)
+        capacity = capacities.get(worker)
+        if (slot is None or capacity is None or slot.target not in (None, worker)
+                or slot.steps > capacity):
+            raise ValueError("ineligible assignment")
 
 
 def allocate_slots(devices: tuple[tuple[str, int], ...], slots: tuple[Slot, ...]) -> Plan:

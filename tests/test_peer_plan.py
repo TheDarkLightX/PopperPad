@@ -1,12 +1,12 @@
 """The reference enumerates distinct assignments without using the planner."""
 from dataclasses import replace
-from itertools import product
+from itertools import combinations, permutations, product
 
 import pytest
 from test_peer_roundtrip import order, serving
 
 from popperpad.core.peer_exchange import Selection
-from popperpad.core.peer_plan import Slot, allocate_slots, inputs, verify
+from popperpad.core.peer_plan import Plan, Slot, allocate_slots, inputs, verify
 from popperpad.peer.client import runtime_id
 from popperpad.peer.identity import initialize, load_key
 
@@ -49,6 +49,46 @@ def test_dedicated_jobs_leave_shared_work_for_another_device_and_cover_is_checke
         allocate_slots(devices, slots + slots)
     with pytest.raises(ValueError):
         allocate_slots(devices + devices, slots)
+
+
+def _edge_verdict(devices, slots, plan):
+    """Literal bipartite graph for well-formed matchings and equal-size covers."""
+    edges = {(worker, s.job) for worker, steps in devices for s in slots
+             if s.target in (None, worker) and s.steps <= steps}
+    if any(w not in plan.cover_devices and job not in plan.cover_jobs for w, job in edges):
+        return "uncovered edge"
+    if not set(plan.assignments) <= edges:
+        return "ineligible assignment"
+    return None
+
+
+def test_certificate_checker_against_every_small_cover_including_wrong_matches():
+    devices = ((A, 1), (B, 2))
+    options = tuple(product((None, A, B, C), (1, 2, 3)))
+    # Include valid covers of incorrect assignments and the reverse. C is absent.
+    plans = []
+    for size in range(3):
+        for workers in combinations((A, B), size):
+            for jobs in permutations(JOBS[:2], size):
+                for cover in combinations((A, B, *JOBS[:2]), size):
+                    plans.append(Plan(tuple(zip(workers, jobs)),
+                                      tuple(key for key in cover if key in (A, B)),
+                                      tuple(key for key in cover if key in JOBS)))
+    for pair in product(options, repeat=2):
+        slots = tuple(Slot(JOBS[i], key, steps, 1) for i, (key, steps) in enumerate(pair))
+        for plan in plans:
+            verdict = _edge_verdict(devices, slots, plan)
+            if verdict is None:
+                verify(devices, slots, plan)
+            else:
+                with pytest.raises(ValueError, match=verdict):
+                    verify(devices, slots, plan)
+
+
+def test_checker_requires_both_endpoints_even_when_every_device_is_covered():
+    for assignment in ((B, JOBS[0]), (A, JOBS[1])):
+        with pytest.raises(ValueError, match="ineligible assignment"):
+            verify(((A, 1),), (Slot(JOBS[0], None, 1, 1),), Plan((assignment,), (A,), ()))
 
 
 def test_plan_uses_only_live_matching_signed_publications_and_never_reserves(tmp_path):

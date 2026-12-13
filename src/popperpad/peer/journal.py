@@ -47,7 +47,7 @@ class _Book(_Prefix):
     active: dict[str, str] = field(default_factory=dict)
 
     def member(self, actor: str) -> Member:
-        return self.members.get(actor, Member())
+        return self.members.get(actor) or Member()
 
     def line(self, a: str, b: str) -> Line:
         return self.lines.get((min(a, b), max(a, b)), Line())
@@ -189,7 +189,8 @@ class PeerJournal(Authority):
             self._projection = (ballot.slot + 1, book)
             return Receipt(book.head, decode(canonical_json_bytes(value)))
 
-    def _available(self, name: str) -> tuple[Terms, ...]:
+    def _available(self, name: str, jobs: tuple[str, ...] | None = None) -> tuple[Terms, ...]:
+        """Recheck either the entire topic or the requested keys at one fresh head."""
         topic(name)
         with self._serial:
             book, ballot = self._acquire()
@@ -198,11 +199,12 @@ class PeerJournal(Authority):
                 raise ValueError("clock regressed")
             self._projection = (ballot.slot, book)
             matches = []
-            for job, label in book.active.items():
-                if name == label:
-                    deal = book.orders[job]
-                    if offered(deal, book.member(deal.terms.order.actor), book.epoch, now):
-                        matches.append(deal.terms)
+            for job in (book.active if jobs is None else jobs):
+                if book.active.get(job) != name:
+                    continue
+                deal = book.orders[job]
+                if offered(deal, book.member(deal.terms.order.actor), book.epoch, now):
+                    matches.append(deal.terms)
             return tuple(matches)
 
     def lookup(self, name: str) -> tuple[str, ...]:
@@ -214,7 +216,7 @@ class PeerJournal(Authority):
         keys = tuple(reference(job) for job in jobs)
         if len(set(keys)) != len(keys):
             raise ValueError("duplicate job")
-        available = {t.order.job: t.order for t in self._available(name)}
+        available = {t.order.job: t.order for t in self._available(name, keys)}
         if any(job not in available for job in keys):
             raise ValueError("offers changed, refresh the plan")
         return [decode(available[job].raw) for job in keys]
