@@ -42,25 +42,29 @@ def compare_sharing(binary, directory, check, interval):
         raise ValueError("different Peershare scheduler")
     files = [source, here, here.with_name("check_peer_search.py"), here.with_name("peer_decisions.py")]
     hashes = {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
-    shape = (3, 3, 3, 3, 3, 9)
-    expected, observed = [], []
-    mutation = None
-    for a, b, c, k, f, turn in domain(shape):
-        args = ((a, b, c), k + 1, f + 1, turn)
-        oracle = exhaustive(*args)
-        actual = peershare.schedule(*args)
-        if oracle != actual:
-            raise ValueError(f"different advice for {args}")
-        expected.append(encode(oracle))
-        observed.append(encode(actual))
-        if actual[2] > 0 and mutation is None:
-            # Replace a costly turn with a pure score choice.
-            mutation = (encode(actual), encode(exhaustive((a, b, c), k + 1, 10, turn)))
-    data = {"sources": hashes, "shape": shape, "oracle": expected, "observed": observed,
-            "remove_rotation": mutation}
-    (directory / "peershare.observed.json").write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
     print("Peershare scheduler sha256", hashes[str(source.relative_to(root))], flush=True)
-    if mutation is None:
-        raise ValueError("missing tradeoff")
-    check(binary, directory, "peershare", [interval(0, i - 1) for i in shape],
-          [interval(0, 767)], lower(shape, expected, observed, mutation))
+    # Keep all 2,187 assignments. Share subtrees below the turn and split
+    # intervals so each encoded program fits the checker's admission limit.
+    shape = (9, 3, 3, 3, 3)
+    for spacing in (1, 2, 3):
+        expected, observed = [], []
+        mutation = None
+        for turn, k, a, b, c in domain(shape):
+            args = ((a, b, c), k + 1, spacing, turn)
+            oracle = exhaustive(*args)
+            actual = peershare.schedule(*args)
+            if oracle != actual:
+                raise ValueError(f"different advice for {args}")
+            expected.append(encode(oracle))
+            observed.append(encode(actual))
+            if actual[2] > 0 and mutation is None:
+                # Replace a costly turn with a pure score choice.
+                mutation = (encode(actual), encode(exhaustive((a, b, c), k + 1, 10, turn)))
+        if mutation is None:
+            raise ValueError("missing tradeoff")
+        name = f"peershare-{spacing}"
+        data = {"sources": hashes, "shape": shape, "interval": spacing, "oracle": expected,
+                "observed": observed, "remove_rotation": mutation}
+        (directory / f"{name}.observed.json").write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+        check(binary, directory, name, [interval(0, i - 1) for i in shape],
+              [interval(0, 767)], lower(shape, expected, observed, mutation))
