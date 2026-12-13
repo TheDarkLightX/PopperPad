@@ -83,11 +83,11 @@ def compare_settlement(binary, directory, check, interval):
     here = Path(__file__).resolve()
     root = here.parents[1]
     sys.path.insert(0, str(root))
-    from models.peer_market import book, evidence, settlement
+    from models.peer_market import book, evidence, init_terms, settlement
     from popperpad.core import peer_codec, peer_reader
 
     files = [here, here.with_name("peer_decisions.py"), here.with_name("check_peer_search.py")]
-    for module in (book, evidence, settlement, peer_codec, peer_reader):
+    for module in (book, evidence, init_terms, settlement, peer_codec, peer_reader):
         path = root.joinpath(*module.__name__.split(".")).with_suffix(".py")
         if module in (peer_codec, peer_reader):
             path = root / "src" / path.relative_to(root)

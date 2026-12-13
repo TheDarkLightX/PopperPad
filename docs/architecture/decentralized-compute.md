@@ -338,11 +338,15 @@ are several different claims to protect.
 | This is the ledger everyone will honor | Authenticate the ledger and its finality, consensus keys, light clients, upgrade path and recovery keys too. A local replay only proves validity relative to its starting state. |
 
 [STARKs](https://eprint.iacr.org/2018/046.pdf) are a promising direction
-for a hash-based post-quantum design. An elliptic-curve pairing wrapper
-would introduce a separate vulnerable assumption at the final verifier.
-Review the final bytes accepted in production, including which proof
-formats the verifier is allowed to accept. Zero knowledge concerns what
-is revealed. It requires a separate argument from soundness.
+for a hash-based post-quantum design. For example, the
+[RISC Zero 3.0 security model](https://dev.risczero.com/api/3.0/security-model)
+classifies the RISC-V and recursive STARK provers as quantum safe under
+the stated random-oracle and conjectural soundness assumptions. It
+explicitly excludes the optional Groth16 wrapper over BN254. Treat this
+as the provider's assessment of those components. It does not qualify a
+particular application, implementation or set of parameters. Inspect
+which proof formats the final verifier can accept. Zero knowledge concerns
+what is revealed and requires a separate argument from soundness.
 
 For a migration, use [NIST's transition guidance](https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf)
 and compare [ML-DSA](https://csrc.nist.gov/pubs/fips/204/final) and
@@ -364,7 +368,8 @@ bounded witness admits polynomial-time witness search. Ask whether a
 valid completion exists after each successive bit of a prefix. Include
 a length or padding rule for variable-length witnesses. For a public
 verification key and a message that can be signed, an accepted signature
-is such a witness. This applies to post-quantum signatures as well.
+is such a witness. This applies to [digital signatures](https://securitybook.eecs.berkeley.edu/chapters/lec05.html),
+including post-quantum signatures.
 [One-way functions would fail](https://www.cs.cornell.edu/courses/cs4820/2025sp/notes/crypto.pdf).
 The exponent and constants could still make that search impractical.
 

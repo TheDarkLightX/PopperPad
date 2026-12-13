@@ -197,3 +197,42 @@ For reproduction on a healthy host with the development dependencies, use
 `python -m pytest -q tests/test_peer_settlement.py tests/test_peer_value.py`.
 The [branch workflow](../../.github/workflows/ci.yml) supplies the pinned
 baseline, Lean, ZenoFCIS, Rust commands and checks for the other claims.
+
+## Opt-in Init service
+
+[The hosted exercise at 3630f29](https://github.com/TheDarkLightX/PopperPad/actions/runs/49071177720/job/150944849480)
+first replayed a term for `1 + 2 = 2 + 1` before any model account
+existed. A sponsor later reserved ten credits for the named review. A
+second invocation of the pinned independent reader verified the exact
+term. The model released those ten credits and redeemed them for a proof
+of `True ∧ 1 = 1` at another provider. The exercise used two fresh local
+checks per claim on one Linux runner. It also required refusal of an
+incorrect proof, a forbidden dependency and a placeholder. There were
+no network operators or payments.
+
+[PeerInit.lean](../../formal/PeerInit.lean) uses lists of bytes for terms
+and propositions. It proves the check's exact acceptance condition and
+ties it to the earlier single-escrow model. A transfer requires authorization
+and an exact observation. Given the soundness of that local observation,
+the requested proposition has a valid proof. An eligible funded, open
+credit escrow within arithmetic bounds pays the specified price. Supply
+is preserved across arbitrary submission histories. A successful transfer
+closes the slot. The model trusts the supplied authorization predicate,
+which includes identity, policy and deadline checks.
+
+A separate theorem allows **any** digest function. Even if two distinct
+proofs have the same digest and the replacement independently verifies,
+a review of the first term refuses the second. The Python test substitutes
+a constant for the two report digests. These claims protect the exact
+comparison given the intended bytes. They assume honest local inputs
+and make no claim that the surrounding credit system remains sound
+when signatures or commitments break.
+
+[The finite check](../../tools/peer_init.py) uses a symbolic local
+observation and real disposable signatures. It compares an independently
+written ZenoFCIS decision predicate to the resulting model decisions for
+320 combinations of task, candidate, provider, time, spent status, checker
+and observation. A proof request accepts either checked term. An exact
+review binds the original LF convention too. Two control programs must
+fail on this same domain. One trusts a copied positive result. The other
+permits changing the reviewed candidate. The finite check never runs Lean.

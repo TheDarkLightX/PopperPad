@@ -29,7 +29,7 @@ def program(inputs, outputs, build, variant):
         return len(nodes) - 1
 
     roots = build(emit, variant, *range(len(inputs)))
-    return dict(inputs=inputs, outputs=outputs, nodes=nodes, roots=roots)
+    return {"inputs": inputs, "outputs": outputs, "nodes": nodes, "roots": roots}
 
 
 def cover(e, variant, left, right, covered_left, covered_right, steps, target, covered_job):
@@ -206,6 +206,7 @@ def main():
         check(binary, args.output, f"squares-{m}", [interval(0, m - 1)] * 2,
               [BOOL], square_filter(table))
     from market_design import export
+    from peer_init import compare_init
     from peer_publications import compare_publications
     from peer_services import compare_services
     from peer_settlement import compare_settlement
@@ -216,6 +217,7 @@ def main():
     compare_services(binary, args.output, check, interval)
     compare_sharing(binary, args.output, check, interval)
     compare_settlement(binary, args.output, check, interval)
+    compare_init(binary, args.output, check, interval)
     if args.baseline:
         from peer_decisions import compare
 

@@ -28,6 +28,9 @@ MODULES = {
                   "maximum_score", "one_replacement", "repeats", "cumulative_loss"},
     "PeerSettlement": {"append_trace", "flatten", "batch_safety", "retain", "once_across_batches",
                        "snapshot_stale", "rebase", "commute", "scoped_conflict", "fork_example"},
+    "PeerInit": {"exact_binding", "open_proof", "exact_review", "independent_authorization",
+                 "refused", "missing_replay", "changed_only_with_authority", "paid_valid",
+                 "collision", "funded_payment", "projection", "conservation", "no_repeat"},
     "PeerBehavior": {"missing_square", "incomplete_rank", "no_authority",
                      "square_accounts", "rank_accounts"},
 }
