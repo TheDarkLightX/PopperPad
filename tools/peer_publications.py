@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -80,7 +81,17 @@ def compare_publications(binary, directory, check, interval):
         shape, direct, packaged = observe()
         record = {"sources": sources, "shape": shape, "direct": direct, "packaged": packaged}
         (directory / (name + ".observed.json")).write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
-        check(binary, directory, name, [interval(0, n - 1) for n in shape], [interval(0, 1)],
-              lower(shape, direct, packaged, (1, 0)))
+        # Bound the decision diagram without removing any rows. A shard
+        # covers consecutive target values (squares) or a single start (rank).
+        width = 16 if name == "public-squares" else 1
+        shard = (width, *shape[1:]) if width > 1 else shape[1:]
+        size = math.prod(shard)
+        if len(direct) != len(packaged) or len(direct) != math.prod(shape) or len(direct) % size:
+            raise ValueError("incomplete observation panel")
+        for start in range(0, len(direct), size):
+            portion = slice(start, start + size)
+            check(binary, directory, f"{name}-{start // size}",
+                  [interval(0, n - 1) for n in shard], [interval(0, 1)],
+                  lower(shard, direct[portion], packaged[portion], (1, 0)))
         if direct != packaged:
             raise ValueError("unpaid replay disagrees with the direct reference")
