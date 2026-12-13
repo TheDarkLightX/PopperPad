@@ -572,7 +572,9 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, Command]]:
         )
         command.configure(sub_parser)
     from .peer.cli import configure as configure_peer
+    from .peer.share_cli import configure as configure_sharing
 
+    configure_sharing(sub.add_parser("peershare", help="Exchange and check math files freely without a server"))
     configure_peer(sub.add_parser("peer", help="Share bounded compute and check portable results"))
     return parser, registry
 
@@ -580,7 +582,7 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, Command]]:
 def main(argv: list[str] | None = None) -> int:
     parser, registry = _build_parser()
     ns = parser.parse_args(argv)
-    if ns.cmd == "peer":
+    if ns.cmd in ("peer", "peershare"):
         from .peer.cli import run as run_peer
 
         return run_peer(ns)

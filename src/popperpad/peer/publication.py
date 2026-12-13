@@ -27,9 +27,14 @@ def publish(spec: dict, witness: int | list[int] | None) -> Bundle:
     claim = science(Ed25519PrivateKey.generate(), PUBLIC_SCOPE, spec)
     problem = read_problem(canonical_json_bytes(claim))
     answer = result_for(problem, witness)
+    return seal(claim, answer)
+
+
+def seal(claim: dict, answer: dict) -> Bundle:
+    """Bind the exact request, never a re-signed copy of its predicate."""
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     result = digest(answer)
-    manifest = envelope(problem.claim, result, result[7:], stamp)
+    manifest = envelope(digest(claim), result, result[7:], stamp)
     root = canonical_hash("bundle-manifest/v1", manifest)
     return Bundle.checked(root, {"manifest": manifest, "science": claim, "answer": answer})
 
@@ -41,14 +46,20 @@ def share(bundle: Bundle, path: Path) -> None:
     create(path, raw)
 
 
-def check(path: Path, root: str) -> Bundle:
-    """Bound the input on the same open descriptor. Only the reader supplies the pin."""
-    reference(root)
+def read_file(path: Path, maximum: int) -> bytes:
+    """Check type, size and bytes on the same descriptor."""
     if os.name != "posix":
         raise OSError("single-file checks require POSIX no-follow support")
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as src:
         info = os.fstat(src.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_PACKET:
+        if not stat.S_ISREG(info.st_mode) or info.st_size > maximum:
             raise ValueError("expected a bounded regular publication file")
-        parts = decode(src.read(MAX_PACKET + 1), limit=MAX_PACKET)
-    return Bundle.checked(root, parts)
+        raw = src.read(maximum + 1)
+        if len(raw) > maximum:
+            raise ValueError("publication file grew past limit")
+        return raw
+
+
+def check(path: Path, root: str) -> Bundle:
+    reference(root)
+    return Bundle.checked(root, decode(read_file(path, MAX_PACKET), limit=MAX_PACKET))

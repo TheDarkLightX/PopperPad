@@ -34,6 +34,29 @@ from .transport import Address, Server
 from .worker import Controls, work
 
 
+def answer_options(share):
+    answer = share.add_mutually_exclusive_group(required=True)
+    answer.add_argument("--rank", type=int, help="Least rank satisfying the predicate")
+    answer.add_argument("--empty", action="store_true", help="No rank satisfies the predicate")
+    answer.add_argument("--pair", type=int, nargs=2, metavar=("A", "B"), help="Witness for two squares")
+
+
+def problem_options(publisher):
+    problem = publisher.add_mutually_exclusive_group(required=True)
+    problem.add_argument("--equals", type=int, help="Find this natural rank")
+    problem.add_argument("--mod", nargs=2, type=int, metavar=("MODULUS", "REMAINDER"))
+    problem.add_argument("--squares", type=int, help="Find two squares summing to N")
+    publisher.add_argument("--start", type=int, default=0)
+    publisher.add_argument("--stop", type=int, help="Exclusive upper rank")
+
+
+def limits(run):
+    run.add_argument("--steps", type=int, required=True)
+    run.add_argument("--cpu-seconds", type=int, required=True)
+    run.add_argument("--memory-mib", type=int, required=True)
+    run.add_argument("--wall-seconds", type=int, required=True)
+
+
 def configure(parser: argparse.ArgumentParser):
     parser.add_argument("--home", type=Path, default=Path.home() / ".popperpad-peer",
                         help="Private peer directory. Readers need no identity.")
@@ -72,17 +95,9 @@ def configure(parser: argparse.ArgumentParser):
     post.add_argument("--worker", help="Restrict to this key. Required for barter.")
     post.add_argument("--lifetime", type=int, default=3600)
     share = cmd("share", "Check a supplied answer and write a new file offline, without a team", "file")
-    answer = share.add_mutually_exclusive_group(required=True)
-    answer.add_argument("--rank", type=int, help="Least rank satisfying the predicate")
-    answer.add_argument("--empty", action="store_true", help="No rank satisfies the predicate")
-    answer.add_argument("--pair", type=int, nargs=2, metavar=("A", "B"), help="Witness for two squares")
+    answer_options(share)
     for publisher in (post, share):
-        problem = publisher.add_mutually_exclusive_group(required=True)
-        problem.add_argument("--equals", type=int, help="Find this natural rank")
-        problem.add_argument("--mod", nargs=2, type=int, metavar=("MODULUS", "REMAINDER"))
-        problem.add_argument("--squares", type=int, help="Find two squares summing to N")
-        publisher.add_argument("--start", type=int, default=0)
-        publisher.add_argument("--stop", type=int, help="Exclusive upper rank")
+        problem_options(publisher)
     find = cmd("find", "Look up jobs through a pinned entry, one hop maximum", "peer", "topic")
     find.add_argument("--network-kib", type=int, default=1024, help="Combined lookup and referral budget")
     find.add_argument("--network", help="Permitted referral CIDR, default only the entry IP")
@@ -114,10 +129,7 @@ def configure(parser: argparse.ArgumentParser):
         run.add_argument("--mode", choices=MODES, required=True)
         run.add_argument("--minimum", type=int, required=True, help="Minimum accepted price")
         run.add_argument("--limit", type=int, default=0, help="Maximum the requester may owe you after barter")
-        run.add_argument("--steps", type=int, required=True)
-        run.add_argument("--cpu-seconds", type=int, required=True)
-        run.add_argument("--memory-mib", type=int, required=True)
-        run.add_argument("--wall-seconds", type=int, required=True)
+        limits(run)
         run.add_argument("--network-kib", type=int, default=1024, help="Total application message budget")
     control = cmd("worker", "Set a local worker control or inspect observed status")
     control.add_argument("control", choices=("enable", "disable", "pause", "resume", "cancel", "status"))
@@ -164,7 +176,7 @@ def _spec(ns) -> dict:
 def _report(ns, bundle: Bundle) -> dict:
     report = {"citation": asdict(bundle.citation), "question": decode(bundle.science)["spec"]["question"],
               "output": decode(bundle.answer)["output"], "verified": True}
-    if ns.action in ("share", "check"):
+    if ns.action in ("share", "check", "answer", "solve"):
         # The human question is publisher text. Only the structured predicate is checked.
         report["statement"] = {k: v for k, v in decode(bundle.science)["spec"].items() if k != "question"}
     if getattr(ns, "share", None):
@@ -177,6 +189,10 @@ def _report(ns, bundle: Bundle) -> dict:
 
 
 def execute(ns) -> dict:
+    if getattr(ns, "cmd", None) == "peershare":
+        from .share_cli import handle
+
+        return handle(ns)
     action, home = ns.action, ns.home
     if action == "doctor":
         reasons = holds()

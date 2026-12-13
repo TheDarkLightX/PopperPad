@@ -1,5 +1,9 @@
 # Share compute with trusted peers
 
+For a direct exchange without a team, see [Peershare](peershare.md).
+You can work from a file, keep the requester offline, and independently
+verify any number of answers for free.
+
 Use a second machine to work on a small, published math problem. The requester can
 stay idle while a worker pulls one job, returns an answer, and collects the
 agreed team credits. Anyone with a saved bundle can check the math offline.

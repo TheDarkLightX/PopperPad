@@ -53,6 +53,13 @@ The core discipline is local-first and append-only. Users can keep private pads,
 mirror public pads, or import remote evidence while applying their own trust
 policy.
 
+## Peershare
+
+[Ask anyone for help and recheck their answer](docs/peershare.md) with
+`popperpad peershare`. Exchange a math request and an answer as files.
+You can donate a bounded run, supply a known answer, or just read and
+share. No server, account or balance is required.
+
 ## Check and share math offline
 
 [Check a result or publish a small proof](docs/peer-compute.md#check-and-share-for-free)
