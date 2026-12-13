@@ -205,6 +205,9 @@ def main():
         m = len(table)
         check(binary, args.output, f"squares-{m}", [interval(0, m - 1)] * 2,
               [BOOL], square_filter(table))
+    from peer_publications import compare_publications
+
+    compare_publications(binary, args.output, check, interval)
     if args.baseline:
         from peer_decisions import compare
 

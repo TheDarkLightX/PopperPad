@@ -1,4 +1,4 @@
-"""Compile the four peer modules from a fresh snapshot and audit the theorem dependencies."""
+"""Compile the peer modules from a fresh snapshot and audit the theorem dependencies."""
 from __future__ import annotations
 
 import argparse
@@ -17,6 +17,10 @@ MODULES = {
     "PeerSearch": {"ordered_offers", "same_verdict", "maximum_plan", "full_scan", "all_rank_traces"},
     "PeerSquares": {"ok16", "ok9", "ok5", "ok7", "deployed_sound", "all_square_traces",
                     "fewer_or_equal_roots"},
+    "PeerMarket": {"unique_decision", "roster_floor", "tight_roster", "independent_updates",
+                   "public_without_offer", "independent_verdict", "unknown_no_effect",
+                   "unauthorized_no_effect", "storage_window", "rejection_opt_in",
+                   "check_price", "service_conservation", "one_settlement"},
     "PeerBehavior": {"missing_square", "incomplete_rank", "no_authority",
                      "square_accounts", "rank_accounts"},
 }
@@ -51,7 +55,7 @@ def audit(lean: Path, work: Path) -> dict:
     if failed:
         raise ValueError(f"Lean failed on {failed}")
 
-    lines = ["import PeerBehavior", *(f"#print axioms {name}" for name in names)]
+    lines = [*(f"import {module}" for module in MODULES), *(f"#print axioms {name}" for name in names)]
     (work / "Audit.lean").write_text("\n".join(lines) + "\n", encoding="utf-8")
     result = subprocess.run([lean, "-j", "1", "--json", "Audit.lean"],
                             cwd=work, env=env, text=True, stdout=subprocess.PIPE, check=False)
