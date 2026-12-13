@@ -155,7 +155,16 @@ and compare the returned bundle root with the separately retained citation.
 The tests use fresh temporary keys, loopback sockets, small numeric problems
 and injected sensor samples. They include replay, budget and role changes,
 charge and refund, alternate holder, wrong answer and interrupted delivery.
-The planner tests compare against enumeration. `lean -j 1 formal/PeerExchange.lean`
-checks an abstract accounting model with Lean 4.30. `formal/PeerOrder.zal`
+The planner tests compare against enumeration. With Lean 4.30, run
+`lean -j 1` on each of `formal/PeerExchange.lean` (accounting),
+`formal/PeerSearch.lean` (coverage and ordered lookup) and
+`formal/PeerSquares.lean` (square residues and first-witness preservation).
+Run `python tools/check_peer_search.py /path/to/zeno-fcis peer-checks`
+with ZenoFCIS 2.8.0 and a new output directory. It compares reference
+and replacement models over every declared input, replays the receipts
+and requires counterexamples for the negative controls. The cover model
+has two devices, capacities 0–3, one job and four target choices. The
+offer model has two entries and two requested keys, including a missing
+key. It treats current eligibility as an input. `formal/PeerOrder.zal`
 models finite control observations on one order. The models do not establish
 a refinement proof of the deployed Python, Rust, platform or transport stack.

@@ -112,3 +112,45 @@ jobs:
       - name: Compare peer outputs and report paired CPU and wall times
         if: github.event_name == 'push' && github.ref == 'refs/heads/agent/peer-compute'
         run: python -B tools/measure_peer.py --baseline .peer-baseline
+
+  peer-models:
+    name: Check peer decision models and proof terms
+    if: github.event_name == 'push' && github.ref == 'refs/heads/agent/peer-compute'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check finite replacements and replay ZenoFCIS receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          zeno=zeno-fcis-2.8.0-x86_64-unknown-linux-gnu
+          curl -fsSL --retry 3 -o zeno.tar.gz "https://github.com/TheDarkLightX/ZenoFCIS/releases/download/v2.8.0/$zeno.tar.gz"
+          echo "f2964cddb1fed84376f20bdece149fad3813943930b63f3b98d81922149ed177  zeno.tar.gz" | sha256sum -c -
+          tar -xzf zeno.tar.gz
+          "$zeno/zeno-fcis" --no-kb --version
+          python3 "$GITHUB_WORKSPACE/tools/check_peer_search.py" "$zeno/zeno-fcis" peer-checks
+      - name: Check Lean theorems
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o lean.tar.zst https://github.com/leanprover/lean4/releases/download/v4.30.0/lean-4.30.0-linux.tar.zst
+          echo "4dad74141c2c119ca1aa626656be83b8e14238afba97271fd7bf1eb3f081b319  lean.tar.zst" | sha256sum -c -
+          tar --zstd -xf lean.tar.zst
+          lean="$RUNNER_TEMP/lean-4.30.0-linux/bin/lean"
+          "$lean" --version
+          for proof in PeerExchange PeerSearch PeerSquares; do
+            "$lean" -j 1 "$GITHUB_WORKSPACE/formal/$proof.lean"
+          done
+      - name: Preserve finite programs, receipts and counterexamples
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: peer-checks
+          path: ${{ runner.temp }}/peer-checks/
+          if-no-files-found: warn
+          retention-days: 7
