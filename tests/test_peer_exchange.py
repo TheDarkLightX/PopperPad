@@ -204,3 +204,52 @@ def test_squares_requires_mathematical_witness():
     for invalid in (None, [4, 3], [3, 5], [False, 5], 25):
         with pytest.raises(ValueError):
             check_answer(problem, w.record, result_for(problem, invalid))
+
+
+@pytest.mark.parametrize("mode,amount", [("credit", 3), ("barter", 3), ("gift", 0)])
+def test_upgrade_does_not_rebind_signed_work_or_change_the_agreed_transfer(mode, amount):
+    from popperpad.core.peer_exchange import can_work
+    from popperpad.peer.client import runtime_id
+
+    w = World()
+    # Actual SHA-256 of the arithmetic program at 63ae4bd.
+    previous = "sha256:dd6acd9100fe53cd05d472dd934ec903214ce8675183925e995ee9d1cc88fa8c"
+    current = runtime_id()
+    assert current != previous
+    record = {k: v for k, v in w.record.items() if k != "signature"}
+    results = []
+    for runtime, other in ((previous, current), (current, previous)):
+        subject = {**record, "spec": {**record["spec"], "runtime": runtime}}
+        w.record = sign(w.buyer, subject["format"], subject)
+        order = w.post(mode, amount)
+        terms = inspect_order(order)
+        limit = amount if mode == "barter" else 0
+        consent = dict(who=w.b, mode=mode, minimum=amount, limit=limit,
+                       caps=Caps(4, 1, 128 << 20, 9), now=101)
+        can_work(terms, runtime=runtime, **consent)
+        with pytest.raises(ValueError, match="runtime"):
+            can_work(terms, runtime=other, **consent)
+        posted = step(w.initial, order)
+        held = posted.next_state
+        cash = 3 - (amount if mode == "credit" else 0)
+        v = replace(w.initial, deal=held.deal, actor_credit=0, buyer_credit=cash,
+                    line=held.line[2] if held.line else Line())
+        claim = step(v, w.claim(order, limit)).next_state.deal
+        ref = dict(job=order.binding, attempt=claim.lease.attempt)
+        live = step(replace(v, deal=claim), w.cmd("start", **ref)).next_state.deal
+        state = replace(v, deal=live)
+        answer = result_for(terms.problem, 2)
+        for altered in ({**answer, "runtime": other}, {**answer, "checked_stop": 3}):
+            assert step(state, w.cmd("finish", **ref, answer=altered)) == Reject("invalid_evidence")
+        command = w.cmd("finish", **ref, answer=answer)
+        done = step(state, command)
+        assert isinstance(done, Accept)
+        assert step(replace(v, deal=done.next_state.deal), command) == Reject("unknown_or_closed")
+        line = done.next_state.line
+        results.append((posted.effects, done.effects, line, done.next_state.deal.phase))
+        assert sum(e.after - e.before for e in done.effects) == 3 - cash
+        if mode == "barter":
+            assert line[2].debt(w.a, w.b) == amount and line[2].pending is None
+        else:
+            assert line is None
+    assert results[0] == results[1]
