@@ -233,6 +233,20 @@ targets 0–8 and moduli 1–8. Four more checks read the literal filter rows
 from the worker and compare every target and position residue with direct
 enumeration of the second coordinate. The test suite also checks the
 ordered composite table over 5,040 targets and 2,520 positions each.
-`formal/PeerOrder.zal`
-models finite control observations on one order. The models do not establish
+
+Add `--baseline PATH` to compare the two trusted Python trees in fresh
+interpreters, using the dependencies installed above. The programs in
+`tools/peer_decisions.py` observe 3,456 verification inputs, 576 ordered
+batch requests, 144 gate polls, 2,304 single rank steps and 7,200 decisions
+on finishing a job. The checker extracts the original rank loop from the
+pinned worker. The finish fixture starts after authentication and checks
+each refusal or the expected patch, balance effects and receipt for gifts,
+credits and bilateral barter. The checker records the raw tables and
+module hashes, converts each table into a decision tree with shared
+branches, and evaluates the encoding at every input before calling
+ZenoFCIS. Every domain includes a deliberately wrong replacement.
+These checks cover the encoded observations within these dimensions.
+
+`formal/PeerOrder.zal` models finite control observations on one order.
+The models do not establish
 a refinement proof of the deployed Python, Rust, platform or transport stack.

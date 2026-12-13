@@ -98,6 +98,11 @@ def worker_tables():
     source = path.read_bytes()
     print("kernel sha256", hashlib.sha256(source).hexdigest())
     tree = ast.parse(source)
+    for name, expected in (("CHUNK", 16384), ("SQUARE_PREFIX", 128)):
+        value, = [ast.literal_eval(s.value) for s in tree.body if isinstance(s, ast.Assign)
+                  and any(isinstance(t, ast.Name) and t.id == name for t in s.targets)]
+        if type(value) is not int or value != expected:
+            raise ValueError(f"review trace proofs after changing {name}")
     assignment, = [s for s in tree.body if isinstance(s, ast.Assign)
                    and any(isinstance(t, ast.Name) and t.id == "SQUARE_FILTERS" for t in s.targets)]
     tables = ast.literal_eval(assignment.value)
@@ -184,6 +189,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="path to the ZenoFCIS executable")
     parser.add_argument("output", type=Path, help="new directory for programs and receipts")
+    parser.add_argument("--baseline", type=Path, help="also compare a trusted historical checkout")
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     args.output.mkdir()
@@ -199,6 +205,10 @@ def main():
         m = len(table)
         check(binary, args.output, f"squares-{m}", [interval(0, m - 1)] * 2,
               [BOOL], square_filter(table))
+    if args.baseline:
+        from peer_decisions import compare
+
+        compare(binary, args.output, args.baseline, check, interval)
 
 
 if __name__ == "__main__":

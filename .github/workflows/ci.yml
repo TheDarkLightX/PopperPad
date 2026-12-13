@@ -122,6 +122,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check out the reference decisions
+        uses: actions/checkout@v4
+        with:
+          ref: 63ae4bd173338e3f137fcbb90c9e96116bcebf6f
+          path: .peer-baseline
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install .
       - name: Check finite replacements and replay ZenoFCIS receipts
         shell: bash
         run: |
@@ -132,7 +143,8 @@ jobs:
           echo "f2964cddb1fed84376f20bdece149fad3813943930b63f3b98d81922149ed177  zeno.tar.gz" | sha256sum -c -
           tar -xzf zeno.tar.gz
           "$zeno/zeno-fcis" --no-kb --version
-          python3 "$GITHUB_WORKSPACE/tools/check_peer_search.py" "$zeno/zeno-fcis" peer-checks
+          python3 "$GITHUB_WORKSPACE/tools/check_peer_search.py" "$zeno/zeno-fcis" peer-checks \
+            --baseline "$GITHUB_WORKSPACE/.peer-baseline"
       - name: Check Lean theorems
         shell: bash
         run: |
