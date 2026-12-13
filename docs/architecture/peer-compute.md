@@ -102,6 +102,16 @@ ascending blocks, stopping before the period would exceed the first
 permitted interval. The full period divides 2,520. Using fewer rows can
 only add candidates to the exact integer square root test.
 
+With every factor included, take any 2,520 consecutive positions after
+the direct prefix. At most 600 reach the exact test, with a mean of 96
+over the 5,040 target residues. The composite test enumerates the whole
+period for every residue. This gives an upper bound of 128 + 7 × 600 =
+4,328 exact tests for a full first chunk of 16,384, since the remaining
+16,256 positions fit into seven periods. A first match may stop it sooner.
+The Lean theorem `fewer_or_equal_roots` also covers shorter jobs, partial
+filters and any first hit. It compares the exact test counts with the direct
+search. Neither bound estimates filter setup time or wall time.
+
 For two full stages of coprime widths p and q with a and b surviving
 offsets, the two orders visit p + a*q or q + b*p cells per incoming
 offset. Sorting by (a-1)/p gives the cheaper order for every adjacent

@@ -49,11 +49,17 @@ def test_all_lifted_offsets_match_the_composite_modulus_in_order():
     modulus = math.prod(map(len, kernel.SQUARE_FILTERS))
     period = modulus // 2
     squares = {x*x % modulus for x in range(modulus)}
+    counts = []
     for target in range(modulus):
         expected = tuple(x for x in range(period) if (target - x*x) % modulus in squares)
         span, offsets = kernel.square_wheel(target, period)
         assert period % span == 0
         assert tuple(base + x for base in range(0, period, span) for x in offsets) == expected
+        counts.append(len(expected))
+    # Full filters only. Count all positions even if a witness ends a job early.
+    assert (modulus, period) == (5040, 2520)
+    assert max(counts) == 600
+    assert sum(counts) == 96 * modulus
 
 
 def test_prefix_and_partial_wheels_agree_on_both_sides_of_each_boundary():

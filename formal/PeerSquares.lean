@@ -449,6 +449,86 @@ theorem sound_hit (n : Nat) (root : Nat → Nat) (a : Nat)
     (h : hitAt n root a = true) : ∃ b, n = a*a + b*b :=
   ⟨root (n - a*a), (eq_of_beq h).symm⟩
 
+-- Count exact tests through the first hit, including the hit itself.
+-- This excludes the cost of constructing and traversing the filter.
+def probes (hit : Nat → Bool) : List Nat → Nat
+  | [] => 0
+  | a :: rest => if hit a then 1 else 1 + probes hit rest
+
+def endOfScan (hi : Nat) : Option Nat → Nat
+  | none => hi
+  | some a => a + 1
+
+theorem direct_cost (hit : Nat → Bool) (lo len : Nat) :
+    lo + probes hit (List.range' lo len) =
+    endOfScan (lo + len) ((List.range' lo len).find? hit) := by
+  induction len generalizing lo with
+  | zero => simp [probes, endOfScan]
+  | succ k ih =>
+    cases h : hit lo with
+    | true => simp [List.range', probes, List.find?, h, endOfScan]
+    | false =>
+      have step := ih (lo + 1)
+      rw [show lo + 1 + k = lo + Nat.succ k by omega] at step
+      simpa [List.range', probes, List.find?, h, Nat.add_assoc] using step
+
+theorem ordered_cost (hit : Nat → Bool) (xs : List Nat) (lo hi : Nat)
+    (le : lo ≤ hi) (inc : xs.Pairwise (· < ·))
+    (inside : ∀ a ∈ xs, lo ≤ a ∧ a < hi) :
+    lo + probes hit xs ≤ endOfScan hi (xs.find? hit) := by
+  induction xs generalizing lo with
+  | nil => simpa [probes, endOfScan] using le
+  | cons a xs ih =>
+    obtain ⟨lower, upper⟩ := inside a List.mem_cons_self
+    obtain ⟨earlier, later⟩ := List.pairwise_cons.mp inc
+    have step := ih (a + 1) upper later (fun b hb =>
+      ⟨earlier b hb, (inside b (List.mem_cons_of_mem _ hb)).2⟩)
+    cases h : hit a with
+    | true => simpa [probes, List.find?, h, endOfScan] using lower
+    | false =>
+      simp [probes, List.find?, h]
+      omega
+
+-- A full or truncated filter can never cause *more* exact tests in a
+-- permitted chunk. This includes a hit inside the direct prefix, two
+-- partial end blocks, an empty row, and complete misses.
+theorem fewer_or_equal_roots (n : Nat) (root : Nat → Nat)
+    (order : List (Stage n) → List (Stage n)) (cap lead lo hi : Nat) (le : lo ≤ hi) :
+    let w := wheel cap (order (factors n))
+    let mid := lo + min lead (hi - lo)
+    probes (hitAt n root) (direct lo mid ++ slice w mid hi) ≤
+    probes (hitAt n root) (direct lo hi) := by
+  intro w mid
+  have sound : Sound n w := deployed_sound n cap order
+  have lower : lo ≤ mid := Nat.le_add_right _ _
+  have upper : mid ≤ hi := by unfold mid; omega
+  have clip : ∀ a ∈ slice w mid hi, mid ≤ a ∧ a < hi := by
+    intro a ha
+    exact of_decide_eq_true (List.mem_filter.mp ha).2
+  have ordered : (direct lo mid ++ slice w mid hi).Pairwise (· < ·) := by
+    rw [List.pairwise_append]
+    refine ⟨range_order _ _, (blocks_order sound _ _).filter _, ?_⟩
+    intro x hx y hy
+    exact Nat.lt_of_lt_of_le ((direct_mem _ _ _).mp hx).2 (clip _ hy).1
+  have bounded : ∀ a ∈ direct lo mid ++ slice w mid hi, lo ≤ a ∧ a < hi := by
+    intro a ha
+    rcases List.mem_append.mp ha with first | last
+    · have h := (direct_mem _ _ _).mp first
+      omega
+    · have h := clip _ last
+      omega
+  have fast := ordered_cost (hitAt n root) _ lo hi le ordered bounded
+  rw [direct_prefix] at fast
+  have equal := hybrid_first sound lo hi lead _ (sound_hit n root)
+  change _ ≤ endOfScan hi (hybrid w (hitAt n root) lead lo hi) at fast
+  rw [equal] at fast
+  have slow := direct_cost (hitAt n root) lo (hi-lo)
+  rw [Nat.add_sub_of_le le] at slow
+  change lo + probes (hitAt n root) (direct lo hi) =
+    endOfScan hi ((direct lo hi).find? (hitAt n root)) at slow
+  rw [← slow] at fast
+  exact Nat.le_of_add_le_add_left fast
+
 inductive Control where
   | permit
   | hold

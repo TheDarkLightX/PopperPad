@@ -15,7 +15,8 @@ MODULES = {
     "PeerExchange": {"all_histories_conserve", "one_terminal_effect", "paid_credit",
                      "paid_barter", "over_limit"},
     "PeerSearch": {"ordered_offers", "same_verdict", "maximum_plan", "full_scan", "all_rank_traces"},
-    "PeerSquares": {"ok16", "ok9", "ok5", "ok7", "deployed_sound", "all_square_traces"},
+    "PeerSquares": {"ok16", "ok9", "ok5", "ok7", "deployed_sound", "all_square_traces",
+                    "fewer_or_equal_roots"},
     "PeerBehavior": {"missing_square", "incomplete_rank", "no_authority",
                      "square_accounts", "rank_accounts"},
 }
