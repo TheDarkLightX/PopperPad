@@ -165,6 +165,8 @@ and replacement models over every declared input, replays the receipts
 and requires counterexamples for the negative controls. The cover model
 has two devices, capacities 0–3, one job and four target choices. The
 offer model has two entries and two requested keys, including a missing
-key. It treats current eligibility as an input. `formal/PeerOrder.zal`
+key. It treats current eligibility as an input. The rank model compares
+the decision to record a match for both operations with positions 0–7,
+targets 0–8 and moduli 1–8. `formal/PeerOrder.zal`
 models finite control observations on one order. The models do not establish
 a refinement proof of the deployed Python, Rust, platform or transport stack.

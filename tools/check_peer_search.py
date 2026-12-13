@@ -80,6 +80,16 @@ def offers(e, variant, active_a, topic_a, live_a, active_b, topic_b, live_b, fir
                      at(k, live_a, live_b)) for k in (first, second)]
 
 
+def rank(e, variant, modular, found, x, target, modulus):
+    """Whether a single physical rank evaluation replaces the current witness."""
+    remainder = e("Sub", x, e("Mul", modulus, e("DivFloor", x, modulus)))
+    if variant == "reference":
+        hit = e("Eq", e("Select", modular, remainder, x), target)
+    else:
+        hit = e("Select", modular, e("Eq", remainder, target), e("Eq", x, target))
+    return [e("And", hit, found if variant == "wrong" else e("Not", found))]
+
+
 def check(binary, directory, name, inputs, outputs, build):
     def run(label, verdict, *args):
         result = subprocess.run([binary, "--no-kb", *args], cwd=directory,
@@ -117,6 +127,8 @@ def main():
           [interval(0, 3)] * 2 + [BOOL, BOOL, interval(1, 3), interval(0, 3), BOOL],
           [BOOL], cover)
     check(binary, args.output, "offers", [BOOL] * 6 + [interval(0, 2)] * 2, [BOOL, BOOL], offers)
+    check(binary, args.output, "rank",
+          [BOOL, BOOL, interval(0, 7), interval(0, 8), interval(1, 8)], [BOOL], rank)
 
 
 if __name__ == "__main__":

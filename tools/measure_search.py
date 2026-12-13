@@ -10,14 +10,9 @@ import hashlib
 import json
 import math
 import random
-import statistics
 import time
 
 from popperpad.peer import _kernel as kernel
-
-FACTORS = ((16,), (64,), (256,), (16, 9), (16, 3, 5), (16, 9, 5), (16, 9, 7),
-           (16, 3, 5, 7), (16, 9, 5, 7), (16, 9, 5, 11), (64, 9, 7), (32, 9, 7), (32, 9, 5))
-
 
 def original(start, stop, op, target, modulus, witness):
     for n in range(start, stop):
@@ -42,6 +37,44 @@ def scan(start, stop, target, mask):
     return None
 
 
+def masks(m):
+    # Independent enumeration for the comparison. Deployed rows can be literals.
+    rows = []
+    for target in range(m):
+        possible = {a for a in range(m) for b in range(m) if (a*a + b*b) % m == target}
+        bits = "".join("1" if a in possible else "0" for a in range(m))
+        rows.append(next(bits[:k] for k in range(1, m+1) if bits[:k] * (m // k) == bits))
+    return tuple(rows)
+
+
+TABLES = {m: masks(m) for m in (16, 3, 9, 5, 7, 11)}
+SHORTLIST = ((16, 3, 5, 7), (16, 9, 5, 7), (16, 9, 5, 11))
+
+
+def compressed(target, stop, factors, sort):
+    rows = [TABLES[m][target % m] for m in factors]
+    if "0" in rows:
+        return 1, ()
+    if sort:
+        rows.sort(key=lambda bits: (bits.count("1") - 1) / len(bits))
+    period, offsets = 1, (0,)
+    for bits in rows:
+        width = len(bits)
+        if width == 1:
+            continue
+        span = period * width
+        if span > stop:
+            break
+        lifted = []
+        for base in range(0, span, period):
+            for offset in offsets:
+                a = base + offset
+                if bits[a % width] == "1":
+                    lifted.append(a)
+        period, offsets = span, tuple(lifted)
+    return period, offsets
+
+
 def trace(job, method, factors):
     lo, hi, op, n, modulus = job
     answer = wheel = mask = None
@@ -49,12 +82,21 @@ def trace(job, method, factors):
     if method == "mask":
         squares = {i*i % 64 for i in range(32)}
         mask = tuple((n - i*i) % 64 in squares for i in range(32))
-    elif method == "flat":
-        wheel = kernel.square_wheel(n, hi, (math.prod(factors),))
     elif method == "lift":
         wheel = kernel.square_wheel(n, hi, factors)
+    elif method.startswith(("ordered-", "table-")):
+        kind, raw = method.split("-")
+        prefix = min(hi, int(raw))
+        if prefix:
+            answer = kernel.square_chunk(lo, prefix, n, (prefix, range(prefix)))
+            if answer is not None:
+                return [(answer[0]+1, answer)]
+            if prefix == hi:
+                return [(hi, None)]
+            lo = prefix
+        wheel = compressed(n, hi, factors, kind == "ordered")
+    end = min(hi, job[0] + kernel.CHUNK)
     while lo < hi:
-        end = min(hi, lo + kernel.CHUNK)
         if method == "original":
             answer = original(lo, end, op, n, modulus, answer)
         elif method == "rank":
@@ -68,6 +110,7 @@ def trace(job, method, factors):
             break
         events.append((end, answer if end == hi else None))
         lo = end
+        end = min(hi, lo + kernel.CHUNK)
     return events
 
 
@@ -89,12 +132,12 @@ def panels(seed):
         ranks.extend(((lo, hi, "equals", rng.randrange(lo, hi), None),
                       (lo, hi, "mod-equals", rng.randrange(41), 41),
                       (lo, hi, "equals", hi, None)))
-    early = [squares(rng.randrange(20000, 60000)**2 + i*i) for i in range(16)]
+    early = [squares(rng.randrange(20000, 60000)**2 + i*i) for i in range(64)]
     tiny = [squares(rng.randrange(1, 8192)) for _ in range(128)]
     return {"long": long, "early": early, "tiny": tiny, "rank": ranks}
 
 
-def measure(seed, development, rotation=0):
+def measure(seed, rotation):
     panel = panels(seed)
     rows = {}
     for group, jobs in panel.items():
@@ -103,8 +146,9 @@ def measure(seed, development, rotation=0):
             cases.append(("rank", ()))
         else:
             cases.extend((("scan", ()), ("mask", ())))
-            factors = FACTORS if development and group == "long" else (kernel.SQUARE_MODULI,)
-            cases.extend((kind, f) for f in factors for kind in ("flat", "lift"))
+            cases.extend(("lift", f) for f in SHORTLIST)
+            cases.extend((kind+"-"+str(prefix), f) for f in SHORTLIST
+                         for prefix in (0, 16, 64, 128) for kind in ("ordered", "table"))
         random.Random(seed + len(group) + rotation).shuffle(cases)
         expected = [trace(job, "original", ()) for job in jobs]
         for method, factors in cases:
@@ -120,9 +164,6 @@ def measure(seed, development, rotation=0):
 
 
 def development():
-    rows = [measure(117, True, i) for i in range(3)]
+    rows = [measure(seed, i) for seed in (117, 6117) for i in range(3)]
     for r in rows:
         print("search-sample", json.dumps(r, sort_keys=True))
-    totals = {k: statistics.median(r["costs"]["long"][k][0] for r in rows)
-              for k in rows[0]["costs"]["long"]}
-    print("search-median-ns", json.dumps(totals, sort_keys=True))
