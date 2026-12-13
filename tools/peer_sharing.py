@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from itertools import combinations
+from itertools import combinations, product
 from pathlib import Path
 
 from peer_decisions import domain, lower
@@ -43,13 +43,15 @@ def compare_sharing(binary, directory, check, interval):
     files = [source, here, here.with_name("check_peer_search.py"), here.with_name("peer_decisions.py")]
     hashes = {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
     print("Peershare scheduler sha256", hashes[str(source.relative_to(root))], flush=True)
-    # Keep all 2,187 assignments. Share subtrees below the turn and split
-    # intervals so each encoded program fits the checker's admission limit.
-    shape = (9, 3, 3, 3, 3)
-    for spacing in (1, 2, 3):
+    # 3 intervals x 3 windows x 3 turns x 3 capacities x 27 score vectors.
+    # A single table exceeds the checker's byte limit. Interval-only tables
+    # can exceed its node bound. Keep all cases in non-overlapping windows.
+    shape = (3, 3, 3, 3, 3)
+    for spacing, start in product((1, 2, 3), (0, 3, 6)):
         expected, observed = [], []
         mutation = None
-        for turn, k, a, b, c in domain(shape):
+        for offset, k, a, b, c in domain(shape):
+            turn = start + offset
             args = ((a, b, c), k + 1, spacing, turn)
             oracle = exhaustive(*args)
             actual = peershare.schedule(*args)
@@ -62,8 +64,9 @@ def compare_sharing(binary, directory, check, interval):
                 mutation = (encode(actual), encode(exhaustive((a, b, c), k + 1, 10, turn)))
         if mutation is None:
             raise ValueError("missing tradeoff")
-        name = f"peershare-{spacing}"
-        data = {"sources": hashes, "shape": shape, "interval": spacing, "oracle": expected,
+        name = f"peershare-{spacing}-{start}"
+        data = {"sources": hashes, "shape": shape, "interval": spacing, "start": start,
+                "oracle": expected,
                 "observed": observed, "remove_rotation": mutation}
         (directory / f"{name}.observed.json").write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
         check(binary, directory, name, [interval(0, i - 1) for i in shape],
