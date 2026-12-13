@@ -26,6 +26,8 @@ MODULES = {
                   "distinct_after", "distinct_through_history"},
     "Peershare": {"due_in_range", "own_turn", "other_turn", "rotation", "exact_slots",
                   "maximum_score", "one_replacement", "repeats", "cumulative_loss"},
+    "PeerSettlement": {"append_trace", "flatten", "batch_safety", "retain", "once_across_batches",
+                       "snapshot_stale", "rebase", "commute", "scoped_conflict", "fork_example"},
     "PeerBehavior": {"missing_square", "incomplete_rank", "no_authority",
                      "square_accounts", "rank_accounts"},
 }

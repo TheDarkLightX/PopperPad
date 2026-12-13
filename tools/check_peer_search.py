@@ -208,12 +208,14 @@ def main():
     from market_design import export
     from peer_publications import compare_publications
     from peer_services import compare_services
+    from peer_settlement import compare_settlement
     from peer_sharing import compare_sharing
 
     export(args.output)
     compare_publications(binary, args.output, check, interval)
     compare_services(binary, args.output, check, interval)
     compare_sharing(binary, args.output, check, interval)
+    compare_settlement(binary, args.output, check, interval)
     if args.baseline:
         from peer_decisions import compare
 

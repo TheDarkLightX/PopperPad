@@ -2,16 +2,17 @@
 
 This model is isolated from the application. It has no private keys, network,
 live accounts, signer daemon or deployment route. Inputs and signatures in
-the [tests](../../tests/test_peer_value.py) are disposable. Run them from
-the repository root with `python -m pytest -q tests/test_peer_value.py`.
+the [group](../../tests/test_peer_value.py) and [external](../../tests/test_peer_settlement.py)
+tests are disposable. From the repository root run
+`python -m pytest -q tests/test_peer_value.py tests/test_peer_settlement.py`.
 
 | Question | Decision |
 | --- | --- |
 | Can anyone check a candidate? | `evidence.review` takes only the candidate bytes. It returns valid, checked rejection or unknown. The CLI's [free readers](../../docs/peer-compute.md#check-and-share-for-free) work without this experiment. |
 | Who may contribute? | The paid example accepts anyone's key on an open offer. A sponsor can also select the provider of a useful earlier report. Repeating a report never creates supply. |
 | What is an acceptable result? | The contract commits to a candidate and checker, an exact problem and checker, or a retrieval window with a challenge and content digest. Only a well-formed pair whose sum is demonstrably wrong supports paid rejection here. A timeout is unknown. |
-| Who pays? | A mutually pinned genesis fixes the participants who vote and the initial distribution. One signed reservation consumes an existing output and produces a price in escrow and optional change. The reservation pins an expiry, service and optional provider. |
-| Who decides? | Every voter evaluates the same signed command. Every recipient reconstructs the proposed outputs, verifies distinct signatures for that exact decision, and checks that the input is still unspent. |
+| Who pays? | The pinned genesis fixes the domain and the initial distribution. One signed reservation consumes an existing output and produces a price in escrow and optional change. The reservation pins an expiry, service and optional provider. |
+| Who decides? | In a fixed group, recipients re-evaluate the signed command and check a certificate over the exact transition. The external model assumes one canonical ledger and replays all inputs there. Neither choice is required for free checks. |
 | Can two people skip the group? | `reciprocity` tracks signed debt within two chosen limits. Both sign each change. One service can repay another, and neither party can spend the resulting debt elsewhere through this model. |
 
 The four-party test starts with ten credits. Alice rewards Bob for checking
@@ -32,6 +33,38 @@ choosing a payee for an earlier report does not prove prior authorship.
 For a computation the requester instead pins the signed problem digest,
 since the result is unknown when the job is requested. Evidence uses the
 same three-part packet and is rechecked before any model transition.
+
+## Alternative for strangers
+
+[settlement.py](settlement.py) assumes a single atomic invocation on one
+canonical external ledger. A separate genesis commits to network, contract,
+asset, opening balances and a versioned ruleset. The fixed group and the
+contract reject one another's messages. There are no PopperPad voters in
+this model. The ledger supplies finality and the current round by assumption.
+
+* `direct` replays one signed action. It is the sequential reference.
+* `prepare` makes a candidate statement for 1–64 ordered actions at one round.
+  Each step includes the input's identity and contents, command, evidence,
+  acknowledgement and outputs. The right child starts from the left child's
+  resulting state.
+* `accept` re-evaluates every action against the ledger's current state,
+  including expiry, unspent inputs and fresh output keys. It compares the
+  exact expected statement bytes. Failure returns no replacement state.
+  This is full replay. Neither a journal nor a signed root can replace it.
+
+`snapshot` pins the entire before and after state. `inputs` permits unrelated
+changes when all dependencies still hold. In the same-round test, eight
+independently prepared single-input updates give the same final state.
+Seven snapshot statements need preparation again, versus zero under
+`inputs`. Both reject a repeated input. Two conflicting spends can both
+verify on separate copies of an old state. Only the ledger's atomic choice
+can make one final. No progress, cost or chain guarantees follow.
+
+[PeerSettlement.lean](../../formal/PeerSettlement.lean) proves properties
+of the abstract histories, batch composition and independent updates. The
+[finite checks](../../tools/peer_settlement.py) compare a separate expression
+with observed model results. Neither verifies Python end to end, real
+consensus, a deployed contract, recursive proofs or cryptography.
 
 ## Assumptions and omissions
 

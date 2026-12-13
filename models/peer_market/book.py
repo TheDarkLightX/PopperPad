@@ -4,6 +4,8 @@ All accepted inputs start at a locally pinned genesis and a coherent set of
 unspent outputs. No private keys, clock, storage, discovery, workers or value
 movement live here. The caller must supply a certified round and honest
 voters must durably retain each lock *before* returning a signature.
+The external-ledger experiment shares the service rules and uses a
+separate opening domain. It can never use the group certificate path.
 """
 from __future__ import annotations
 
@@ -49,10 +51,33 @@ class Group(DeeplyImmutable):
         bilateral = (n, q, f) == (2, 2, 1)
         if 2*q <= n + f or (not bilateral and q + f > n):
             raise ValueError("insufficient intersection or insufficient available votes")
-        uint(len(self.grants), 64, 1)
-        uint(sum(uint(amount, minimum=1) for _, amount in self.grants))
-        for owner, _ in self.grants:
-            principal_id(owner)
+        _validate_grants(self.grants)
+
+
+def _validate_grants(grants: tuple[tuple[str, int], ...]) -> None:
+    uint(len(grants), 64, 1)
+    uint(sum(uint(amount, minimum=1) for _, amount in grants))
+    for owner, _ in grants:
+        principal_id(owner)
+
+
+@dataclass(frozen=True, slots=True)
+class Contract(DeeplyImmutable):
+    """Pinned external ledger model. No API or administrative access."""
+    network: str
+    address: str
+    asset: str
+    grants: tuple[tuple[str, int], ...]
+
+    @property
+    def book(self) -> str:
+        # The v1 identifier selects the entire fixed rule and signature profile.
+        return canonical_hash("popperpad/model/external/genesis/1", asdict(self))
+
+    def validate(self) -> None:
+        for pin in (self.network, self.address, self.asset):
+            reference(pin)
+        _validate_grants(self.grants)
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,7 +91,7 @@ class Cell(DeeplyImmutable):
 
 @dataclass(frozen=True, slots=True)
 class State(DeeplyImmutable):
-    group: Group
+    group: Group | Contract
     unspent: tuple[Cell, ...]
     retired: frozenset[str] = frozenset()
 
@@ -78,7 +103,9 @@ class State(DeeplyImmutable):
         return sum(c.amount for c in self.unspent)
 
 
-def start(group: Group) -> State:
+def start(group: Group | Contract) -> State:
+    if type(group) not in (Group, Contract):
+        raise ValueError("unknown opening domain")
     group.validate()
     return State(group, tuple(Cell(canonical_hash(OUTPUT, [group.book, i]), who, amount, 0)
                               for i, (who, amount) in enumerate(group.grants)))
@@ -199,6 +226,8 @@ def lock(votes: tuple[Proposal, ...], proposal: Proposal) -> tuple[Proposal, ...
 
 
 def certificate(group: Group, message: bytes, signatures: tuple[Signature, ...]) -> None:
+    if type(group) is not Group:
+        raise ValueError("wrong settlement profile")
     group.validate()
     if len(signatures) != group.threshold:
         raise ValueError("wrong quorum size")
@@ -212,11 +241,18 @@ def certificate(group: Group, message: bytes, signatures: tuple[Signature, ...])
 def apply(state: State, command: bytes, tick: int, signatures: tuple[Signature, ...],
           evidence: bytes = b"", received: bytes = b"") -> State:
     """Recompute from the original bytes and the recipient's own trusted state."""
+    if type(state.group) is not Group:
+        raise ValueError("wrong settlement profile")
     proposal = propose(state, command, tick, evidence, received)
     certificate(state.group, proposal.message, signatures)
+    return _project(state, proposal)
+
+
+def _project(state: State, proposal: Proposal) -> State:
+    """Internal effect for an immediately recomputed proposal only."""
     remaining = (c for c in state.unspent if c.key != proposal.source)
     cells = tuple(sorted((*remaining, *proposal.outputs), key=lambda c: c.key))
-    if len(set(c.key for c in cells)) != len(cells):
+    if len({c.key for c in cells}) != len(cells):
         raise ValueError("colliding output")
     if sum(c.amount for c in cells) != state.supply:
         raise ValueError("unbalanced transition")
