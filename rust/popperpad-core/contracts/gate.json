@@ -1,0 +1,101 @@
+{
+  "schema": "zeno-fcis/synthesis-problem/1",
+  "profile": "zeno-fcis/finite-i128/1",
+  "inputs": [
+    {
+      "name": "state",
+      "type": {
+        "kind": "int",
+        "min": 0,
+        "max": 3
+      }
+    },
+    {
+      "name": "control",
+      "type": {
+        "kind": "int",
+        "min": 0,
+        "max": 2
+      }
+    },
+    {
+      "name": "live",
+      "type": {
+        "kind": "bool"
+      }
+    },
+    {
+      "name": "clear",
+      "type": {
+        "kind": "bool"
+      }
+    }
+  ],
+  "outputs": [
+    {
+      "name": "next",
+      "type": {
+        "kind": "int",
+        "min": 0,
+        "max": 3
+      }
+    }
+  ],
+  "contract": {
+    "nodes": [
+      ["input",0],
+      ["input",1],
+      ["input",2],
+      ["input",3],
+      ["input",4],
+      ["int",3],
+      ["eq",4,5],
+      ["int",0],
+      ["eq",4,7],
+      ["int",3],
+      ["lt",0,9],
+      ["int",0],
+      ["lt",11,1],
+      ["and",10,2],
+      ["and",13,12],
+      ["int",2],
+      ["eq",1,15],
+      ["and",3,16],
+      ["int",0],
+      ["eq",0,18],
+      ["int",1],
+      ["int",2],
+      ["select",19,20,21],
+      ["eq",4,22],
+      ["select",17,23,8],
+      ["select",14,24,6]
+    ],
+    "roots": [25]
+  },
+  "sketch": {
+    "nodes": [
+      ["input",0],
+      ["input",1],
+      ["input",2],
+      ["input",3],
+      ["int",0],
+      ["int",1],
+      ["int",2],
+      ["int",3],
+      ["eq",0,7],
+      ["not",8],
+      ["eq",1,4],
+      ["not",10],
+      ["and",2,9],
+      ["and",12,11],
+      ["eq",1,6],
+      ["and",14,3],
+      ["add",0,5],
+      ["lt",0,6],
+      {"hole":1,"alternatives":[["select",17,16,6],["int",2],["int",1]]},
+      ["select",15,18,4],
+      {"hole":2,"alternatives":[["select",13,19,7],["select",2,19,7],["select",13,19,4]]}
+    ],
+    "roots": [20]
+  }
+}

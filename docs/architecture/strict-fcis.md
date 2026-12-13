@@ -94,8 +94,9 @@ retain mutable objects unless every boundary copies and freezes them.
 
 PopperPad therefore uses a two-language assurance plan:
 
-- **Python** remains the reference semantics and high-level shell.
-- **Rust** becomes the hardened portable kernel for canonical codecs, commitment
+- **Rust owns migrated functional-core decisions.** See the [conversion plan](rust-core-conversion.md) for each boundary and its promotion checks.
+- **Python** supplies the existing high-level shell and compatibility reference during conversion.
+- The **Rust kernel** provides the target for canonical codecs, commitment
   roots, pure transition evaluation, verifier-receipt admission, and optionally
   sandbox workers or chain/WASM execution.
 - Both implementations consume the same versioned vectors and must produce

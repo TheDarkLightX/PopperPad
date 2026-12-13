@@ -21,6 +21,8 @@ It is designed to be:
 - **Tool-optional**: checks can use standard CLIs (`z3`, `cvc5`, `lean`, etc.) when available; missing tools produce `SKIP` evidence.
 - **Graph-native**: knowledge is a typed multigraph over immutable (content-addressed) objects.
 
+The [Rust functional core conversion plan](docs/architecture/rust-core-conversion.md) maps the existing kernel, remaining decisions and compatibility checks.
+
 ## Model (3 layers)
 
 1. **CAS / Merkle objects**: immutable objects addressed by `sha256:<hex>` of canonical bytes.

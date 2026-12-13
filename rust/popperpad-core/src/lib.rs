@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+pub mod decisions;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};

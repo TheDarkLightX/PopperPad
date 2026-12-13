@@ -95,6 +95,7 @@ jobs:
         run: python -m pip install '.[dev]'
       - name: Test and build the independent reader
         run: |
+          cargo test --manifest-path rust/popperpad-core/Cargo.toml --all-targets
           cargo test --locked --manifest-path rust/popperpad-bundle/Cargo.toml --all-targets
           cargo build --locked --manifest-path rust/popperpad-bundle/Cargo.toml --bin popperpad-bundle
       - name: Test peer exchange, worker controls and reader agreement
@@ -148,6 +149,7 @@ jobs:
           "$zeno/zeno-fcis" --no-kb --version
           python3 "$GITHUB_WORKSPACE/tools/check_peer_search.py" "$zeno/zeno-fcis" peer-checks \
             --baseline "$GITHUB_WORKSPACE/.peer-baseline"
+          bash "$GITHUB_WORKSPACE/tools/verify-rust-core.sh" synth "$RUNNER_TEMP/$zeno/zeno-fcis" "$RUNNER_TEMP/peer-checks/rust-synth"
       - name: Check Lean theorems
         shell: bash
         run: |
@@ -159,6 +161,7 @@ jobs:
           lean="$RUNNER_TEMP/lean-4.30.0-linux/bin/lean"
           "$lean" --version
           python3 "$GITHUB_WORKSPACE/tools/check_peer_proofs.py" "$lean" peer-checks/lean-audit.json
+          bash "$GITHUB_WORKSPACE/tools/verify-rust-core.sh" lean "$lean" "$RUNNER_TEMP/peer-checks/rust-lean"
       - name: Check anonymous public proofs with the pinned Lean compiler
         run: |
           export POPPERPAD_TEST_LEAN="$RUNNER_TEMP/lean-4.30.0-linux/bin/lean"
