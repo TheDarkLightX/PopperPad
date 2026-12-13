@@ -59,10 +59,21 @@ also satisfies the congruence but fails the least-rank check.
 ## Check on the original machine
 
 ```sh
+popperpad peershare check a.json --against q.json
+```
+
+Keep your original question on the requesting machine. This command
+rechecks the signed request and answer and compares the returned question
+byte for byte with the one you kept. It also checks the math. Protect the
+local copy and review the structured predicate you actually want verified.
+
+If you have only the request ID, use the shorter pin instead.
+
+```sh
 popperpad peershare check a.json --request "$REQUEST"
 ```
 
-This checks the original signed problem and replays the math locally.
+This checks the signed problem by digest and replays the math locally.
 Anyone can do the same, even after both original machines go offline.
 An answer to a reissued question with the same numbers fails this check.
 Two correct solutions can have different publication roots. To cite and

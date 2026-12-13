@@ -64,3 +64,17 @@ def response(path: Path, expected: str) -> Bundle:
     _requested(canonical_json_bytes(parts["science"]), expected)
     root = canonical_hash("bundle-manifest/v1", parts["manifest"])
     return Bundle.checked(root, parts)
+
+
+def against(path: Path, original: Path) -> Bundle:
+    """Also require exact equality with independently retained request bytes.
+
+    Keep all canonical decoding, signature, digest and mathematical checks.
+    The equality here does not depend on collision resistance.
+    """
+    raw = read_file(original, MAX_RECORD)
+    problem = read_problem(raw)
+    checked = response(path, problem.claim)
+    if checked.science != raw:
+        raise ValueError("different original request bytes")
+    return checked

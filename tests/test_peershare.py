@@ -64,6 +64,8 @@ def test_readers_and_manual_answers_need_no_worker_key_or_roster(send, tmp_path,
     assert one["citation"]["bundle"] != two["citation"]["bundle"]
     for filename, answer in (("a", one), ("b", two)):
         assert send("alice", "check", filename, "--request", key) == answer
+        assert send("alice", "check", filename, "--against", "q") == answer
+        assert send("alice", "check", filename, "--against", "q2", fail=True)
         assert send("stranger", "check", filename, "--root", answer["citation"]["bundle"]) == answer
         assert send("alice", "check", filename, "--request", other, fail=True)
     assert send("carol", "check", "a", "--root", two["citation"]["bundle"], fail=True)
@@ -219,3 +221,17 @@ def test_local_priority_rotates_after_verified_help_without_creating_authority(s
     assert send(*work, *order, "--turn", 0, "--want", "bob", "old", old, fail=True)
     (tmp_path / "a").write_bytes(b"{}\n")
     assert send(*work, *order, *credit, "--turn", 0, fail=True)
+
+
+def test_retained_question_is_checked_even_after_a_positive_digest_review(send, tmp_path, monkeypatch):
+    original = send("alice", "ask", "q", "--squares", 65)["request"]
+    other = send("other", "ask", "r", "--squares", 25)["request"]
+    send("bob", "answer", "r", other, "a", "--pair", 3, 4)
+    different = peershare.response(tmp_path / "a", other)
+    assert different.citation.claim != original
+    # Isolate the extra condition by giving it a prechecked but unrelated bundle.
+    monkeypatch.setattr(peershare, "response", lambda *args: different)
+    reason = send("alice", "check", "a", "--against", "q", "--export", "out", fail=True)
+    assert "bytes" in reason and not (tmp_path / "out").exists()
+    (tmp_path / "link").symlink_to("r")
+    assert send("alice", "check", "a", "--against", "link", fail=True)

@@ -46,6 +46,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
     check.add_argument("file", type=Path)
     expected = check.add_mutually_exclusive_group(required=True)
     expected.add_argument("--request", help="Accept a correct answer to this Peershare request")
+    expected.add_argument("--against", type=Path, help="Require the exact original request file you kept")
     expected.add_argument("--root", help="Accept only this exact publication")
     check.add_argument("--export", type=Path, help="Write the verified native bundle to a new directory")
 
@@ -54,8 +55,12 @@ def handle(ns) -> dict:
     if ns.action == "ask":
         return peershare.ask(_spec(ns), ns.file)
     if ns.action == "check":
-        bundle = (publication.check(ns.file, ns.root) if ns.root is not None
-                  else peershare.response(ns.file, ns.request))
+        if ns.against is not None:
+            bundle = peershare.against(ns.file, ns.against)
+        elif ns.root is not None:
+            bundle = publication.check(ns.file, ns.root)
+        else:
+            bundle = peershare.response(ns.file, ns.request)
         return _report(ns, bundle)
     if ns.action == "plan":
         uint(len(ns.want), MAX_PEERS, 1)
