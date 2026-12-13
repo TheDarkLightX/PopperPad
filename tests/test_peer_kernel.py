@@ -116,3 +116,59 @@ def test_real_square_child_obeys_every_permit_even_when_all_residues_fail(
     assert ready == b"ready"
     assert [json.loads(message) for message in messages] == expected
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("refusal", ["library", "memory", "limit", "isolation", "peak", None])
+def test_darwin_budget_and_isolation_precede_readiness(monkeypatch, refusal):
+    from types import SimpleNamespace
+
+    calls = []
+    space = 128 << 20
+
+    def observe(name):
+        calls.append(name)
+        if name == refusal:
+            raise RuntimeError(name)
+
+    def limit(name, value):
+        if name == "RLIMIT_AS":
+            assert value == 7 * space
+            observe("limit")
+
+    class Init:
+        def __call__(self, policy, flags, error):
+            assert (policy, flags, error) == (b"(version 1) (deny default)", 0, None)
+            observe("isolation")
+            return 0
+
+    def library(name):
+        assert name == "/usr/lib/libsandbox.dylib"
+        observe("library")
+        return SimpleNamespace(sandbox_init=Init())
+
+    def budget(value):
+        assert value == space
+        observe("memory")
+        return 7 * space
+
+    def peak(value):
+        assert value == space
+        observe("peak" if "isolation" in calls else "initial")
+
+    monkeypatch.setattr(kernel, "sys", SimpleNamespace(
+        platform="darwin", argv=["child", "5", str(space), '[0, 1, "equals", 0, null]']))
+    monkeypatch.setattr(kernel, "os", SimpleNamespace(
+        nice=lambda n: observe("nice"), write=lambda fd, data: calls.append(data), read=lambda *_: b""))
+    monkeypatch.setattr(kernel, "ctypes", SimpleNamespace(
+        CDLL=library, c_char_p=None, c_uint64=None, c_void_p=None))
+    monkeypatch.setattr(kernel, "set_limit", limit)
+    monkeypatch.setattr(kernel, "mac_address_limit", budget)
+    monkeypatch.setattr(kernel, "check_resident", peak)
+    expected = ["nice", "initial", "library", "memory", "limit", "isolation", "peak", b"ready\n"]
+    if refusal:
+        with pytest.raises(RuntimeError, match=refusal):
+            kernel.run()
+        expected = expected[:expected.index(refusal) + 1]
+    else:
+        kernel.run()
+    assert calls == expected

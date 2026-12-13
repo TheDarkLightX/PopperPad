@@ -88,10 +88,14 @@ def check_resident(space):
         raise RuntimeError("resident memory budget exceeded")
 
 
-def darwin():
+def darwin(space):
     os.nice(19)
+    check_resident(space)
+    # Charge the trusted library's resident pages before bounding further
+    # mappings, just as for the interpreter. Keep the limit during sandbox_init.
     sandbox = ctypes.CDLL("/usr/lib/libsandbox.dylib")
     sandbox.sandbox_init.argtypes = [ctypes.c_char_p, ctypes.c_uint64, ctypes.c_void_p]
+    set_limit("RLIMIT_AS", mac_address_limit(space))
     if sandbox.sandbox_init(b"(version 1) (deny default)", 0, None) != 0:
         raise RuntimeError("isolation refused")
 
@@ -181,11 +185,11 @@ def run():
     set_limit("RLIMIT_CORE", 0)
     set_limit("RLIMIT_FSIZE", 0)
     set_limit("RLIMIT_CPU", cpu)
-    set_limit("RLIMIT_AS", mac_address_limit(space) if sys.platform == "darwin" else space)
     if sys.platform == "linux":
+        set_limit("RLIMIT_AS", space)
         linux()
     elif sys.platform == "darwin":
-        darwin()
+        darwin(space)
     else:
         raise RuntimeError("unsupported host")
     check_resident(space)
