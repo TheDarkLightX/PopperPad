@@ -29,7 +29,7 @@ def status(board: Board, view: rules.View) -> dict:
     return {
         "pool": board.page.pool, "view": view.ref, "tally": checked.ref,
         "offers": [asdict(o) for o in view.offers],
-        "requests": [{**asdict(n), "statement": decode(q)["spec"]}
+        "requests": [{**asdict(n), "statement": {k: v for k, v in decode(q)["spec"].items() if k != "question"}}
                      for n, q in zip(board.page.needs, board.page.questions, strict=True)],
         "assigned": [{"peer": k, "request": j, "points": value[j], "verified": k in done}
                      for k, j in view.pick.assignments],
@@ -134,7 +134,7 @@ def assist(home: Path, board: Board, expected: str | None, *, caps: Caps | None 
             raw = old
         publish(board.result_path(view.ref, store.peer), raw)
         summary.update(status(board, view))
-        if issue_complete and not summary["pending"]:
+        if issue_complete and not summary["pending"] and not summary["unassigned"]:
             checked = board.collect(view)
             if rules.proposal(view, checked, store.peer).awards:
                 summary["issued"] = _issue(store, board, view, checked, summary["tally"])

@@ -61,3 +61,6 @@ def compare_pool(binary, directory, check, interval):
     b = (3, 3, 3, 5)
     emit("pool-choice", a, assignments(a), 14)
     emit("pool-share", b, shares(b), 24)
+    counts = json.dumps(measure_pool.measure(), sort_keys=True)
+    (directory / "pool-exhaustive.json").write_text(counts + "\n", encoding="utf-8")
+    print("Pool allocation panel", counts, flush=True)

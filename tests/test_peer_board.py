@@ -46,7 +46,7 @@ def send(tmp_path, capsys, monkeypatch):
     return run
 
 
-def setup(send):
+def make_pool(send):
     first = send("reader", "ask", "square", "--squares", 65)["request"]
     second = send("reader", "ask", "rank", "--equals", 3, "--stop", 4)["request"]
     pid = send("reader", "pool", "create", "public", "--need", 4, "square",
@@ -58,7 +58,7 @@ def setup(send):
 
 
 def earned(send):
-    first, second, page, a, b = setup(send)
+    first, second, page, a, b = make_pool(send)
     report = send("b", "pool", "answer", *page, "--rank", 3)
     assert report["request"] == second and report["verified_points"] == 6
     complete = send("a", "pool", "answer", *page, "--pair", 1, 8, "--issue-complete")
@@ -113,7 +113,7 @@ def test_automatic_tally_charge_and_recover_missing_output(send, monkeypatch):
 
 def test_independent_views_partial_issue_and_refusals(send, monkeypatch):
     monkeypatch.setattr(share_worker, "solve", forbidden)
-    first, _, page, a, b = setup(send)
+    first, _, page, a, b = make_pool(send)
     before = send("reader", "pool", "status", *page)
     assert before["verified"] == 0 and before["pending"] == 2
     assert not Path("reader").exists()
@@ -181,7 +181,7 @@ def test_public_only_and_no_unintended_worker(send, tmp_path, monkeypatch):
 
 
 def test_copies_agree_offline_and_restart_after_sensor_hold(send, tmp_path, monkeypatch):
-    first, _, page, a, _ = setup(send)
+    first, _, page, a, _ = make_pool(send)
     shutil.copytree("public", "copy")
     common = send("reader", "pool", "status", *page)
     assert common == send("reader", "pool", "status", "copy", page[1])
@@ -204,7 +204,7 @@ def test_copies_agree_offline_and_restart_after_sensor_hold(send, tmp_path, monk
 
 def test_real_bounded_assist_and_paid_service(send, monkeypatch):
     monkeypatch.setattr(share_worker, "clear", lambda: True)
-    _, _, page, a, b = setup(send)
+    _, _, page, a, b = make_pool(send)
     send("b", "worker", "enable")
     report = send("b", "pool", "assist", *page, *LIMITS)
     assert report["ran"] and report["verified_points"] == 6
@@ -216,3 +216,18 @@ def test_real_bounded_assist_and_paid_service(send, monkeypatch):
     assert delivered["ran"] and delivered["holder"] == b
     check = send("reader", "pool", "receipt", *page, a, issued["ref"], ticket, "--against", "rank")
     assert check["verified"] and check["remaining_at_delivery"] == 2
+
+
+def test_automatic_commit_requires_every_requested_job(send):
+    for i in range(3):
+        send("reader", "ask", f"q{i}", "--equals", i, "--stop", i + 1)
+    pid = send("reader", "pool", "create", "public", "--need", 3, "q0", "--need", 2, "q1",
+               "--need", 1, "q2", "--slots", 2)["pool"]
+    page = ("public", pid)
+    who = send("a", "pool", "join", *page, "--steps", 2, "--pledge", 10)["peer"]
+    send("b", "pool", "join", *page, "--steps", 1)
+    send("b", "pool", "answer", *page, "--rank", 0)
+    done = send("a", "pool", "answer", *page, "--rank", 1, "--issue-complete")
+    assert done["pending"] == 0 and done["unassigned"] == 1 and "issued" not in done
+    assert done["provisional"][who]["awards"]
+    assert not Board.read(Path("public"), pid).grant_path(who).exists()

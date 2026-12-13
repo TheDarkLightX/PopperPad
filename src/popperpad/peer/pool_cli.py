@@ -63,7 +63,7 @@ def configure(group) -> None:
     for item in (assist, answer):
         item.add_argument("--min-offers", type=int, default=1, help="Return without starting work below this number of offers")
         item.add_argument("--issue-complete", action="store_true",
-                          help="Issue pledged shares if every assigned job has a verified result")
+                          help="Issue pledged shares if every requested job has a verified result")
 
 
 def handle(ns) -> dict:
