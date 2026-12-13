@@ -164,7 +164,7 @@ def test_darwin_budget_and_isolation_precede_readiness(monkeypatch, refusal):
     monkeypatch.setattr(kernel, "set_limit", limit)
     monkeypatch.setattr(kernel, "mac_address_limit", budget)
     monkeypatch.setattr(kernel, "check_resident", peak)
-    expected = ["nice", "initial", "library", "memory", "limit", "isolation", "peak", b"ready\n"]
+    expected = ["nice", "initial", "library", "isolation", "memory", "limit", "peak", b"ready\n"]
     if refusal:
         with pytest.raises(RuntimeError, match=refusal):
             kernel.run()

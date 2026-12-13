@@ -125,10 +125,13 @@ its tables. See the [upgrade instructions](../peer-compute.md#install-the-same-r
   and seccomp. macOS uses reduced priority and the system sandbox.
   On Linux the memory cap bounds total virtual address space. macOS
   [rejects limits below existing mappings](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_resource.c#L1560-L1567).
-  The Mac worker reads [Mach task accounting](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/task_info.h#L296-L312),
-  subtracts resident use from the budget and bounds additional virtual
-  mappings by the remainder. It checks peak resident use at startup and
-  after each chunk. Both systems reject an over-budget peak at exit.
+  On macOS the trusted startup checks resident memory, initializes the
+  deny-default sandbox and then reads [Mach task accounting](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/task_info.h#L296-L312),
+  subtracts peak resident use from the budget and bounds additional virtual
+  mappings by the remainder. The virtual growth limit starts after sandbox
+  initialization, which can reserve large mappings. The worker checks peak
+  resident use again before readiness and after each chunk. Both systems
+  reject an over-budget peak at exit.
   Sampling cannot guarantee an instantaneous physical memory ceiling.
   Kernel, interpreter, supervisor, local files, service and OS are trusted.
 - On Linux the gate expects at least 2 GiB available memory, full memory

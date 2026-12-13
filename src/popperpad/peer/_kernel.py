@@ -91,13 +91,14 @@ def check_resident(space):
 def darwin(space):
     os.nice(19)
     check_resident(space)
-    # Charge the trusted library's resident pages before bounding further
-    # mappings, just as for the interpreter. Keep the limit during sandbox_init.
+    # The sandbox may reserve large virtual mappings during initialization.
+    # Charge its peak along with the interpreter, then limit further growth.
+    # No readiness signal, permit or arithmetic before both controls succeed.
     sandbox = ctypes.CDLL("/usr/lib/libsandbox.dylib")
     sandbox.sandbox_init.argtypes = [ctypes.c_char_p, ctypes.c_uint64, ctypes.c_void_p]
-    set_limit("RLIMIT_AS", mac_address_limit(space))
     if sandbox.sandbox_init(b"(version 1) (deny default)", 0, None) != 0:
         raise RuntimeError("isolation refused")
+    set_limit("RLIMIT_AS", mac_address_limit(space))
 
 
 def square_wheel(target, stop):
