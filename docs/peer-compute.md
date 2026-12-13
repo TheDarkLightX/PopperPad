@@ -9,6 +9,46 @@ two numeric problem types are available. Keep private data out of the topic
 and question. Anyone who can reach the service can read published jobs,
 public keys, prices and completed results. Keep the port off the public Internet.
 
+## Check and share for free
+
+You can do this on a disconnected machine with PopperPad installed. Skip
+`init`, enrollment, worker setup and funding. For example, Alice can publish a
+candidate proof of 1² + 8² = 65 in one local file. The command checks the
+arithmetic first. It sends nothing and refuses to overwrite a file.
+
+```sh
+popperpad peer share squares.json --squares 65 --pair 1 8
+```
+
+Share the file through any channel you choose. Give Bob the printed
+`citation.bundle` reference, including `sha256:`. Bob sets `ROOT` to the
+reference he wants to check. A separately obtained reference lets him
+check that he received the intended publication.
+
+```sh
+popperpad peer check squares.json "$ROOT"
+```
+
+Bob can copy the same file to anyone. He can also add `--export checked`
+to produce the native directory for another verifier. A reader with a
+previously exported team result can make an identical single-file copy
+with `popperpad peer verify checked "$ROOT" --share copy.json`.
+
+For rank problems, supply the least rank in the half-open interval or
+claim that the interval has no answer. Both claims are checked exactly.
+
+```sh
+popperpad peer share rank.json --mod 7 6 --start 7 --stop 20 --rank 13
+popperpad peer share absent.json --equals 10 --stop 10 --empty
+```
+
+Read the structured `statement` and `output`. The original question is
+publisher text. A square witness proves existence only. The offline
+publisher uses a fresh signing key and discards it. Its scope cannot be a
+team issuer. The check needs no private key and grants no credits, consent,
+or right to run code. A file copied from a team includes its original public
+claim, key and scope. Share only material you intend to disclose.
+
 ## Install the same revision on each machine
 
 Use Python 3.10 or later on a POSIX filesystem with owner-only permissions.

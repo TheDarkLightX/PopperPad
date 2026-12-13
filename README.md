@@ -53,6 +53,12 @@ The core discipline is local-first and append-only. Users can keep private pads,
 mirror public pads, or import remote evidence while applying their own trust
 policy.
 
+## Check and share math offline
+
+[Check a result or publish a small proof](docs/peer-compute.md#check-and-share-for-free)
+with `popperpad peer check` and `popperpad peer share`. Anyone can use these
+commands without an account, a service, a payment or a funded request.
+
 ## Share compute with trusted peers
 
 [Set up a requester, worker and team ledger](docs/peer-compute.md) to

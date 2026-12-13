@@ -14,6 +14,7 @@ from ..core.peer_exchange import MODES, Caps, Selection
 from ..core.peer_plan import MAX_DEVICES, allocate_slots, inputs
 from ..core.peer_receipt import check_ack
 from ..science import principal
+from . import publication as offline
 from .archive import archive, reopen
 from .client import Client, Unconfirmed, discover, runtime_id, science
 from .content import Bundle
@@ -70,12 +71,18 @@ def configure(parser: argparse.ArgumentParser):
     post.add_argument("--amount", type=int, default=0, help="Total per verified result")
     post.add_argument("--worker", help="Restrict to this key. Required for barter.")
     post.add_argument("--lifetime", type=int, default=3600)
-    problem = post.add_mutually_exclusive_group(required=True)
-    problem.add_argument("--equals", type=int, help="Find this natural rank")
-    problem.add_argument("--mod", nargs=2, type=int, metavar=("MODULUS", "REMAINDER"))
-    problem.add_argument("--squares", type=int, help="Find two squares summing to N")
-    post.add_argument("--start", type=int, default=0)
-    post.add_argument("--stop", type=int, help="Exclusive upper rank")
+    share = cmd("share", "Check a supplied answer and write a new file offline, without a team", "file")
+    answer = share.add_mutually_exclusive_group(required=True)
+    answer.add_argument("--rank", type=int, help="Least rank satisfying the predicate")
+    answer.add_argument("--empty", action="store_true", help="No rank satisfies the predicate")
+    answer.add_argument("--pair", type=int, nargs=2, metavar=("A", "B"), help="Witness for two squares")
+    for publisher in (post, share):
+        problem = publisher.add_mutually_exclusive_group(required=True)
+        problem.add_argument("--equals", type=int, help="Find this natural rank")
+        problem.add_argument("--mod", nargs=2, type=int, metavar=("MODULUS", "REMAINDER"))
+        problem.add_argument("--squares", type=int, help="Find two squares summing to N")
+        publisher.add_argument("--start", type=int, default=0)
+        publisher.add_argument("--stop", type=int, help="Exclusive upper rank")
     find = cmd("find", "Look up jobs through a pinned entry, one hop maximum", "peer", "topic")
     find.add_argument("--network-kib", type=int, default=1024, help="Combined lookup and referral budget")
     find.add_argument("--network", help="Permitted referral CIDR, default only the entry IP")
@@ -124,11 +131,16 @@ def configure(parser: argparse.ArgumentParser):
             reader.add_argument("--also", action="append", default=[], help="Another pinned holder, up to three")
             reader.add_argument("--network-kib", type=int, default=1024)
         reader.add_argument("--export", type=Path, help="Write the verified native bundle to a new directory")
+        reader.add_argument("--share", type=Path, help="Write one file for offline rechecking")
         reader.add_argument("--archive", type=Path, help="Save a checked, quarantined artifact in this Pad")
+    check = cmd("check", "Check a shared file against its bundle root, offline without an account", "file", "root")
+    check.add_argument("--export", type=Path, help="Write the verified native bundle to a new directory")
     verify = cmd("verify", "Recheck a native export and its options offline", "directory", "root")
+    verify.add_argument("--share", type=Path, help="Write one file for offline rechecking")
     verify.add_argument("--archive", type=Path, help="Save a checked, quarantined artifact in this Pad")
     saved = cmd("archived", "Recheck a committed local artifact by reference", "directory", "artifact")
     saved.add_argument("--export", type=Path, help="Write the verified native bundle to a new directory")
+    saved.add_argument("--share", type=Path, help="Write one file for offline rechecking")
 
 
 def _spec(ns) -> dict:
@@ -152,6 +164,11 @@ def _spec(ns) -> dict:
 def _report(ns, bundle: Bundle) -> dict:
     report = {"citation": asdict(bundle.citation), "question": decode(bundle.science)["spec"]["question"],
               "output": decode(bundle.answer)["output"], "verified": True}
+    if ns.action in ("share", "check"):
+        # The human question is publisher text. Only the structured predicate is checked.
+        report["statement"] = {k: v for k, v in decode(bundle.science)["spec"].items() if k != "question"}
+    if getattr(ns, "share", None):
+        offline.share(bundle, ns.share)
     if getattr(ns, "export", None):
         bundle.export(ns.export)
     if getattr(ns, "archive", None):
@@ -199,6 +216,14 @@ def execute(ns) -> dict:
     if action == "check-receipt":
         with Path(ns.file).open("rb") as saved_file:
             return check_ack(saved_file.read(65537), ns.issuer, ns.request)
+    if action == "share":
+        if (ns.squares is None) != (ns.pair is None):
+            raise ValueError("use --pair only with --squares and --rank or --empty for a rank problem")
+        bundle = offline.publish(_spec(ns), ns.pair if ns.pair is not None else ns.rank)
+        offline.share(bundle, Path(ns.file))
+        return _report(ns, bundle)
+    if action == "check":
+        return _report(ns, offline.check(Path(ns.file), ns.root))
     if action == "verify":
         return _report(ns, Bundle.read(Path(ns.directory), ns.root))
     if action == "archived":
