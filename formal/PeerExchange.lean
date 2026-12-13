@@ -139,7 +139,7 @@ theorem transfer_law (t : Terms) (s : Accounts) (credited : Bool) :
     supply (transfer t s credited) = supply s ∧
     (transfer t s credited = s ∨ (transfer t s credited).closed = true) := by
   cases mode : t.mode <;> simp only [transfer, mode]
-  · exact ⟨rfl, Or.inr rfl⟩
+  · exact ⟨rfl, Or.inr trivial⟩
   · split
     · next funded =>
       split
@@ -164,16 +164,14 @@ theorem event_law (t : Terms) (s : Accounts) (e : Event) :
   unfold applyEvent
   split
   · exact ⟨rfl, Or.inl rfl⟩
-  · cases e with
-    | complete ok verified =>
-      split
-      · exact transfer_law _ _ _
+  · split
+    · split
+      · exact transfer_law t s true
       · exact ⟨rfl, Or.inl rfl⟩
-    | refund ok =>
-      split
-      · exact transfer_law _ _ _
+    · split
+      · exact transfer_law t s false
       · exact ⟨rfl, Or.inl rfl⟩
-    | redeliver => exact ⟨rfl, Or.inl rfl⟩
+    · exact ⟨rfl, Or.inl rfl⟩
 
 theorem all_histories_conserve (t : Terms) (s : Accounts) (es : List Event) :
     supply (es.foldl (applyEvent t) s) = supply s := by
