@@ -16,8 +16,11 @@ from .client import runtime_id
 
 def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--home", type=Path, default=Path.home() / ".popperpad-peershare",
-                        help="Private workspace for local worker controls only")
+                        help="Private workspace for worker controls and optional pool keys")
     group = parser.add_subparsers(dest="action", required=True)
+    from . import pool_cli
+
+    pool_cli.configure(group)
     ask = group.add_parser("ask", help="Create a signed public request with a disposable key")
     ask.add_argument("file", type=Path)
     problem_options(ask)
@@ -52,6 +55,10 @@ def configure(parser: argparse.ArgumentParser) -> None:
 
 
 def handle(ns) -> dict:
+    if ns.action == "pool":
+        from . import pool_cli
+
+        return pool_cli.handle(ns)
     if ns.action == "ask":
         return peershare.ask(_spec(ns), ns.file)
     if ns.action == "check":
