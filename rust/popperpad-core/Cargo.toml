@@ -1,20 +1,20 @@
 [package]
 name = "popperpad-core"
-version = "0.1.0"
-edition = "2021"
-rust-version = "1.79"
-description = "Hardened FCIS parity kernel for PopperPad"
-license = "MIT"
-publish = false
+description = "PopperPad's functional core: pure decisions over immutable values"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
 
 [dependencies]
 hex = "0.4"
+indexmap = "2"
+num-bigint = "0.4"
+num-traits = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 sha2 = "0.10"
 
-[lints.rust]
-unsafe_code = "forbid"
-
-[lints.clippy]
-all = "warn"
+[lints]
+workspace = true
