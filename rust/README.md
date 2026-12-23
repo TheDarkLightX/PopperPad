@@ -54,5 +54,7 @@ The Python code in `src/popperpad` is the reference. This workspace implements t
 - `lower` and `casefold` follow the Unicode version of the Rust release. Python 3.12 has Unicode 15, and leaves the
   capital letters that came later as they are. A capital sigma before U+0295 or U+1171E, or after them at the end of a
   word, becomes another small sigma, because Unicode 16 changed what those two characters are.
+- A `MarketEvent` holds only an action whose fields all have their form, and `EventAction::from_json` gives the reason
+  for one that does not. Python's holds any action, and only `parse_market_event` checks it.
 - `MarketStateViolationCode` leaves out the codes that Rust's types rule out, those of invalid terms, which cannot be
   constructed, and `terminal_retains_escrow`, which Python declares and never reports.

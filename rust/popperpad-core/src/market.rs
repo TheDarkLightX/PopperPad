@@ -9,6 +9,7 @@ pub use command::{
     CancelBounty, MarketAction, MarketCommand, OpenBounty, OpenChallenge, Payout, ResolveChallenge,
     SettleBounty, SubmitCandidate, VerifySubmission,
 };
+pub(crate) use encoding::framed;
 pub use encoding::{market_policy_hash, market_state_hash, market_state_json};
 pub use evidence::{
     challenge_verifier_statement, submission_verifier_statement, verifier_receipt_json,

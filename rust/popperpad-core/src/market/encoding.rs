@@ -46,8 +46,8 @@ pub(super) fn canonical_bytes(value: &Json) -> Vec<u8> {
     canonical_json_bytes(value).expect("only a float has no canonical form")
 }
 
-/// The bytes of a value under one of the market's domains.
-pub(super) fn framed(domain: &str, value: &Json) -> Vec<u8> {
+/// The bytes of a value without floats under one of the market's domains.
+pub(crate) fn framed(domain: &str, value: &Json) -> Vec<u8> {
     domain_frame(domain, &canonical_bytes(value)).expect("a short domain without NUL")
 }
 

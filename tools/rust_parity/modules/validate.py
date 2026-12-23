@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from damage import Damager, neighbours, problems, single_damages
-from modules import kurate, literature, verifier
+from modules import kurate, literature, market_events, verifier
 from plain import plain
 from popperpad import refs, validate
 from popperpad.core import verifier_receipts
@@ -87,6 +87,8 @@ OBJECTS: dict[str, dict[str, Any]] = {
         "truth_boundary": "gamification_only",
     },
     "receipt": plain(verifier_receipts.verifier_receipt_object(verifier.signed_receipt())),
+    "market bounty": market_events.BOUNTY,
+    "market event": market_events.OPENED,
     **{f"kurate {name}": value for name, value in kurate.OBJECTS.items()},
     **{f"literature {name}": value for name, value in literature.OBJECTS.items()},
 }
@@ -142,6 +144,8 @@ DETAILS: dict[str, list[list[Any]]] = {
         *([[[*EXECUTABLES, "lean", "sha256"], text]] for text in ("", None, "x", 0, 1)),
         [[[*EXECUTABLES, "x"], {"path": 1}]], [[["outputs", 1], {"name": "p"}]], [[["result"], {"status": "x"}]],
     ],
+    "market bounty": [[[["asset"], ""]], [[["terms", "claim_ref"], 1.5]]],
+    "market event": [[[["action"], {}]], [[["occurred_at"], 2]]],
     "work order": [[[["scoring", "speed"], number]] for number in (1e-300, float("inf"), float("-inf"), -1e-300)],
     "budget": [
         *([[["limits"], {name: "1"}]] for name in (*sorted(validate._RESOURCE_LIMIT_KEYS), "x")),
@@ -164,6 +168,8 @@ def cases() -> Iterator[list[Any]]:
         yield ["validate.optional_ref", value]
     for name, value in OBJECTS.items():
         yield ["validate.check", value]
+        if name.startswith("market"):  # recorded by the module that checks them, except for the details below
+            continue
         if name.startswith(("kurate", "literature")):  # recorded by the modules that check them
             yield ["validate.problems", value, _one_of_each_class(name, value)]
             continue

@@ -21,6 +21,7 @@ pub mod index;
 pub mod json;
 pub mod log;
 pub mod market;
+pub mod market_events;
 pub mod market_invariants;
 pub mod mechanism;
 pub mod outbox;

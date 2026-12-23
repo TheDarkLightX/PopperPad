@@ -3,15 +3,18 @@
 use crate::discovery::{kurate, literature};
 use crate::error::{require, Error, Result};
 use crate::json::{Json, Map};
+use crate::market_events::{parse_bounty, parse_market_event};
+use crate::pyrepr::to_str;
 use crate::refs::{require_list, require_ref, require_str};
+use crate::result::Reject;
 use crate::schemas::{
     SCHEMA_ARTIFACT_V1, SCHEMA_CHECKPOINT_V1, SCHEMA_CONTEXT_V1, SCHEMA_DISCOVERY_BATCH_V1,
     SCHEMA_DISCOVERY_CANDIDATE_V1, SCHEMA_DISCOVERY_FAILURE_V1, SCHEMA_DOMAIN_V1, SCHEMA_EDGE_V1,
     SCHEMA_EVIDENCE_V1, SCHEMA_GAMIFICATION_QUEST_V1, SCHEMA_GAMIFICATION_SCORE_EVENT_V1,
     SCHEMA_HYPOTHESIS_V1, SCHEMA_LITERATURE_BATCH_V1, SCHEMA_LITERATURE_CANDIDATE_V1,
-    SCHEMA_LITERATURE_FAILURE_V1, SCHEMA_LITERATURE_RELATION_V1, SCHEMA_MARKET_RESOURCE_BUDGET_V1,
-    SCHEMA_MARKET_WORK_ORDER_V1, SCHEMA_RECIPE_V1, SCHEMA_TRUTH_CERTIFICATE_V1,
-    SCHEMA_VERIFIER_RECEIPT_V1,
+    SCHEMA_LITERATURE_FAILURE_V1, SCHEMA_LITERATURE_RELATION_V1, SCHEMA_MARKET_BOUNTY_V1,
+    SCHEMA_MARKET_EVENT_V1, SCHEMA_MARKET_RESOURCE_BUDGET_V1, SCHEMA_MARKET_WORK_ORDER_V1,
+    SCHEMA_RECIPE_V1, SCHEMA_TRUTH_CERTIFICATE_V1, SCHEMA_VERIFIER_RECEIPT_V1,
 };
 use crate::verifier_receipts::parse_verifier_receipt_object;
 use num_traits::Signed;
@@ -111,6 +114,8 @@ pub fn validate_object(value: &Json) -> Result<()> {
             ))),
         },
         SCHEMA_MARKET_RESOURCE_BUDGET_V1 => validate_market_resource_budget(object),
+        SCHEMA_MARKET_BOUNTY_V1 => parsed(parse_bounty(value)),
+        SCHEMA_MARKET_EVENT_V1 => parsed(parse_market_event(value)),
         SCHEMA_GAMIFICATION_SCORE_EVENT_V1 => validate_score_event(object),
         SCHEMA_GAMIFICATION_QUEST_V1 => validate_quest(object),
         SCHEMA_DISCOVERY_CANDIDATE_V1 => adapted(kurate::validate_discovery_candidate(object)),
@@ -124,6 +129,15 @@ pub fn validate_object(value: &Json) -> Result<()> {
         SCHEMA_LITERATURE_FAILURE_V1 => adapted(literature::validate_literature_failure(object)),
         schema => Err(Error::validation(format!("unknown schema: {schema}"))),
     }
+}
+
+/// What a parser of the market refuses, with its reason, is a validation error here.
+fn parsed<T>(result: Result<T, Reject>) -> Result<()> {
+    let refused = |reject: Reject| {
+        let reason = to_str(&reject.details["reason"]);
+        Error::validation(format!("{}: {reason}", reject.code))
+    };
+    result.map(drop).map_err(refused)
 }
 
 /// What an adapter finds wrong with its own objects is a validation error here.

@@ -3,7 +3,7 @@ use ed25519_dalek::{Signer, SigningKey};
 use popperpad_core::codec::{canonical_json_bytes, sha256_bytes};
 use popperpad_core::market::{self, *};
 use popperpad_core::market_invariants::{market_state_violations, MarketStateViolation};
-use popperpad_core::result::Committed;
+use popperpad_core::result::{Committed, Decision};
 use popperpad_core::values::Amount;
 use popperpad_core::verifier::{ed25519_verifier_ref, verify_ed25519_signature};
 use popperpad_core::{object, Error, Json};
@@ -11,10 +11,7 @@ use popperpad_core::{object, Error, Json};
 pub fn run(call: &str, arguments: &[Json]) -> Answer {
     Ok(match (call, arguments) {
         ("precedence", []) => RejectionCode::ALL.to_vec().into(),
-        ("terms", [terms]) => {
-            let state = initial_bounty(read_terms(terms)?);
-            get(&market_state_json(&state), "terms").clone()
-        }
+        ("terms", [terms]) => show_terms(read_terms(terms)?),
         ("policy", [policy]) => {
             let policy = read_policy(policy)?;
             vec![show_policy(&policy), market_policy_hash(&policy).into()].into()
@@ -38,14 +35,14 @@ pub fn run(call: &str, arguments: &[Json]) -> Answer {
             ]
             .into()
         }
-        ("apply", [state, command, policy, receipts]) => show_decision(&apply_market_command(
-            &read_state(state)?,
-            &read_command(command),
-            &read_policy(policy)?,
-            &MarketEvidence {
+        ("apply", [state, command, policy, receipts]) => {
+            let evidence = MarketEvidence {
                 verifier_receipts: items(receipts).iter().map(read_receipt).collect(),
-            },
-        )),
+            };
+            let (state, policy) = (read_state(state)?, read_policy(policy)?);
+            let decision = apply_market_command(&state, &read_command(command), &policy, &evidence);
+            show_decision(&decision, market_state_json)
+        }
         ("tour", [terms, policy, commands, moves]) => {
             let commands: Vec<_> = items(commands).iter().map(read_command).collect();
             tour(read_terms(terms)?, &read_policy(policy)?, &commands, moves)
@@ -73,7 +70,10 @@ fn tour(
             .map(|command| attempt(state, command.clone(), policy))
             .collect();
         let outcomes: Vec<_> = decisions.iter().map(outcome).collect();
-        let everything = Json::Array(decisions.iter().map(show_decision).collect());
+        let shown = decisions
+            .iter()
+            .map(|it| show_decision(it, market_state_json));
+        let everything = Json::Array(shown.collect());
         let everything = canonical_json_bytes(&everything).expect("a decision has no floats");
         answers.push(Json::from(vec![
             market_state_hash(state).into(),
@@ -146,7 +146,10 @@ fn outcome(decision: &MarketDecision) -> String {
     }
 }
 
-fn show_decision(decision: &MarketDecision) -> Json {
+pub(super) fn show_decision<State>(
+    decision: &Decision<State, MarketEffect, TransitionReceipt>,
+    show_state: impl Fn(&State) -> Json,
+) -> Json {
     match decision {
         Err(reject) => rejected(reject.clone()),
         Ok(Committed {
@@ -155,12 +158,20 @@ fn show_decision(decision: &MarketDecision) -> Json {
             receipt,
             failure,
         }) => object! {
-            "next_state" => market_state_json(next_state),
-            "effects" => effects.iter().map(MarketEffect::as_json).collect::<Vec<_>>(),
+            "next_state" => show_state(next_state),
+            "effects" => show_effects(effects),
             "receipt" => show_receipt(receipt),
             "failure" => failure.clone().map(rejected),
         },
     }
+}
+
+pub(super) fn show_effects(effects: &[MarketEffect]) -> Json {
+    effects
+        .iter()
+        .map(MarketEffect::as_json)
+        .collect::<Vec<_>>()
+        .into()
 }
 
 fn show_receipt(receipt: &TransitionReceipt) -> Json {
@@ -178,7 +189,11 @@ fn show_receipt(receipt: &TransitionReceipt) -> Json {
     }
 }
 
-fn show_policy(policy: &MarketPolicy) -> Json {
+pub(super) fn show_terms(terms: BountyTerms) -> Json {
+    get(&market_state_json(&initial_bounty(terms)), "terms").clone()
+}
+
+pub(super) fn show_policy(policy: &MarketPolicy) -> Json {
     object! {
         "minimum_bounty_atoms" => policy.minimum_bounty,
         "minimum_submission_bond_atoms" => policy.minimum_submission_bond,
