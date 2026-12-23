@@ -1,23 +1,23 @@
 {
   "schema": "popperpad/data-adapter-source-manifest/v1",
   "repository": "TheDarkLightX/PopperPad",
-  "commit": "77ae1a529218d7dfe70eea598f10337e2db2401e",
+  "commit": "24dc1b78e9a5ab03e5c8f17837a781f82b177d1b",
   "files": [
     {
       "path": "src/popperpad/core/adapter_protocol.py",
-      "sha256": "sha256:a7037b297f53d323e9075d1053bdb7fce5aba51e22cdaae089878ed799a105d6"
+      "sha256": "sha256:5a63ef8be0cc2249883f70a4dde62a712d53f6a778a98c4cb6905bd11382fcca"
     },
     {
       "path": "src/popperpad/core/codec.py",
-      "sha256": "sha256:adc85c40a28e46dd7fe558a0359cc8e0b8d0ce8be43c3e90664197095e6b0079"
+      "sha256": "sha256:ed0ecac40c0dc1e55c7aa7a29446cdca88d60e4705868566af2c07fb6c3ed82b"
     },
     {
       "path": "src/popperpad/core/market.py",
-      "sha256": "sha256:067b50ff2b8450a81cc8fe91840f35f0eb51079b0027222ff0d0bef920533af9"
+      "sha256": "sha256:211dc1385ce91411f6f7fe4dd3c0e91b4ca47ff8cdc44a88c91c11e6807b81b8"
     },
     {
       "path": "src/popperpad/core/market_invariants.py",
-      "sha256": "sha256:65303d321e9fc6473e1cdaa9805455a8e8873ec4d49204155fe3dae67bf2fcde"
+      "sha256": "sha256:07a9c3bb7cdb795661e2b83ed17f19f509761c87f869225b44fd5e847ede7c3c"
     },
     {
       "path": "src/popperpad/core/result.py",
@@ -25,7 +25,7 @@
     },
     {
       "path": "src/popperpad/core/values.py",
-      "sha256": "sha256:7fe362568a7ba829cef3985f22563a6edb153cc209e5749f5db74f23a19142fb"
+      "sha256": "sha256:6e05bc44c80e6ed9d25658629246592be84a88a05fe233cab81df3aabb670f69"
     },
     {
       "path": "src/popperpad/core/verifier.py",
@@ -33,7 +33,7 @@
     },
     {
       "path": "src/popperpad/refinement/enumerator.py",
-      "sha256": "sha256:247aa9d598d665e5694cd30684f0fcb9c5fd024cf3d76d93b5cc12ad68fcd05e"
+      "sha256": "sha256:8d02d0da93516960e69e8c52256808b736c3c120bb1f00f0ceb994d2a893ab8b"
     },
     {
       "path": "src/popperpad/refinement/finite_state.py",
@@ -41,7 +41,7 @@
     },
     {
       "path": "src/popperpad/refinement/market_adapter.py",
-      "sha256": "sha256:d4b5a26c361181092fca06d94f512cb731bc7654f3bff05f871108927aca0df5"
+      "sha256": "sha256:5ce97d9cd3d95ab2cd2447d47c70c486de6f483f37a84d0694822aca753a6eda"
     },
     {
       "path": "src/popperpad/refinement/profiles/market_single_slot_v1.json",
@@ -53,7 +53,7 @@
     },
     {
       "path": "src/popperpad/shells/data_adapter_jsonl.py",
-      "sha256": "sha256:b3275cf27661bbd1793e6ae0b4cc2f62fea5943f70be92bb119478ad767d4aeb"
+      "sha256": "sha256:3c1334c87310cbe331ba8de3ab50866c13fc10dbd4d56540e9393dec507227e0"
     }
   ],
   "profile_hash": "sha256:3ddc453d8300c4ee76ab746d8714f4092c9cc843ff1ec37e4836c22df0c29a3d",
