@@ -56,11 +56,13 @@ def _read_last_nonempty_line(path: Path) -> str:
         position = handle.tell()
         buffer = b""
         while position > 0:
-            step = min(4096, position)
+            # Read twice as much each time, so a record of any length takes few reads.
+            step = min(max(4096, len(buffer)), position)
             position -= step
             handle.seek(position)
             buffer = handle.read(step) + buffer
-            if b"\n" not in buffer and position != 0:
+            # The newline that ends the last record does not show where that record starts.
+            if b"\n" not in buffer.rstrip() and position != 0:
                 continue
             lines = [line for line in buffer.splitlines() if line.strip()]
             if lines:
