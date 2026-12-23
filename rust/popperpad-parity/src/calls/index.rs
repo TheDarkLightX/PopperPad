@@ -2,12 +2,13 @@ use crate::arguments::{list, map};
 use crate::{text, Answer};
 use popperpad_core::index::{edge_targets, semantic_adjacency, PadIndex};
 use popperpad_core::json::Map;
-use popperpad_core::{object, Json};
+use popperpad_core::log::mapping;
+use popperpad_core::{object, Json, Result};
 use std::collections::BTreeMap;
 
 pub fn run(call: &str, arguments: &[Json]) -> Answer {
     match call {
-        "run" => Ok(Shell::default().run(map(&arguments[0]), list(&arguments[1]))),
+        "run" => Shell::default().run(map(&arguments[0]), list(&arguments[1])),
         _ => panic!("no such call: index.{call}"),
     }
 }
@@ -24,17 +25,18 @@ struct Shell {
 }
 
 impl Shell {
-    fn run(&mut self, named: &Map, steps: &[Json]) -> Json {
+    fn run(&mut self, named: &Map, steps: &[Json]) -> Answer {
         let shown = steps.iter().filter_map(|step| {
             let step = list(step);
             let last = text(&step[step.len() - 1]);
-            self.step(step, named.get(last).unwrap_or(&Json::Null))
+            let given = named.get(last).unwrap_or(&Json::Null);
+            self.step(step, given).transpose()
         });
-        shown.collect::<Vec<_>>().into()
+        Ok(shown.collect::<Result<Vec<_>>>()?.into())
     }
 
-    fn step(&mut self, step: &[Json], given: &Json) -> Option<Json> {
-        match text(&step[0]) {
+    fn step(&mut self, step: &[Json], given: &Json) -> Result<Option<Json>> {
+        Ok(match text(&step[0]) {
             "insert" => {
                 if self.index.insert(map(given)) {
                     (self.targets, self.adjacency) = (None, None);
@@ -53,15 +55,16 @@ impl Shell {
                 let refs = self.index.refs_by_schema(text(&step[1]));
                 Some(refs.collect::<Vec<_>>().into())
             }
-            "targets" => Some(self.targets(text(&step[1]), map(given))),
-            _ => Some(self.adjacency(map(given))),
-        }
+            "targets" => Some(self.targets(text(&step[1]), map(given))?),
+            _ => Some(self.adjacency(map(given))?),
+        })
     }
 
-    fn targets(&mut self, target: &str, store: &Map) -> Json {
+    fn targets(&mut self, target: &str, store: &Map) -> Answer {
         let asked = self.asked(self.targets.is_some());
+        let edges = read(&asked, store)?;
         let targets = self.targets.get_or_insert_with(|| {
-            edge_targets(read(&asked, store))
+            edge_targets(edges)
                 .into_iter()
                 .map(|(target, refs)| {
                     let refs = refs.into_iter().map(str::to_owned);
@@ -70,13 +73,14 @@ impl Shell {
                 .collect()
         });
         let answer = targets.get(target).cloned().unwrap_or_default();
-        object! {"asked" => asked, "answer" => answer}
+        Ok(object! {"asked" => asked, "answer" => answer})
     }
 
-    fn adjacency(&mut self, store: &Map) -> Json {
+    fn adjacency(&mut self, store: &Map) -> Answer {
         let asked = self.asked(self.adjacency.is_some());
+        let edges = read(&asked, store)?;
         let adjacency = self.adjacency.get_or_insert_with(|| {
-            semantic_adjacency(read(&asked, store))
+            semantic_adjacency(edges)
                 .into_iter()
                 .map(|(node, ways)| {
                     let mut ways: Vec<[String; 2]> = ways
@@ -95,7 +99,7 @@ impl Shell {
                 (node.clone(), ways.into())
             })
             .collect();
-        object! {"asked" => asked, "answer" => answer}
+        Ok(object! {"asked" => asked, "answer" => answer})
     }
 
     fn asked(&self, is_known: bool) -> Vec<String> {
@@ -106,7 +110,15 @@ impl Shell {
     }
 }
 
-fn read<'a>(refs: &'a [String], store: &'a Map) -> impl Iterator<Item = (&'a str, &'a Map)> {
+/// The stored edges. Anything else in the place of an edge is an error, as it is for the reference.
+fn read<'a>(refs: &'a [String], store: &'a Map) -> Result<Vec<(&'a str, &'a Map)>> {
     refs.iter()
-        .filter_map(|edge| Some((edge.as_str(), store.get(edge)?.as_object()?)))
+        .filter_map(|edge| {
+            Some((
+                edge.as_str(),
+                store.get(edge).filter(|edge| !edge.is_null())?,
+            ))
+        })
+        .map(|(reference, edge)| Ok((reference, mapping(edge)?)))
+        .collect()
 }

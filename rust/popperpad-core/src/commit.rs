@@ -651,7 +651,7 @@ fn encode_payload(frozen: &FrozenDict) -> Result<Vec<u8>, Reject> {
 }
 
 /// Python refuses to write an integer that it would refuse to read.
-fn check_integers(value: &Json) -> Result<()> {
+pub(crate) fn check_integers(value: &Json) -> Result<()> {
     match value {
         Json::Int(number) => {
             // An integer of so many digits has at least three bits for each.

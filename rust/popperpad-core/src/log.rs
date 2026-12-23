@@ -5,8 +5,8 @@
 
 use crate::canonical::{canonical_json_bytes, stable_sha256};
 use crate::commit::{
-    hashable_text, logical_authority_scope, validate_commit_bundle, validate_commit_record,
-    CommitBundle, LogicalCommit, LOG_SCHEMA_V2,
+    check_integers, hashable_text, logical_authority_scope, validate_commit_bundle,
+    validate_commit_record, CommitBundle, LogicalCommit, LOG_SCHEMA_V2,
 };
 use crate::error::{require, Error, Result};
 use crate::json::{decode_utf8, loads, loads_utf8, Json, Map};
@@ -128,6 +128,7 @@ pub fn append(known: &VerifiedLog, existing: Vec<u8>, record_core: &Map) -> Resu
     )?;
     let mut record = record_core.clone();
     record.insert("prev_record_hash".to_owned(), head_of(&existing)?.into());
+    record_core.values().try_for_each(check_integers)?;
     let record_hash = stable_sha256(&Json::Object(record.clone()))?;
     record.insert("record_hash".to_owned(), record_hash.as_str().into());
     let line = canonical_json_bytes(&Json::Object(record))?;
@@ -303,7 +304,7 @@ pub fn stats(text: &str) -> Result<Tip> {
 }
 
 /// The record's fields, or the error of Python's `record.get`.
-pub(crate) fn mapping(record: &Json) -> Result<&Map> {
+pub fn mapping(record: &Json) -> Result<&Map> {
     record.as_object().ok_or_else(|| {
         Error::new(
             "AttributeError",

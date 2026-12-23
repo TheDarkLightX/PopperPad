@@ -115,6 +115,10 @@ def cases() -> Iterator[list[Any]]:
         yield ["index.run", *arguments]
     loops = {"K": _record(K), "L": _record(L), "store": {K: _edge(A, A, "≅"), L: _edge(A, A)}}
     yield ["index.run", loops, [["insert", "K"], ["insert", "L"], ["targets", A, "store"], ["adjacency", "store"], ["targets", B, "store"]]]
+    # A stored edge can be any JSON value.
+    for edge in ([], [A], 0, 1.5, True, "", A, None, {}):
+        for question in (["targets", B, "store"], ["adjacency", "store"]):
+            yield ["index.run", {"K": _record(K), "store": {K: edge}}, [["insert", "K"], question]]
 
 
 def _random_record(rng: random.Random, refs: list[str]) -> dict[str, Any]:
@@ -140,6 +144,8 @@ def random_call(rng: random.Random) -> list[Any]:
                for ref in refs if rng.random() < 0.9}
         for name in ("old", "new")
     }
+    if rng.random() < 0.1:  # One at most, because the reference reads the edges in no fixed order.
+        stores[rng.choice(("old", "new"))][rng.choice(refs)] = rng.choice(VALUES)
     steps = []
     for _ in range(rng.randint(1, 14)):
         store = rng.choice(("old", "new"))

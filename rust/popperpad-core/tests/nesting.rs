@@ -1,9 +1,12 @@
-//! The deepest effects and receipts that fit into their files, which nest them a few levels deeper.
+//! What is written can be read again: the deepest effects and receipts that fit into their files, which nest them a
+//! few levels deeper, and the longest integers.
 
+use num_bigint::BigInt;
 use popperpad_core::commit::{plan_commit, CommitHeader};
 use popperpad_core::json::Map;
-use popperpad_core::log::{append_prepared, verify, VerifiedLog};
+use popperpad_core::log::{append, append_prepared, verify, VerifiedLog};
 use popperpad_core::outbox::{append_idempotent, read_acknowledgements, CommittedEffect};
+use popperpad_core::schemas::LOG_SCHEMA_V1;
 use popperpad_core::values::{FrozenDict, MAX_NESTING};
 use popperpad_core::{object, Json};
 
@@ -44,12 +47,16 @@ fn a_planned_commit_can_be_read_from_the_log() {
     }
 }
 
-#[test]
-fn an_acknowledgement_can_be_read_from_the_journal() {
+fn effect() -> CommittedEffect {
     let hash = |digit: &str| format!("sha256:{}", digit.repeat(64));
     let payload = FrozenDict::new(&Map::new()).expect("an empty object");
-    let effect = CommittedEffect::new(hash("a"), hash("b"), "notify".to_owned(), payload)
-        .expect("a sound effect");
+    CommittedEffect::new(hash("a"), hash("b"), "notify".to_owned(), payload)
+        .expect("a sound effect")
+}
+
+#[test]
+fn an_acknowledgement_can_be_read_from_the_journal() {
+    let effect = effect();
     let acknowledge = |levels| {
         let receipt = nested(levels);
         let receipt = receipt.as_object().expect("an object");
@@ -63,5 +70,24 @@ fn an_acknowledgement_can_be_read_from_the_journal() {
     for levels in [MAX_NESTING, MAX_NESTING + 1] {
         let error = acknowledge(levels).expect_err("one level more");
         assert_eq!(error.class, "NestedTooDeeply");
+    }
+}
+
+#[test]
+fn an_integer_that_is_too_long_to_read_is_not_written() {
+    let with_digits = |digits: u32| {
+        let number = Json::Int(BigInt::from(10).pow(digits - 1));
+        let record = object! {"schema" => LOG_SCHEMA_V1, "op" => "note", "created_at" => "t", "n" => vec![number]};
+        record.as_object().expect("an object").clone()
+    };
+    let to_log = |record: &Map| append(&VerifiedLog::default(), Vec::new(), record).map(|_| ());
+    let to_journal =
+        |receipt: &Map| append_idempotent("", &effect(), "handler", "t", receipt).map(|_| ());
+
+    for write in [&to_log as &dyn Fn(&Map) -> _, &to_journal] {
+        assert_eq!(write(&with_digits(4_300)), Ok(()));
+        let error = write(&with_digits(4_301)).expect_err("one digit more");
+        assert_eq!(error.class, "ValueError");
+        assert!(error.message.contains("use sys.set_int_max_str_digits()"));
     }
 }

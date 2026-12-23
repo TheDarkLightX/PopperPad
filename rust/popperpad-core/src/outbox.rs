@@ -2,7 +2,7 @@
 
 use crate::canonical::canonical_json_bytes;
 use crate::codec::canonical_hash;
-use crate::commit::{is_root, reject, require_string, LOG_SCHEMA_V2};
+use crate::commit::{check_integers, is_root, reject, require_string, LOG_SCHEMA_V2};
 use crate::error::{require, Error, Result};
 use crate::json::{loads, Json, Map};
 use crate::log::{lines, mapping, strip};
@@ -432,6 +432,7 @@ pub fn append_idempotent(
         previous,
     )?
     .map_err(refused)?;
+    check_integers(planned.delivery_receipt.as_json())?;
     require(
         journal.is_empty() || journal.ends_with('\n'),
         "acknowledgement journal is truncated",

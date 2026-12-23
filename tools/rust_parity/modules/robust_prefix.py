@@ -51,6 +51,9 @@ def _answers() -> Iterator[list[Any]]:
     apart, stop, on = [[[0, 1], 0, None], [[1, 0], 0, None]], [[0, 0], 0, None], [[0, 0], 0, 0]
     for steps in ([on], [on, stop], [stop, on]):
         yield from _answered([[apart, steps], 1, 2], [1, 0])
+    # The first step of the last cell has no regret, and leads to a cell where no plan does.
+    ends = [[[-2, 0], 0, 1], [[-2, 0], 0, 1]]
+    yield ["zero_regret", [[[[[3, -1], 2, None], [[2, 0], 0, None]], [[[0, 2], 2, 0]], ends], 2, 2]]
     huge = 2**70
     wide = [[[[huge, -huge], huge, None], [[0, 0], 1, None]], [[[1, huge], 0, 0], [[-huge, 3], huge, 0], [[1, 1], 0, None]]]
     dead = [[], [[[1, 1], 1, 0], [[2, 1], 3, None]], [[[1, 0], 5, 0], [[0, 1], 1, 1], [[0, 0], 2, 1]]]

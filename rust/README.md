@@ -26,7 +26,10 @@ The Python code in `src/popperpad` is the reference. This workspace implements t
 - JSON text may nest 1,000 levels. Python's limit depends on its version and on the caller's stack. A debug build needs
   more than the 2 MiB of a Rust thread for that; a release build does not. A committed value nests at most 128 levels
   in both.
-- Neither reads an integer of more than 4,300 digits. Rust writes one that its caller made; Python raises `ValueError`.
+- Neither reads an integer of more than 4,300 digits, and neither writes one into a log or a journal. Other functions
+  in Rust hash one that their caller made; Python raises `ValueError`.
+- `log::append` and `committed_effects` do not limit how deep a value may nest that their caller built. Tens of
+  thousands of levels overflow the stack, as dropping such a value does. Python raises `RecursionError`.
 - `log::verify` and the readers of `log.rs` and `outbox.rs` take text. Python decodes a log file while it reads it, so
   records before a byte that is not UTF-8 may come first there. An append decodes all of the file first in both.
 - A `ValidatedCommitRecord` comes only from `validate_commit_record`. Python's constructor is public.

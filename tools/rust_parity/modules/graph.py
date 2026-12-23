@@ -124,7 +124,7 @@ def _snapshots() -> Iterator[list[Any]]:
         ((0,), ("", "x")), ((1,), ("", "d")), ((2,), ([], ["x"], ["q", "r"])), ((3,), ([],)), ((4,), ([],)), ((5,), ([],)),
         ((3, 0, 0), ("",)), ((3, 0, 2), ("",)), ((3, 0, 3), ("", "x")), ((3, 0, 4), ("",)), ((3, 0, 5), ([], ["x"], ["x", "e", "e"])),
         ((4, 0, 0), ("", "x")), ((4, 0, 1), ("", "x")), ((4, 0, 2), ("",)), ((4, 0, 3), ([], ["x"], ["x", "h", "h"])),
-        ((4, 0, 4), ("", "PASS", "Pass", "fail", "pass ", "pas\u017f")),
+        ((4, 0, 4), ("", "PASS", "Pass", "pAsS", "fail", "pass ", "pas\u017f")),
         ((5, 0, 0), ("", "x")), ((5, 0, 1), ("", "Support", "neutral")),
     ):
         for value in values:
@@ -255,6 +255,11 @@ def _object_cases() -> Iterator[list[Any]]:
     for place, value in ((1, "x"), (2, "x"), (3, 0), (3, 13), (4, False), (5, {}), (5, {E: None})):
         yield ["object_paths", *changed(search, (place,), value)]
     yield ["object_paths", *changed(changed(search, (1,), "x"), (3,), 0)]
+    nameless = [[K, semantic | {"obligations": [{"recipe_ref": R}]}]]
+    yield from (["object_paths", nameless, S, T, depth, True, {}] for depth in (0, 1))
+    # What is no obligation is passed over, and the obligation beside it stays open.
+    beside = [[K, semantic | {"obligations": [None, {"obligation_id": "o", "recipe_ref": R}], "evidence_refs": []}]]
+    yield from (["object_paths", beside, S, T, 2, validated, {}] for validated in (True, False))
     for damaged in ({}, evidence | {"recipe_ref": None}, evidence | {"result": {"status": "fail"}}):
         yield ["object_paths", *changed(search, (5,), {E: damaged})]
     nodes = ["sha256:" + digit * 64 for digit in "0123456789abc"]
