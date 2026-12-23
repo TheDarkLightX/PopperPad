@@ -408,6 +408,8 @@ def run_recipe(
             stdout_text=stdout.decode("utf-8", errors="ignore"),
             stderr_text=stderr.decode("utf-8", errors="ignore"),
             existing_paths=_existing_expected_paths(plan, work),
+            stdout_cut=stdout_truncated,
+            stderr_cut=stderr_truncated,
         )
         evaluation = evaluate_observation(plan, observation)
         outputs = _capture_outputs(plan, work, cas)

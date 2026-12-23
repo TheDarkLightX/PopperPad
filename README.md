@@ -99,6 +99,10 @@ Design specs:
 
 Evidence records include captured blob refs plus run metadata (argv, duration, toolchain hashes, truncation flags).
 
+The first `max_output_bytes` of each output stream are kept (64 KiB unless the recipe says otherwise). If a stream was cut
+and the rest could still decide an expectation, the result is `ERROR`: a missed text may have come later, and a pattern
+always needs the whole stream. Raise `max_output_bytes` for such a recipe.
+
 ## CLI (MVP)
 
 Install (editable):
