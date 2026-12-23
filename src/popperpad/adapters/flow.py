@@ -107,9 +107,13 @@ def _content_root_matches(loaded: LoadedBundle) -> bool:
 def _preflight_import(loaded: LoadedBundle) -> tuple[tuple[tuple[bytes, str], ...], tuple[tuple[bytes, str], ...]]:
     """Fully validate hostile bundle bytes before any authoritative pad mutation."""
 
+    # Index the owned payloads once: a FrozenDict lookup scans every entry.
+    object_payloads = dict(loaded.objects.items_tuple())
+    blob_payloads = dict(loaded.blobs.items_tuple())
+
     objects: list[tuple[bytes, str]] = []
     for ref in loaded.manifest.object_refs:
-        payload = loaded.objects.get(ref)
+        payload = object_payloads.get(ref)
         require(payload is not None, f"missing object payload for {ref}")
         require(sha256_bytes(payload) == ref, f"object payload hash mismatch for {ref}")
         parsed = json.loads(payload.decode("utf-8"))
@@ -122,7 +126,7 @@ def _preflight_import(loaded: LoadedBundle) -> tuple[tuple[tuple[bytes, str], ..
 
     blobs: list[tuple[bytes, str]] = []
     for ref in loaded.manifest.blob_refs:
-        payload = loaded.blobs.get(ref)
+        payload = blob_payloads.get(ref)
         require(payload is not None, f"missing blob payload for {ref}")
         require(sha256_bytes(payload) == ref, f"blob payload hash mismatch for {ref}")
         blobs.append((bytes(payload), "application/octet-stream"))
