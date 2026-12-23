@@ -192,7 +192,7 @@ class Market:
             schemas[ref] = schema or schemas.get(ref, "")
             # An event recorded again later is a new chance for it to count: a pad whose clock was
             # behind would otherwise ignore an imported event for good.
-            if schema != SCHEMA_MARKET_EVENT_V1 and (schema != SCHEMA_MARKET_BOUNTY_V1 or ref in bounties):
+            if schema not in (SCHEMA_MARKET_EVENT_V1, SCHEMA_MARKET_BOUNTY_V1):
                 continue
             try:
                 raw = self.pad.get_object(ref)

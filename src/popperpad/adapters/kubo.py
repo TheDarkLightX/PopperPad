@@ -92,6 +92,8 @@ class KuboClient:
             response = connection.getresponse()
             reply = response.read(MAX_REPLY_BYTES + 1)
             require(len(reply) <= MAX_REPLY_BYTES, f"the IPFS node's reply to {command} is too long")
+            if response.length:  # A read with a limit does not report a reply that was cut off.
+                raise http.client.IncompleteRead(reply, response.length)
             return response.status, reply
 
     @contextmanager

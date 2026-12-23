@@ -171,7 +171,7 @@ def _receipt(ns: argparse.Namespace) -> Any:
     raw = Path(ns.receipt).read_bytes()
     try:
         return StorageReceipt.from_dict(json.loads(raw))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, RecursionError) as exc:
         raise ValidationError(f"{ns.receipt} is not a storage receipt: {exc}") from exc
 
 

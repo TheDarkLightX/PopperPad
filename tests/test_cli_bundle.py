@@ -239,6 +239,27 @@ def test_a_copy_repeats_the_decided_history_of_a_bounty(pads, tmp_path, capsys):
     assert made["events_left_out"] == []
     done = run(capsys, target, "bundle", "import", tmp_path / "both", "--root", made["bundle_root"])
     assert done["events_that_do_not_count"] == [won]
+    made = run(capsys, source, "bundle", "export", source.put_object(claim("other")).obj_ref, "--out", tmp_path / "other")
+    done = run(capsys, target, "bundle", "import", tmp_path / "other", "--root", made["bundle_root"])
+    assert done["events_that_do_not_count"] == []
+    # Naming an event takes it along with its bounty, but not if it does not count.
+    note = source.put_object(claim("note", won, lost)).obj_ref
+    objects, _ = related_refs(source, [note])
+    assert {note, won, opened.bounty_ref} <= set(objects) and lost not in objects
+
+
+def test_an_older_fault_in_the_pad_does_not_hide_an_import(pads, tmp_path, capsys):
+    source, target = pads
+    checked = refuted_claim(target, "broken")
+    terms = bounty(checked, target.get_object(checked)["check_recipe_refs"][0])
+    opened = Market(target).open(terms, SPONSOR, now=1).history.book
+    wanted = source.put_object(claim("x")).obj_ref
+    made = run(capsys, source, "bundle", "export", wanted, "--out", tmp_path / "out")
+    target.cas._path_for_ref(opened.bounty_ref).write_bytes(b"{}")
+    done = run(capsys, target, "bundle", "import", tmp_path / "out", "--root", made["bundle_root"])
+    assert done["ok"] and wanted in refs(target)
+    [reason] = done["events_that_do_not_count"]
+    assert f"{opened.bounty_ref} is damaged" in reason
 
 
 def test_an_imported_event_counts_once_a_slow_clock_has_caught_up(pads, tmp_path, capsys, monkeypatch):
@@ -278,7 +299,7 @@ def test_a_signed_bundle_is_accepted_only_from_a_trusted_key(pads, key, tmp_path
     assert attempt("--trust-key", stranger) == ["UNKNOWN_SIGNER"]
     assert attempt("--root", made["bundle_root"]) == ["UNKNOWN_SIGNER"]
     assert attempt("--root", "sha256:" + "0" * 64, "--trust-key", trusted) == ["BUNDLE_ROOT_MISMATCH"]
-    assert "sha256" in attempt("--root", "junk", "--trust-key", trusted)
+    assert "--root must be sha256:" in attempt("--root", "junk", "--trust-key", trusted)
     for bad in (trusted[:-1], trusted.upper(), trusted + "\n", "zz" * 32):
         assert "64 lowercase hex" in attempt("--trust-key", bad)
     assert attempt("--trust-key", stranger, "--trust-key", trusted, "--trust-key", trusted) == []
@@ -438,7 +459,7 @@ def test_a_malformed_receipt_is_refused(pads, tmp_path, capsys, text):
     (tmp_path / "r.json").write_bytes(text)
     for command in (["verify"], ["import", "--root", RECEIPT["bundle_root"]]):
         result = run(capsys, pads[0], "adapter", "ipfs", command[0], tmp_path / "r.json", *command[1:], "--api", NO_NODE)
-        assert "error" in result, result
+        assert "is not a storage receipt" in result["error"]
 
 
 def test_an_import_leaves_no_temporary_files(pads, node, tmp_path, capsys, monkeypatch):  # noqa: F811

@@ -108,7 +108,6 @@ class StorageReceipt:
         require(value["schema"] == _STORAGE_RECEIPT_SCHEMA, f"storage receipt schema must be {_STORAGE_RECEIPT_SCHEMA}")
         require(all(isinstance(value[name], str) for name in names), "storage receipt fields must be strings")
         require(is_ref(value["bundle_root"]), "storage receipt bundle_root must be sha256:<64hex>")
-        require(isinstance(value["retrieval"], Mapping), "storage receipt retrieval must be an object")
         return cls(**{name: value[name] for name in names}, retrieval=value["retrieval"])
 
     @property

@@ -7,6 +7,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import tarfile
 import threading
 from email.parser import BytesParser
@@ -23,7 +24,7 @@ from popperpad.refs import ValidationError
 
 
 class Node(ThreadingHTTPServer):
-    """Keeps directories in memory. ``answers`` replaces the reply to a command."""
+    """Keeps directories in memory. ``answers`` replaces the reply to a command; status None sends the bytes alone."""
 
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Handler)
@@ -48,6 +49,10 @@ class Handler(BaseHTTPRequestHandler):
         query = {name: values[0] for name, values in parse_qs(url.query).items()}
         body = self._body()
         status, reply = self.server.answers.get(command) or getattr(self, "do_" + command.replace("/", "_"))(query, body)
+        if status is None:
+            self.wfile.write(reply)
+            self.close_connection = True
+            return
         self.send_response(status)
         self.send_header("Content-Length", str(len(reply)))
         self.end_headers()
@@ -66,6 +71,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_add(self, query, body):
         assert query == {"cid-version": "1", "pin": "true", "progress": "false"}
         message = BytesParser().parsebytes(b"Content-Type: " + self.headers["Content-Type"].encode() + b"\r\n\r\n" + body)
+        names = [part["Content-Disposition"] for part in message.get_payload()]
+        assert all(re.fullmatch(r'form-data; name="file"; filename="[-.\w%~]+"', name, re.ASCII) for name in names)
         files = {unquote(part.get_filename()).removeprefix("bundle/"): part.get_payload(decode=True)
                  for part in message.get_payload()}
         cid = "bafy" + sha256_bytes(repr(sorted(files.items())).encode())[7:]
@@ -173,6 +180,20 @@ def test_an_archive_holds_only_files_and_folders(node, tmp_path, kind):
         KuboClient(node.api).get("cid", str(tmp_path))
 
 
+def test_a_file_with_holes_is_refused(node, tmp_path):
+    """Such an entry has the type of a plain file, but its size says nothing about what it holds."""
+
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        info = tarfile.TarInfo("cid/x")
+        info.size = 1
+        info.pax_headers = {"GNU.sparse.map": "5,1", "GNU.sparse.size": "6"}
+        tar.addfile(info, io.BytesIO(b"x"))
+    node.answers["get"] = 200, out.getvalue()
+    with pytest.raises(ValidationError, match="unexpected kind"):
+        KuboClient(node.api).get("cid", str(tmp_path))
+
+
 def test_an_archive_cannot_replace_a_file_it_already_wrote(node, tmp_path):
     node.answers["get"] = 200, archive([("cid/x", b"1"), ("cid/x", b"2")])
     with pytest.raises(FileExistsError):
@@ -242,6 +263,14 @@ def test_a_reply_is_bounded(node, monkeypatch):
     node.answers["pin/add"] = 200, b"x" * 11
     monkeypatch.setattr(kubo, "MAX_REPLY_BYTES", 10)
     with pytest.raises(ValidationError, match="too long"):
+        KuboClient(node.api).pin("cid")
+
+
+@pytest.mark.parametrize("reply", [b"", b"junk\r\n\r\n", b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nshort",
+                                   b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\nshort"])
+def test_a_broken_reply_is_an_error(node, reply):
+    node.answers["pin/add"] = None, reply
+    with pytest.raises((RuntimeError, OSError), match="IPFS pin/add failed: (BadStatusLine|IncompleteRead)|closed connection"):
         KuboClient(node.api).pin("cid")
 
 
