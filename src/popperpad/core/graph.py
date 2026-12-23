@@ -300,24 +300,29 @@ def find_transfer_paths(
     max_depth: int,
     require_validated: bool,
 ) -> tuple[TransferPath, ...]:
-    """Enumerate deterministic simple paths from a complete immutable snapshot."""
+    """Enumerate deterministic simple paths from a complete immutable snapshot.
+
+    A partial path is dropped once even the shortest way on to the target is too long.
+    """
 
     if not 1 <= max_depth <= 12:
         raise ValueError("max_depth out of bounds")
     edge_by_ref = {edge.ref: edge for edge in snapshot.edges}
     evidence_by_ref = {record.ref: record for record in snapshot.evidence}
-    adjacency: dict[str, list[tuple[str, str]]] = {}
-    for edge in sorted(snapshot.edges, key=lambda value: value.ref):
-        adjacency.setdefault(edge.from_ref, []).append((edge.ref, edge.to_ref))
+    outgoing: dict[str, list[tuple[str, str]]] = {}
+    incoming: dict[str, list[str]] = {}
+    for edge in snapshot.edges:
+        outgoing.setdefault(edge.from_ref, []).append((edge.ref, edge.to_ref))
+        incoming.setdefault(edge.to_ref, []).append(edge.from_ref)
         if edge.tag == "≅":
-            adjacency.setdefault(edge.to_ref, []).append((edge.ref, edge.from_ref))
-    for targets in adjacency.values():
-        targets.sort()
+            outgoing.setdefault(edge.to_ref, []).append((edge.ref, edge.from_ref))
+            incoming.setdefault(edge.from_ref, []).append(edge.to_ref)
 
     found: list[TransferPath] = []
     queue: list[tuple[str, tuple[str, ...], frozenset[str]]] = [
         (from_ref, (), frozenset({from_ref}))
     ]
+    steps_left = _steps_to_target(incoming, to_ref=to_ref, max_depth=max_depth)
     while queue:
         node, edge_path, visited_nodes = queue.pop(0)
         if node == to_ref:
@@ -330,10 +335,9 @@ def find_transfer_paths(
                 )
             )
             continue
-        if len(edge_path) >= max_depth:
-            continue
-        for edge_ref, next_node in adjacency.get(node, ()):
-            if next_node in visited_nodes:
+        depth = len(edge_path)
+        for edge_ref, next_node in outgoing.get(node, ()):
+            if next_node in visited_nodes or depth + steps_left.get(next_node, max_depth) >= max_depth:
                 continue
             edge = edge_by_ref[edge_ref]
             open_obligations = _open_edge_obligations(edge, evidence_by_ref)
@@ -348,6 +352,26 @@ def find_transfer_paths(
             )
 
     return tuple(sorted(found, key=lambda path: path.edge_refs))
+
+
+def _steps_to_target(
+    incoming: dict[str, list[str]], *, to_ref: str, max_depth: int
+) -> dict[str, int]:
+    """Fewest edges from each node to the target. Nodes ``max_depth`` or more away are left out."""
+
+    frontier = [node for node in incoming if node == to_ref]
+    steps_left = dict.fromkeys(frontier, 0)
+    steps = 1
+    while frontier and steps < max_depth:
+        farther: list[str] = []
+        for node in frontier:
+            for previous in incoming.get(node, ()):
+                if previous not in steps_left:
+                    steps_left[previous] = steps
+                    farther.append(previous)
+        frontier = farther
+        steps += 1
+    return steps_left
 
 
 def _open_path_obligations(
