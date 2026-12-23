@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Iterable, Iterator, Mapping
+from typing import Any, Iterable, Iterator, Mapping, NamedTuple
 
 from ..canonical import canonical_json_bytes, sha256_bytes
 from ..core.imports import (
@@ -21,10 +21,11 @@ from ..log import utc_now_iso
 from ..market_book import Market
 from ..pad import PopperPad
 from ..refs import require
-from ..schemas import SCHEMA_EDGE_V1, SCHEMA_MARKET_EVENT_V1
+from ..schemas import SCHEMA_EDGE_V1
 from ..validate import validate_object
 from .base import ImportReport, PreparedBundle, VerificationCheck, VerificationReport, report
 from .bundle import (
+    MAX_TOTAL_PAYLOAD_BYTES,
     Bundle,
     LoadedBundle,
     Manifest,
@@ -56,8 +57,17 @@ def gather_from_pad(
     entry_values = sorted({str(ref) for ref in (entry_refs or object_ref_values)})
     previous_values = sorted({str(ref) for ref in previous_bundle_refs})
 
-    objects = {ref: canonical_json_bytes(pad.get_object(ref)) for ref in object_ref_values}
-    blobs = {ref: pad.get_blob(ref) for ref in blob_ref_values}
+    room = MAX_TOTAL_PAYLOAD_BYTES
+    objects: dict[str, bytes] = {}
+    blobs: dict[str, bytes] = {}
+    for payloads, refs, read in (
+        (objects, object_ref_values, lambda ref: canonical_json_bytes(pad.get_object(ref))),
+        (blobs, blob_ref_values, pad.get_blob),
+    ):
+        for ref in refs:
+            payloads[ref] = read(ref)
+            room -= len(payloads[ref])
+            require(room >= 0, "bundle payloads exceed total byte limit")
     bundle = Bundle(
         bundle_id=bundle_id,
         object_refs=object_ref_values,  # type: ignore[arg-type]
@@ -68,53 +78,80 @@ def gather_from_pad(
     return bundle, objects, blobs
 
 
-def related_refs(pad: PopperPad, roots: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+class Selection(NamedTuple):
+    """What an export takes from a pad, and what it leaves out although it belongs to that."""
+
+    object_refs: tuple[str, ...]
+    blob_refs: tuple[str, ...]
+    events_left_out: tuple[str, ...]
+    evidence_left_out: tuple[str, ...]
+
+
+def whole_pad(pad: PopperPad) -> Selection:
+    """Everything in the pad except market events that do not count."""
+
+    market = Market(pad).recorded()
+    counted = {ref: schema for ref, schema in market.schemas.items() if market.counts(ref)}
+    return Selection(
+        object_refs=tuple(sorted(ref for ref, schema in counted.items() if schema)),
+        blob_refs=tuple(sorted(ref for ref, schema in counted.items() if not schema)),
+        events_left_out=tuple(sorted(market.schemas.keys() - counted.keys())),
+        evidence_left_out=(),
+    )
+
+
+def related_refs(pad: PopperPad, roots: Iterable[str]) -> Selection:
     """The objects and blobs a reader needs to check ``roots``.
 
     That is everything the roots refer to, directly or through other objects. For each claim among
-    those it is also the evidence for and against it, and for each bounty the events that count.
+    the roots it is also the evidence for and against it, and for each bounty the events that count.
     An event that does not count is left out unless it is one of the roots, even if something else
-    names it: a pad that recorded it first would read another history.
+    names it: a pad that recorded it first would read another history. Evidence about a claim that is
+    not a root is left out too, unless something names it: nobody asked to share that.
     """
 
-    schema_of: dict[str, str] = {}
-    blobs: set[str] = set()
-    for record in pad.log.iter_records():
-        if record.get("op") == "add_object":
-            schema_of[str(record["obj_ref"])] = str(record["obj_schema"])
-        elif record.get("op") == "add_blob":
-            blobs.add(str(record["blob_ref"]))
-
+    wanted = {str(ref) for ref in roots}
+    market = Market(pad).recorded()
     findings: dict[str, list[str]] = {}
-    for ref, schema in schema_of.items():
+    for ref, schema in market.schemas.items():
         if schema == SCHEMA_EDGE_V1:
             edge = pad.get_object(ref)
             if edge["edge_type"] in ("supports", "refutes"):
                 findings.setdefault(str(edge["to_ref"]), []).append(ref)
-    uncounted = {ref for ref, schema in schema_of.items() if schema == SCHEMA_MARKET_EVENT_V1}
-    if uncounted:
-        for ref, history in Market(pad).histories().items():
-            findings[ref] = list(history.applied)
-            uncounted.difference_update(history.applied)
+    for ref in wanted:
+        require(bool(market.schemas.get(ref)), f"{ref} is not an object in this pad")
+        require(ref not in market.unreadable, f"{ref}: {market.unreadable.get(ref)}")
 
-    todo = [str(ref) for ref in roots]
-    for ref in todo:
-        require(ref in schema_of, f"{ref} is not an object in this pad")
+    todo = list(wanted)
     object_refs: set[str] = set()
     blob_refs: set[str] = set()
+    events: set[str] = set()
+    evidence: set[str] = set()
     while todo:
         ref = todo.pop()
         if ref in object_refs:
             continue
         object_refs.add(ref)
-        todo.extend(findings.get(ref, ()))
+        if ref in wanted:
+            todo.extend(findings.get(ref, ()))
+        evidence.update(findings.get(ref, ()))
+        if ref in market.bounties:
+            events.update(event.event_ref for event in market.events.get(ref, ()))
+            todo.extend(market.history(ref).applied)
         for text in _strings(pad.get_object(ref)):
-            if text in schema_of:
-                if text not in uncounted:
-                    todo.append(text)
-            elif text in blobs:
+            schema = market.schemas.get(text)
+            if schema == "":
                 blob_refs.add(text)
-    return tuple(sorted(object_refs)), tuple(sorted(blob_refs))
+            elif schema and market.counts(text):
+                todo.append(text)
+            elif schema:
+                events.add(text)
+    return Selection(
+        object_refs=tuple(sorted(object_refs)),
+        blob_refs=tuple(sorted(blob_refs)),
+        events_left_out=tuple(sorted(events - object_refs)),
+        evidence_left_out=tuple(sorted(evidence - object_refs)),
+    )
 
 
 def _strings(value: Any) -> Iterator[str]:
@@ -179,11 +216,17 @@ def verify_bundle(bundle_dir: Path) -> VerificationReport:
 
     try:
         loaded = load_bundle_dir(bundle_dir)
+        require_only_bundle_files(bundle_dir, loaded.manifest)
     except Exception as exc:
         checks = [VerificationCheck("load", "fail", f"{type(exc).__name__}: {exc}")]
         return report("", checks)
 
-    return report(bundle_root(loaded.manifest), _verification_checks(loaded))
+    signatures = len(loaded.manifest.signatures)
+    detail = f"{signatures} not checked: an import checks them against the keys you trust" if signatures else "none"
+    return report(
+        bundle_root(loaded.manifest),
+        (*_verification_checks(loaded), VerificationCheck("signatures", "skip", detail)),
+    )
 
 
 def _verification_checks(loaded: LoadedBundle) -> tuple[VerificationCheck, ...]:
@@ -389,15 +432,3 @@ def import_bundle(
         + admission_checks
         + (receipt_check, VerificationCheck("atomic_commit", "pass")),
     )
-
-
-def _loaded_root(bundle_dir: Path) -> str:
-    try:
-        return bundle_root(load_bundle_dir(bundle_dir).manifest)
-    except Exception:
-        return ""
-
-
-
-def loaded_target(bundle_dir: Path) -> str:
-    return _loaded_root(bundle_dir)

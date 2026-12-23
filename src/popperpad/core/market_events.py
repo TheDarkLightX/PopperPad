@@ -46,7 +46,9 @@ from .verifier import ed25519_verifier_ref, verify_ed25519_signature
 BOUNTY_SCHEMA = "popperpad/market/bounty/v1"
 EVENT_SCHEMA = "popperpad/market/event/v1"
 FIRST_VALID = "first_valid"
-MAX_REFS = 256  # in one list, so that no single event makes every later read of its bounty slow
+# Every later read of a bounty hashes all of it at each step, so nobody may post an event that makes that slow.
+MAX_ENTRIES = 64  # in one list
+MAX_TEXT = 256  # characters in one string
 LAST_RECORDABLE_SECOND = 253_402_300_799  # 9999-12-31T23:59:59Z, the last time a log record can carry
 
 _BOUNTY_FIELDS = ("asset", "bounty_id", "payout_rule", "policy", "schema", "terms")
@@ -480,6 +482,8 @@ def _text(value: Mapping[str, JsonValue], name: str) -> str:
     text = value[name]
     if not is_text(text) or not isinstance(text, str) or not text:
         raise TypeError(f"{name} must be a non-empty string")
+    if len(text) > MAX_TEXT:
+        raise ValueError(f"{name} must have at most {MAX_TEXT} characters")
     return text
 
 
@@ -492,8 +496,6 @@ def _ref(value: Mapping[str, JsonValue], name: str) -> str:
 
 def _refs(value: Mapping[str, JsonValue], name: str) -> tuple[str, ...]:
     refs = _sorted_texts(value, name)
-    if len(refs) > MAX_REFS:
-        raise ValueError(f"{name} must hold at most {MAX_REFS} refs")
     if not all(SHA256_REF_RE.fullmatch(ref) for ref in refs):
         raise ValueError(f"{name} must contain only sha256:<64hex>")
     return refs
@@ -503,9 +505,13 @@ def _sorted_texts(value: Mapping[str, JsonValue], name: str) -> tuple[str, ...]:
     items = value[name]
     if not isinstance(items, tuple):
         raise TypeError(f"{name} must be an array")
+    if len(items) > MAX_ENTRIES:
+        raise ValueError(f"{name} must hold at most {MAX_ENTRIES} entries")
     texts = tuple(item for item in items if isinstance(item, str) and is_text(item))
     if len(texts) != len(items) or texts != tuple(sorted(set(texts))):
         raise ValueError(f"{name} must contain sorted, distinct strings")
+    if any(len(text) > MAX_TEXT for text in texts):
+        raise ValueError(f"{name} must contain strings of at most {MAX_TEXT} characters")
     return texts
 
 

@@ -21,7 +21,8 @@
     },
     "asset": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "maxLength": 256
     },
     "payout_rule": {
       "const": "first_valid"
@@ -87,7 +88,7 @@
           },
           "uniqueItems": true,
           "minItems": 1,
-          "maxItems": 256
+          "maxItems": 64
         },
         "accepted_verifier_refs": {
           "type": "array",
@@ -97,7 +98,7 @@
           },
           "uniqueItems": true,
           "minItems": 1,
-          "maxItems": 256
+          "maxItems": 64
         }
       },
       "additionalProperties": false
@@ -131,14 +132,17 @@
         "slashable_findings": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 256
           },
           "uniqueItems": true,
-          "minItems": 1
+          "minItems": 1,
+          "maxItems": 64
         },
         "treasury_ref": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 256
         },
         "challenge_resolution_seconds": {
           "type": "integer",

@@ -571,7 +571,7 @@ COMMANDS: list[Command] = [
         "Export, check and import portable copies of a pad's contents",
         configure_bundle,
         run_bundle,
-        needs_pad=lambda ns: ns.bundle_cmd != "verify",
+        needs_pad=lambda ns: ns.bundle_cmd == "import",
     ),
     Command(
         "adapter",
@@ -585,7 +585,7 @@ COMMANDS: list[Command] = [
         "Offer, claim, judge and settle signed bounties",
         configure_market,
         run_market,
-        needs_pad=lambda ns: ns.market_cmd not in ("keygen", "account"),
+        needs_pad=lambda ns: ns.market_cmd not in ("keygen", "account", "show"),
     ),
     Command("dashboard", "Print a rich dashboard summary", _configure_dashboard, _cmd_dashboard),
     Command("tui", "Launch the interactive textual TUI", _configure_tui, _cmd_tui),
@@ -615,7 +615,11 @@ def main(argv: list[str] | None = None) -> int:
     command = registry[ns.cmd]
     pad = PopperPad(root=Path(ns.pad))
     if command.needs_pad(ns):
-        pad.init()
+        try:
+            pad.init()
+        except OSError as exc:
+            sys.stderr.write(f"popperpad: cannot open the pad: {exc}\n")
+            return 1
     return command.run(pad, ns)
 
 

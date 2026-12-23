@@ -56,8 +56,8 @@ popperpad market show --pad ./pad <bounty_ref>
 ```
 
 The claim, its recipes and the evidence must already be in the pad you post to. Ref and
-finding lists are sorted without repeats, and a list of refs holds at most 256. The
-schemas are `schemas/v1/market_bounty.schema.json` and
+finding lists are sorted without repeats. A list holds at most 64 entries, and a text at
+most 256 characters. The schemas are `schemas/v1/market_bounty.schema.json` and
 `schemas/v1/market_event.schema.json`.
 
 Terms are refused if a pad could never record that the last waiting period is over, that
@@ -71,8 +71,11 @@ To work on one bounty from two pads, send a [bundle](bundles.md) of it back and 
 - The amounts are the ones that are enforced: the larger of the terms' and the policy's.
 - `phase` is `draft` for terms that their sponsor has not signed. Anybody can store
   those. They promise nothing.
-- `refused_events` lists what the rules refused at a point where it was tried. An event
-  that lost to an earlier one, and was never tried, is not listed.
+- `refused_events` lists what the rules refused at a point where it was tried.
+- `untried_events` lists the events that lost to an earlier one, and those that follow an
+  event this pad does not have.
+- `unreadable` lists market objects that this version refuses, with the reason. Another
+  version can have stored them. They count for nothing, and other bounties are not affected.
 - `judge_by_epoch_s` is the last second in which a challenge can be judged.
 - `last_event_is_in_the_future` means that the clock of whoever posted was ahead of
   yours. Do not rely on such a history.
@@ -143,4 +146,5 @@ entries: the pad that posted them has those.
   `popperpad doctor` reports it. Replaying the event does not.
 - The key file is not encrypted. It is created so that only its owner can read it.
 - Reading a bounty replays all of it, and each step rechecks the whole state. A
-  bounty with hundreds of submissions takes seconds to read.
+  bounty with hundreds of submissions takes seconds to read, and anybody can hand in
+  that many. Other bounties are not slowed down, except in a `show` of all of them.

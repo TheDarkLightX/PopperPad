@@ -12,7 +12,7 @@ from .core.market_events import BountyHistory, locked_atoms, net_positions
 from .keys import SigningKey
 from .market_book import Market, PostedEvent
 from .pad import PopperPad
-from .refs import ValidationError
+from .refs import ValidationError, require
 
 
 def configure_market(p: argparse.ArgumentParser) -> None:
@@ -72,7 +72,7 @@ def _verdict(p: argparse.ArgumentParser, yes: str, no: str) -> None:
 def run_market(pad: PopperPad, ns: argparse.Namespace) -> int:
     try:
         result = _run(Market(pad), ns)
-    except (ValueError, OSError, RuntimeError) as exc:
+    except (ValueError, OSError) as exc:
         result = {"ok": False, "error": str(exc)}
     sys.stdout.write(json.dumps(result, sort_keys=True, indent=2) + "\n")
     return 0 if result["ok"] else 1
@@ -83,8 +83,16 @@ def _run(market: Market, ns: argparse.Namespace) -> dict[str, Any]:
     if name == "keygen":
         return _account(SigningKey.create(Path(ns.out)))
     if name == "show":
-        histories = market.histories() if ns.bounty_ref is None else {ns.bounty_ref: market.history(ns.bounty_ref)}
-        return {"ok": True, "bounties": [bounty_summary(history) for history in histories.values()]}
+        require(market.pad.log.path.exists(), f"there is no pad at {market.pad.root}")
+        recorded = market.recorded()
+        chosen = [*recorded.bounties] if ns.bounty_ref is None else [ns.bounty_ref]
+        return {
+            "ok": True,
+            "bounties": [
+                {**bounty_summary(recorded.history(ref)), "untried_events": list(recorded.untried(ref))} for ref in chosen
+            ],
+            "unreadable": recorded.unreadable,
+        }
     key = SigningKey.load(Path(ns.key))
     if name == "account":
         return _account(key)
@@ -158,7 +166,8 @@ def bounty_summary(history: BountyHistory) -> dict[str, Any]:
         "minimum_submission_bond_atoms": max(
             terms.minimum_submission_bond.atoms, policy.minimum_submission_bond.atoms
         ),
-        "minimum_challenge_deposit_atoms": policy.minimum_challenge_deposit.atoms,
+        # The rules refuse a challenge that risks nothing.
+        "minimum_challenge_deposit_atoms": max(policy.minimum_challenge_deposit.atoms, 1),
         "deadline_epoch_s": terms.deadline_epoch_s,
         "challenges_until_epoch_s": challenges_until,
         "head_ref": book.head_ref,
@@ -166,7 +175,9 @@ def bounty_summary(history: BountyHistory) -> dict[str, Any]:
         "last_event_is_in_the_future": book.last_time > int(time.time()),
         "events": list(history.applied),
         "refused_events": [
-            {"event_ref": refused.event_ref, "code": refused.reason.code} for refused in history.refused
+            {"event_ref": refused.event_ref, "code": refused.reason.code}
+            for refused in history.refused
+            if refused.event_ref not in history.applied  # It can count once it is recorded again.
         ],
         "submissions": [
             {"submission_id": s.submission_id, "submitter_ref": s.submitter_ref, "status": s.status.value}

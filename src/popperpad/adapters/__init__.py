@@ -38,6 +38,7 @@ from .flow import (
     related_refs,
     sign_bundle,
     verify_bundle,
+    whole_pad,
 )
 from .ipfs import IpfsClient, IpfsStorageAdapter
 from .local import LocalAnchorAdapter, LocalStorageAdapter
@@ -91,4 +92,5 @@ __all__ = [
     "unsigned_bundle_root",
     "verifier_key_ref",
     "verify_bundle",
+    "whole_pad",
 ]

@@ -1,14 +1,16 @@
 """Moving parts of one pad to another: bundle files, signatures, IPFS, and a bounty two pads work on together."""
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import shutil
+from pathlib import Path
 
 import pytest
 
-from adapters.test_kubo_client import node, tree  # noqa: F401
-from popperpad import cli
+from adapters.test_kubo_client import node, slow_node, tree  # noqa: F401
+from popperpad import cli, market_book
 from popperpad.adapters import (
     SignatureAlgorithm,
     TrustedSigner,
@@ -22,6 +24,7 @@ from popperpad.adapters import (
     prepare_directory,
     related_refs,
     sign_bundle,
+    whole_pad,
 )
 from popperpad.core.codec import canonical_json_bytes, sha256_bytes
 from popperpad.keys import SigningKey
@@ -110,7 +113,10 @@ def test_a_whole_pad_moves(pads, tmp_path, capsys):
 
 
 def test_exactly_the_related_objects_are_exported(pads):
-    """On every small graph of links and findings, against the definition: the least closed set."""
+    """On every small graph of links and findings, against the definition: the least closed set.
+
+    Links are always followed. Findings are taken only for the claim that was named.
+    """
 
     source = pads[0]
     names = "abc"
@@ -135,12 +141,13 @@ def test_exactly_the_related_objects_are_exported(pads):
                 for (left, right), linked in points.items():
                     if linked and left > right and made[left] in expected:
                         grown.add(made[right])
-                    if (left, right) in found and made[left] in expected:
+                    if (left, right) in found and left == start:
                         grown |= {found[left, right], made[right]}
                 if grown == expected:
                     break
                 expected = grown
-            assert related_refs(source, [made[start]]) == (tuple(sorted(expected)), ())
+            unasked = {edge for (left, _), edge in found.items() if made[left] in expected} - expected
+            assert related_refs(source, [made[start]]) == (tuple(sorted(expected)), (), (), tuple(sorted(unasked)))
 
 
 def test_blobs_go_with_the_evidence_that_names_them(pads):
@@ -149,7 +156,7 @@ def test_blobs_go_with_the_evidence_that_names_them(pads):
     twin = source.put_object(claim("twin")).obj_ref
     source.put_blob(canonical_json_bytes(claim("twin")), media_type="text/plain")
     wanted = source.put_object(claim("wanted", blob, twin)).obj_ref
-    assert related_refs(source, [wanted]) == (tuple(sorted((wanted, twin))), (blob,))
+    assert related_refs(source, [wanted]) == (tuple(sorted((wanted, twin))), (blob,), (), ())
 
 
 def test_only_objects_of_the_pad_can_be_exported(pads, tmp_path, capsys):
@@ -244,8 +251,76 @@ def test_a_copy_repeats_the_decided_history_of_a_bounty(pads, tmp_path, capsys):
     assert done["events_that_do_not_count"] == []
     # Naming an event takes it along with its bounty, but not if it does not count.
     note = source.put_object(claim("note", won, lost)).obj_ref
-    objects, _ = related_refs(source, [note])
-    assert {note, won, opened.bounty_ref} <= set(objects) and lost not in objects
+    chosen = related_refs(source, [note])
+    assert {note, won, opened.bounty_ref} <= set(chosen.object_refs) and chosen.events_left_out == (lost,)
+    alone = source.put_object(claim(lost)).obj_ref  # Here nothing else leads to the bounty.
+    assert related_refs(source, [alone])[:3] == ((alone,), (), (lost,))
+    # Nor does it travel as a blob that happens to have the same bytes.
+    source.put_blob(canonical_json_bytes(rival), media_type="application/json")
+    assert lost not in (*whole_pad(source).object_refs, *whole_pad(source).blob_refs)
+
+
+def test_a_bounty_does_not_give_away_evidence_that_nobody_has_handed_in(pads, tmp_path, capsys):
+    source, _ = pads
+    checked = refuted_claim(source, "wanted")
+    recipe_ref = source.get_object(checked)["check_recipe_refs"][0]
+    [evidence], [edge] = ([ref for ref in refs(source) if not is_blob(source, ref)
+                           and source.get_object(ref)["schema"] == f"popperpad/{kind}/v1"] for kind in ("evidence", "edge"))
+    ref = Market(source).open(bounty(checked, recipe_ref), SPONSOR, now=1).history.book.bounty_ref
+    for name, submitted in (("before", False), ("after", True)):
+        if submitted:
+            Market(source).post(ref, {**submit("s1", evidence=evidence), "recipe_ref": recipe_ref}, ALICE, now=5)
+        made = run(capsys, source, "bundle", "export", ref, "--out", tmp_path / name)
+        sent = load_bundle_dir(tmp_path / name).manifest
+        assert checked in sent.object_refs and (evidence in sent.object_refs) is submitted
+        assert (made["evidence_left_out"], edge in sent.object_refs) == ([edge], False)
+    made = run(capsys, source, "bundle", "export", ref, checked, "--out", tmp_path / "both")
+    assert made["evidence_left_out"] == [] and edge in load_bundle_dir(tmp_path / "both").manifest.object_refs
+
+
+def test_only_the_bounties_that_are_needed_are_replayed(pads, tmp_path, capsys, monkeypatch):
+    source, target = pads
+    checked = refuted_claim(source, "wanted")
+    recipe_ref = source.get_object(checked)["check_recipe_refs"][0]
+    first, second = (Market(source).open(bounty(checked, recipe_ref, bounty_id=name), SPONSOR, now=1).history.book.bounty_ref
+                     for name in ("one", "two"))
+    replayed = []
+    replay = market_book.replay_bounty
+    monkeypatch.setattr(market_book, "replay_bounty", lambda ref, *rest: replayed.append(ref) or replay(ref, *rest))
+    for name, wanted, expected in (("a", checked, []), ("b", first, [first]), ("c", second, [second])):
+        made = run(capsys, source, "bundle", "export", wanted, "--out", tmp_path / name)
+        assert replayed == expected
+        replayed.clear()
+        run(capsys, target, "bundle", "import", tmp_path / name, "--root", made["bundle_root"])
+        assert replayed == expected
+        replayed.clear()
+
+
+def test_an_object_that_this_version_refuses_blocks_nothing_else(pads, tmp_path, capsys, monkeypatch):
+    """Another version can have stored a bounty or an event that this one does not accept."""
+
+    source, target = pads
+    checked = refuted_claim(source, "wanted")
+    recipe_ref = source.get_object(checked)["check_recipe_refs"][0]
+    opened = Market(source).open(bounty(checked, recipe_ref), SPONSOR, now=1).history.book
+    refused = []
+    with monkeypatch.context() as older:
+        older.setattr("popperpad.pad.validate_object", lambda value: None)
+        for raw in ({**bounty(checked, recipe_ref), "asset": "x" * 257}, signed(opened, submit("s" * 257), ALICE, 5)):
+            refused += source.commit_prevalidated_values(objects=((canonical_json_bytes(raw), raw["schema"]),)).object_refs
+    Market(source).post(opened.bounty_ref, {"kind": "cancel"}, SPONSOR, now=6)
+
+    shown = run(capsys, source, "market", "show")
+    assert [each["bounty_ref"] for each in shown["bounties"]] == [opened.bounty_ref]
+    assert set(shown["unreadable"]) == set(refused) and all("at most 256" in why for why in shown["unreadable"].values())
+    for name, wanted in (("one", [opened.bounty_ref]), ("all", ["--all"])):
+        made = run(capsys, source, "bundle", "export", *wanted, "--out", tmp_path / name)
+        assert not set(refused) & set(load_bundle_dir(tmp_path / name).manifest.object_refs)
+        assert made["events_left_out"] == ([] if name == "one" else sorted(refused))
+        assert run(capsys, target, "bundle", "import", tmp_path / name, "--root", made["bundle_root"])["ok"]
+    for ref in refused:
+        assert "at most 256" in run(capsys, source, "bundle", "export", ref, "--out", tmp_path / "x")["error"]
+    assert "at most 256" in run(capsys, source, "market", "show", refused[0])["error"]
 
 
 def test_an_older_fault_in_the_pad_does_not_hide_an_import(pads, tmp_path, capsys):
@@ -277,8 +352,13 @@ def test_an_imported_event_counts_once_a_slow_clock_has_caught_up(pads, tmp_path
 def test_checking_a_bundle_needs_no_pad(pads, tmp_path, capsys):
     made = run(capsys, pads[0], "bundle", "export", refuted_claim(pads[0], "one"), "--out", tmp_path / "out")
     nowhere = PopperPad(root=tmp_path / "nowhere")
-    assert run(capsys, nowhere, "bundle", "verify", tmp_path / "out")["bundle_root"] == made["bundle_root"]
+    checked = run(capsys, nowhere, "bundle", "verify", tmp_path / "out")
+    assert checked["bundle_root"] == made["bundle_root"]
     assert not nowhere.root.exists()
+    assert checked["checks"][-1] == {"name": "signatures", "status": "skip", "detail": "none"}
+    (tmp_path / "out" / "README").write_text("not in the manifest")
+    refused = run(capsys, nowhere, "bundle", "verify", tmp_path / "out")
+    assert not refused["ok"] and "not part of the bundle: README" in refused["checks"][-1]["detail"]
 
 
 def test_a_signed_bundle_is_accepted_only_from_a_trusted_key(pads, key, tmp_path, capsys):
@@ -322,6 +402,50 @@ def test_a_bundle_names_the_one_it_follows(pads, tmp_path, capsys):
     manifests = [load_bundle_dir(tmp_path / name).manifest for name in "12"]
     assert [m.previous_bundle_refs for m in manifests] == [(), (first["bundle_root"],)]
     assert [m.bundle_id for m in manifests] == ["first", "popperpad-export"]
+
+
+def test_an_event_of_a_bounty_that_is_not_here_does_not_count(pads, tmp_path, capsys):
+    source, target = pads
+    checked = refuted_claim(source, "wanted")
+    recipe_ref = source.get_object(checked)["check_recipe_refs"][0]
+    opened = Market(source).open(bounty(checked, recipe_ref), SPONSOR, now=1)
+    alone = PopperPad(root=tmp_path / "alone")
+    alone.init()
+    alone.put_object(source.get_object(opened.event_ref))
+    assert whole_pad(alone) == ((), (), (opened.event_ref,), ())
+    made = run(capsys, alone, "bundle", "export", opened.event_ref, "--out", tmp_path / "out")
+    done = run(capsys, target, "bundle", "import", tmp_path / "out", "--root", made["bundle_root"])
+    assert done["events_that_do_not_count"] == [opened.event_ref]
+
+
+def test_an_export_stops_reading_once_it_is_too_large(pads, monkeypatch):
+    source = pads[0]
+    sizes = [100, 101, 102]
+    blobs = [source.put_blob(b"x" * size, media_type="text/plain").obj_ref for size in sizes]
+    ref = source.put_object(claim("x")).obj_ref
+    total = sum(sizes) + len(canonical_json_bytes(source.get_object(ref)))
+    read = []
+    get_blob = source.get_blob
+    monkeypatch.setattr(source, "get_blob", lambda blob: read.append(blob) or get_blob(blob))
+    for limit, blobs_read in ((total, 3), (total - 1, 3), (total - 1 - 102, 2)):
+        read.clear()
+        monkeypatch.setattr("popperpad.adapters.flow.MAX_TOTAL_PAYLOAD_BYTES", limit)
+        allowed = contextlib.nullcontext() if limit == total else pytest.raises(ValidationError, match="total byte limit")
+        with allowed:
+            gather_from_pad(source, object_refs=[ref], blob_refs=blobs, entry_refs=[ref], bundle_id="x")
+        assert len(read) == blobs_read
+
+
+def test_only_a_pad_that_exists_is_exported(pads, tmp_path, capsys):
+    """A mistyped --pad must not look like an empty one."""
+
+    absent = PopperPad(root=tmp_path / "absent")
+    for command in (["bundle", "export", "--all", "--out", tmp_path / "out"], ["market", "show"]):
+        assert "there is no pad at" in run(capsys, absent, *command)["error"]
+    assert not absent.root.exists() and not (tmp_path / "out").exists()
+    (tmp_path / "file").write_text("")
+    assert cli.main(["--pad", str(tmp_path / "file"), "init"]) == 1
+    assert "cannot open the pad" in capsys.readouterr().err
 
 
 def test_an_export_that_fails_leaves_nothing_behind(pads, tmp_path, capsys, monkeypatch):
@@ -379,6 +503,26 @@ def test_a_bundle_travels_through_ipfs(pads, key, node, tmp_path, capsys):  # no
     assert "not found" in ipfs(target, "import", receipt, "--trust-key", key.public_bytes.hex())["error"]
 
 
+def test_a_file_that_the_node_adds_is_noticed(pads, node, tmp_path, capsys):  # noqa: F811
+    source = pads[0]
+    run(capsys, source, "bundle", "export", source.put_object(claim("x")).obj_ref, "--out", tmp_path / "out")
+    ipfs = ["adapter", "ipfs", "--api", node.api]
+    receipt = tmp_path / "r.json"
+    made = run(capsys, source, *ipfs[:2], "publish", tmp_path / "out", "--receipt", receipt, *ipfs[2:])
+    node.directories[made["cid"]]["RUN_ME.sh"] = b"echo"
+    refused = run(capsys, source, *ipfs[:2], "verify", receipt, *ipfs[2:])
+    assert not refused["ok"] and "not part of the bundle: RUN_ME.sh" in refused["checks"][-1]["detail"]
+
+
+def test_a_node_gets_only_the_time_that_was_allowed(pads, slow_node, tmp_path, capsys):  # noqa: F811
+    api, replies = slow_node
+    replies[:] = b"HTTP/1.1 200 OK\r\n\r\n", b" "
+    (tmp_path / "r.json").write_text(json.dumps(RECEIPT))
+    result = run(capsys, pads[0], "adapter", "ipfs", "import", tmp_path / "r.json", "--root", RECEIPT["bundle_root"],
+                 "--api", api, "--timeout", "1")
+    assert "took more than 1 seconds" in result["error"]
+
+
 def test_the_node_cannot_swap_one_signed_bundle_for_another(pads, key, node, tmp_path, capsys):  # noqa: F811
     source, target = pads
     api = ["--api", node.api]
@@ -430,6 +574,23 @@ def test_a_link_in_place_of_a_file_is_never_published(pads, node, tmp_path, caps
         prepare_directory(out)
     assert not run(capsys, source, *publish, tmp_path / "linked.json")["ok"]
     assert not (tmp_path / "linked.json").exists()
+
+
+def test_a_bundle_that_was_published_is_always_named(pads, node, tmp_path, capsys, monkeypatch):  # noqa: F811
+    source = pads[0]
+    run(capsys, source, "bundle", "export", source.put_object(claim("x")).obj_ref, "--out", tmp_path / "out")
+    publish = ["adapter", "ipfs", "publish", tmp_path / "out", "--api", node.api, "--receipt"]
+    assert run(capsys, source, *publish, tmp_path / "missing" / "r.json")["error"] and not node.directories
+    node.answers["pin/add"] = 500, b'{"Message": "no room"}'
+    result = run(capsys, source, *publish, tmp_path / "r.json")
+    [cid] = node.directories
+    assert cid in result["error"] and "no room" in result["error"] and not (tmp_path / "r.json").exists()
+    del node.answers["pin/add"]
+    with monkeypatch.context() as full:
+        full.setattr(Path, "write_text", lambda *args, **kwargs: (_ for _ in ()).throw(OSError("disk full")))
+        result = run(capsys, source, *publish, tmp_path / "full.json")
+    assert cid in result["error"] and "disk full" in result["error"]
+    assert run(capsys, source, *publish, tmp_path / "r.json")["cid"] == cid
 
 
 def test_a_missing_node_is_an_error_not_a_crash(pads, tmp_path, capsys):

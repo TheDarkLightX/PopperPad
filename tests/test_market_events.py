@@ -1,6 +1,7 @@
 """Signed market events: who may do what, one replay for every order, and money that adds up."""
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import os
@@ -19,7 +20,8 @@ from popperpad.core.imports import SignatureAlgorithm, TrustedSigner, bundle_sig
 from popperpad.core.market import BountyPhase, BountyTerms, MarketPolicy
 from popperpad.core.market_events import (
     LAST_RECORDABLE_SECOND,
-    MAX_REFS,
+    MAX_ENTRIES,
+    MAX_TEXT,
     Bounty,
     MarketEvent,
     RecordedEvent,
@@ -404,15 +406,48 @@ def test_malformed_actions_are_refused_even_when_signed(action):
     assert parse_market_event(raw).code == "INVALID_EVENT"
 
 
-def test_an_event_can_name_only_so_many_refs():
+def entries_and_texts():
+    """Every list and every free text that a bounty or an event can hold."""
+
+    refs, words = [f"sha256:{n:064x}" for n in range(MAX_ENTRIES + 1)], [f"{n:03}" for n in range(MAX_ENTRIES + 1)]
+    word = "x" * (MAX_TEXT + 1)
+    for name in ("accepted_recipe_refs", "accepted_verifier_refs"):
+        yield {name: refs[1:]}, {name: refs}, None
+    yield {"slashable_findings": words[1:]}, {"slashable_findings": words}, None
+    yield {"slashable_findings": [word[1:]]}, {"slashable_findings": [word]}, None
+    for name in ("asset", "treasury_ref"):
+        yield {name: word[1:]}, {name: word}, None
+    for name in ("evidence_refs", "artifact_refs"):
+        yield {name: refs[1:]}, {name: refs}, submit("s1")
+    yield {"evidence_refs": refs[1:]}, {"evidence_refs": refs}, challenge("c1", "s1")
+    receipt = {"receipt_signature_hex": "0" * 128}
+    for action, names in (
+        (submit("s1"), ["submission_id"]), ({**verify("s1"), **receipt}, ["submission_id"]),
+        (challenge("c1", "s1"), ["challenge_id", "submission_id", "finding_kind"]),
+        ({**resolve("c1", True), **receipt}, ["challenge_id"]),
+    ):
+        for name in names:
+            yield {name: word[1:]}, {name: word}, action
+
+
+@pytest.mark.parametrize("largest, too_large, action", [*entries_and_texts()])
+def test_every_list_and_text_is_bounded(largest, too_large, action):
     """Otherwise one event could make every later read of its bounty slow."""
 
     book = open_book(ref_of(bounty()), parse_bounty(bounty()))
-    many = [f"sha256:{number:064x}" for number in range(MAX_REFS + 1)]
-    for name in ("evidence_refs", "artifact_refs"):
-        assert isinstance(parse_market_event(signed(book, {**submit("s1"), name: many[1:]}, ALICE, 5)), MarketEvent)
-        assert parse_market_event(signed(book, {**submit("s1"), name: many}, ALICE, 5)).code == "INVALID_EVENT"
-    assert parse_bounty(bounty(accepted_recipe_refs=many)).code == "INVALID_BOUNTY"
+    for change, accepted in ((largest, True), (too_large, False)):
+        raw = bounty(**change) if action is None else signed_as_is(book, {**action, **change})
+        parsed = parse_bounty(raw) if action is None else parse_market_event(raw)
+        assert isinstance(parsed, Bounty | MarketEvent) is accepted, parsed
+        assert accepted or parsed.code == ("INVALID_BOUNTY" if action is None else "INVALID_EVENT")
+        validated = pytest.raises(ValidationError) if not accepted else contextlib.nullcontext()
+        with validated:
+            validate_object(raw)
+
+
+def signed_as_is(book, action):
+    unsigned = MarketEvent(book.bounty_ref, book.head_ref, 5, freeze_json(action), ALICE.public_bytes)
+    return thaw_json(event_json(unsigned, ALICE.sign(event_signing_bytes(unsigned))))
 
 
 def test_a_stranger_cannot_make_a_reader_hash_the_whole_state(monkeypatch):
@@ -538,7 +573,7 @@ def test_a_pad_records_a_bounty_and_every_later_reader_sees_it(pad, stored):
     last = market.post(ref, verify("s1", False), JUDGE, now=6)
     assert last.failure_code == "VERIFIER_REJECTED"
     assert Market(PopperPad(root=pad.root)).history(ref) == last.history
-    assert market.histories() == {ref: last.history}
+    assert [*market.recorded().bounties] == [ref]
     assert pad.doctor(strict=True).ok
 
 
@@ -589,15 +624,15 @@ def test_a_refused_post_records_nothing(pad, stored):
 def test_two_writers_cannot_both_extend_the_same_event(pad, stored, monkeypatch):
     market = Market(pad)
     ref = market.open(bounty(stored["claim"], stored["recipe"]), SPONSOR, now=1).history.book.bounty_ref
-    read_log = Market._recorded
+    read_log = Market.recorded
 
     def read_then_lose_the_race(self):
         recorded = read_log(self)
-        monkeypatch.setattr(Market, "_recorded", read_log)
+        monkeypatch.setattr(Market, "recorded", read_log)
         Market(PopperPad(root=pad.root)).post(ref, pad_submit(stored, "bob"), BOB, now=5)
         return recorded
 
-    monkeypatch.setattr(Market, "_recorded", read_then_lose_the_race)
+    monkeypatch.setattr(Market, "recorded", read_then_lose_the_race)
     with pytest.raises(ValidationError, match="commit conflict"):
         market.post(ref, pad_submit(stored, "alice"), ALICE, now=5)
     assert [s.submission_id for s in market.history(ref).book.state.submissions] == ["bob"]
@@ -686,7 +721,7 @@ def test_a_damaged_event_is_named(pad, stored):
         market.history(ref)
     path.unlink()
     with pytest.raises(ValidationError, match=posted.event_ref):
-        market.histories()
+        market.recorded()
 
 
 def test_a_log_edited_by_hand_is_not_read(pad, stored):
@@ -745,6 +780,28 @@ def test_only_an_ed25519_key_can_be_loaded(tmp_path):
         SigningKey.load(tmp_path / "key.pem")
 
 
+def test_show_says_what_became_of_every_event(pad, stored, capsys):
+    market = Market(pad)
+    terms = bounty(stored["claim"], stored["recipe"], minimum_challenge_deposit_atoms=0)
+    book = market.open(terms, SPONSOR, now=1).history.book
+    early, cheap = signed(book, pad_submit(stored, "s1"), ALICE, 5), signed(book, pad_submit(stored, "s2", bond=1), BOB, 5)
+    pad.commit_values(objects=(early, cheap), created_at="1970-01-01T00:00:04Z")
+    pad.commit_values(objects=(early,), created_at="1970-01-01T00:00:06Z")
+    rival = signed(book, pad_submit(stored, "s3"), BOB, 5)
+    later = market.history(book.bounty_ref).book
+    raw, decision = step(later, pad_submit(stored, "s4"), BOB, 7)
+    orphan = signed(decision.next_state, pad_submit(stored, "s5"), BOB, 8)
+    for clock in ("09", "10"):
+        pad.commit_values(objects=(rival, orphan), created_at=f"1970-01-01T00:00:{clock}Z")
+    code, result = run(capsys, pad, "show")
+    [shown] = result["bounties"]
+    assert (code, shown["events"][1:]) == (0, [ref_of(early)])
+    assert {refused["event_ref"] for refused in shown["refused_events"]} == {ref_of(cheap)}
+    assert shown["untried_events"] == [ref_of(rival), ref_of(orphan)]
+    # What it prints is what the rules ask for: a deposit of nothing is refused.
+    assert shown["minimum_challenge_deposit_atoms"] == 1
+
+
 def run(capsys, pad, *args):
     code = cli.main(["--pad", str(pad.root), "market", *args])
     return code, json.loads(capsys.readouterr().out)
@@ -758,6 +815,7 @@ def test_a_file_that_holds_no_terms_is_an_error_not_a_crash(pad, tmp_path, capsy
     (tmp_path / "bounty.json").write_bytes(text)
     code, result = run(capsys, pad, "open", "--key", str(tmp_path / "key"), "--bounty", str(tmp_path / "bounty.json"))
     assert (code, result["ok"]) == (1, False)
+    assert ("is not JSON" in result["error"]) is (text not in (b"[1]", b"NaN"))
 
 
 def test_a_key_can_be_made_without_making_a_pad(tmp_path, capsys):
@@ -792,6 +850,13 @@ def test_show_prints_the_amounts_that_are_enforced(pad, stored, capsys):
     assert [c["judge_by_epoch_s"] for c in shown["challenges"]] == [DEADLINE + WINDOW, DEADLINE + WINDOW - 5 + RESOLUTION]
 
 
+def test_a_missing_file_is_an_error_not_a_crash(pad, tmp_path, capsys):
+    SigningKey.create(tmp_path / "key")
+    for key, terms in (("absent", "key"), ("key", "absent"), (".", "key"), ("key", ".")):
+        code, result = run(capsys, pad, "open", "--key", str(tmp_path / key), "--bounty", str(tmp_path / terms))
+        assert (code, result["ok"]) == (1, False) and result["error"]
+
+
 def test_a_bounty_from_the_command_line(pad, stored, tmp_path, capsys, monkeypatch):
     keys = {}
     for name in ("sponsor", "alice", "judge"):
@@ -824,5 +889,6 @@ def test_a_bounty_from_the_command_line(pad, stored, tmp_path, capsys, monkeypat
     code, settled = act("settle", "alice", ref)
     assert (code, settled["bounty"]["phase"], settled["bounty"]["locked_atoms"]) == (0, "settled", 0)
     assert settled["bounty"]["net_atoms"] == {keys["sponsor"]: -1020, keys["alice"]: 1000, "protocol:treasury": 20}
-    assert run(capsys, pad, "show") == run(capsys, pad, "show", ref) == (0, {"ok": True, "bounties": [settled["bounty"]]})
+    shown = {"ok": True, "bounties": [{**settled["bounty"], "untried_events": []}], "unreadable": {}}
+    assert run(capsys, pad, "show") == run(capsys, pad, "show", ref) == (0, shown)
     assert run(capsys, pad, "show", "sha256:" + "0" * 64)[0] == 1

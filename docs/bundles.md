@@ -14,9 +14,13 @@ popperpad bundle import --pad ./theirs --trust-key <public_key_hex> ./out
 `export` takes the objects you name and everything a reader needs to check them:
 
 - whatever they refer to, directly or through other objects;
-- for a claim, the evidence for and against it;
+- for a claim you name, the evidence for and against it;
 - for a bounty, the events that count. An empty pad that imports the bundle then has
   the same history of that bounty.
+
+Exporting a bounty does not send what you know about its claim. The output lists that as
+`evidence_left_out`. Evidence that an event names does travel, because it was handed in.
+Name the claim as well to send the rest.
 
 `--all` exports the whole pad instead, except market events that do not count. The
 output lists those as `events_left_out`. Name one to include it anyway. A bundle has no
@@ -25,8 +29,12 @@ order, so in the copy such an event could win over the one that counted in your 
 Look at what you export before you share it: evidence can hold the output of commands
 you ran.
 
-The command prints the `bundle_root`, a hash that fixes every byte of the bundle. It
-writes a complete, checked directory or none.
+The command prints the `bundle_root`, a hash that fixes the manifest, every object and
+every blob. It writes a complete, checked directory or none. If it is killed, a hidden
+folder with a name like `.out.x1y2z3` can stay behind.
+
+`verify` checks a directory against its own manifest. That says nothing about who made
+it, and signatures are only counted: `import` checks them against the keys you trust.
 
 ## What you have to trust
 
@@ -38,6 +46,9 @@ A bundle can say anything, so an import needs something from outside it:
 
 You can give both. Every signature on a signed bundle must come from a key you name,
 even when you also give its root.
+
+Importing runs nothing. `popperpad prove` and `popperpad refute` on an imported claim
+do: they run the commands its author wrote. Read the claim's recipes first.
 
 Importing does not make a claim true. Imported evidence is kept apart until you
 trust the verifier that produced it, so `popperpad status` does not count it. Market
@@ -65,13 +76,17 @@ it gives full control of the node.
 - `publish` refuses a directory with any file that is not part of the bundle.
 - What a node returns is checked: the bundle must have the root its receipt names,
   and its size is bounded.
+- `publish` believes the content id that the node reports. `verify` fetches the bundle
+  back and checks it.
+- Each request to the node may take ten minutes. `--timeout` changes that, in seconds.
 - `verify` asks your node whether the bundle is pinned there. It cannot tell you
   whether anyone else keeps a copy.
 
 ## Limits
 
-- A manifest can hold about 14,000 refs (1 MiB). A blob can have 64 MiB, and a
-  bundle 256 MiB in all. A larger export fails and leaves nothing behind.
+- A manifest can hold about 14,000 refs (1 MiB). An object that you name counts twice,
+  and `--all` names every object, so it ends at about 7,000 of them. A blob can have
+  64 MiB, and a bundle 256 MiB in all. A larger export fails and leaves nothing behind.
 - Text that looks exactly like the ref of an object in your pad counts as a
   reference to it, wherever it stands.
 - A blob's media type is not in a bundle. After an import it is

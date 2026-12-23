@@ -73,7 +73,8 @@
             },
             "submission_id": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "maxLength": 256
             },
             "recipe_ref": {
               "type": "string",
@@ -90,7 +91,7 @@
                 "pattern": "^sha256:[0-9a-f]{64}$"
               },
               "uniqueItems": true,
-              "maxItems": 256
+              "maxItems": 64
             },
             "artifact_refs": {
               "type": "array",
@@ -99,7 +100,7 @@
                 "pattern": "^sha256:[0-9a-f]{64}$"
               },
               "uniqueItems": true,
-              "maxItems": 256
+              "maxItems": 64
             },
             "bond_atoms": {
               "type": "integer",
@@ -123,7 +124,8 @@
             },
             "submission_id": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "maxLength": 256
             },
             "accepted": {
               "type": "boolean"
@@ -151,15 +153,18 @@
             },
             "challenge_id": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "maxLength": 256
             },
             "submission_id": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "maxLength": 256
             },
             "finding_kind": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "maxLength": 256
             },
             "evidence_refs": {
               "type": "array",
@@ -168,7 +173,7 @@
                 "pattern": "^sha256:[0-9a-f]{64}$"
               },
               "uniqueItems": true,
-              "maxItems": 256
+              "maxItems": 64
             },
             "deposit_atoms": {
               "type": "integer",
@@ -192,7 +197,8 @@
             },
             "challenge_id": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "maxLength": 256
             },
             "upheld": {
               "type": "boolean"

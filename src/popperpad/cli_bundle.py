@@ -7,6 +7,7 @@ import shutil
 import sys
 from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
 
 from .keys import SigningKey
@@ -48,6 +49,9 @@ def configure_adapter(p: argparse.ArgumentParser) -> None:
         parser.add_argument("receipt", help="Receipt written by publish")
     for parser in (publish, verify, importing):
         parser.add_argument("--api", default="http://127.0.0.1:5001", help="The node's RPC address")
+        parser.add_argument(
+            "--timeout", type=int, default=600, help="Seconds each request to the node may take (default: 600)"
+        )
 
 
 def _command(sub: Any, name: str, help_: str) -> argparse.ArgumentParser:
@@ -85,42 +89,39 @@ def _finish(run: Any, pad: PopperPad, ns: argparse.Namespace) -> int:
 
 
 def _export(pad: PopperPad, ns: argparse.Namespace) -> dict[str, Any]:
-    from .adapters import bundle_root, export_bundle, gather_from_pad, related_refs, sign_bundle, verify_bundle
+    from .adapters import (
+        bundle_root, export_bundle, gather_from_pad, related_refs, sign_bundle, verify_bundle, whole_pad,
+    )
 
     require(bool(ns.refs) != ns.all, "name the objects to export, or use --all")
     out = Path(ns.out)
     require(not out.exists(), f"{out} already exists")
-    left_out = set(Market(pad).uncounted_events())
-    if ns.all:
-        records = list(pad.log.iter_records())
-        roots = {str(record["obj_ref"]) for record in records if record.get("op") == "add_object"} - left_out
-        blobs = {str(record["blob_ref"]) for record in records if record.get("op") == "add_blob"} - roots
-        object_refs, blob_refs = tuple(sorted(roots)), tuple(sorted(blobs))
-    else:
-        roots = set(ns.refs)
-        object_refs, blob_refs = related_refs(pad, roots)
+    require(pad.log.path.exists(), f"there is no pad at {pad.root}")
+    chosen = whole_pad(pad) if ns.all else related_refs(pad, ns.refs)
     bundle, objects, blob_bytes = gather_from_pad(
-        pad, object_refs=object_refs, blob_refs=blob_refs, entry_refs=roots, bundle_id=ns.id,
-        previous_bundle_refs=ns.previous,
+        pad, object_refs=chosen.object_refs, blob_refs=chosen.blob_refs, entry_refs=ns.refs or chosen.object_refs,
+        bundle_id=ns.id, previous_bundle_refs=ns.previous,
     )
     created_at = utc_now_iso()
     if ns.key is not None:
         bundle = sign_bundle(bundle, SigningKey.load(Path(ns.key)), created_at=created_at)
-    try:
-        manifest = export_bundle(bundle, out, objects=objects, blobs=blob_bytes, created_at=created_at)
-        checked = verify_bundle(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # The directory gets its name once it is complete, so one that has the name is.
+    with TemporaryDirectory(prefix=f".{out.name}.", dir=out.parent) as folder:
+        built = Path(folder) / "bundle"
+        manifest = export_bundle(bundle, built, objects=objects, blobs=blob_bytes, created_at=created_at)
+        checked = verify_bundle(built)
         require(checked.ok, "; ".join(check.detail for check in checked.checks if check.status == "fail"))
-    except BaseException:
-        shutil.rmtree(out, ignore_errors=True)
-        raise
+        built.rename(out)
     return {
         "ok": True,
         "bundle_root": bundle_root(manifest),
         "dir": str(out.resolve()),
-        "objects": len(object_refs),
-        "blobs": len(blob_refs),
+        "objects": len(chosen.object_refs),
+        "blobs": len(chosen.blob_refs),
         "signed": ns.key is not None,
-        "events_left_out": sorted(left_out.difference(object_refs)),
+        "events_left_out": list(chosen.events_left_out),
+        "evidence_left_out": list(chosen.evidence_left_out),
     }
 
 
@@ -140,15 +141,25 @@ def _ipfs_publish(_pad: PopperPad, ns: argparse.Namespace) -> dict[str, Any]:
     receipt_path = Path(ns.receipt)
     require(not receipt_path.exists(), f"{receipt_path} already exists")
     directory = Path(ns.dir)
-    receipt = IpfsStorageAdapter().publish(prepare_directory(directory), directory, config={"api": ns.api})
-    receipt_path.write_text(json.dumps(receipt.as_dict(), sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    prepared = prepare_directory(directory)
+    receipt_path.touch(exist_ok=False)  # What is published cannot be taken back, so find out first.
+    try:
+        receipt = IpfsStorageAdapter().publish(prepared, directory, config=_node(ns))
+    except BaseException:
+        receipt_path.unlink()
+        raise
+    written = json.dumps(receipt.as_dict(), sort_keys=True, indent=2) + "\n"
+    try:
+        receipt_path.write_text(written, encoding="utf-8")
+    except OSError as exc:
+        raise RuntimeError(f"the bundle is published, but its receipt could not be written ({exc}): {written}") from exc
     return {"ok": True, "receipt": str(receipt_path.resolve()), "cid": receipt.content_id, "bundle_root": receipt.bundle_root}
 
 
 def _ipfs_verify(_pad: PopperPad, ns: argparse.Namespace) -> dict[str, Any]:
     from .adapters import IpfsStorageAdapter
 
-    return _report(IpfsStorageAdapter().verify(_receipt(ns), config={"api": ns.api}))
+    return _report(IpfsStorageAdapter().verify(_receipt(ns), config=_node(ns)))
 
 
 def _ipfs_import(pad: PopperPad, ns: argparse.Namespace) -> dict[str, Any]:
@@ -158,11 +169,15 @@ def _ipfs_import(pad: PopperPad, ns: argparse.Namespace) -> dict[str, Any]:
     receipt = _receipt(ns)
     require(ns.root in (None, receipt.bundle_root), "the receipt is for another bundle than --root")
     policy = replace(policy, require_bundle_root_match=True, expected_bundle_root=receipt.bundle_root)
-    directory = IpfsStorageAdapter().retrieve(receipt, config={"api": ns.api})
+    directory = IpfsStorageAdapter().retrieve(receipt, config=_node(ns))
     try:
         return _import_directory(pad, directory, policy)
     finally:
         shutil.rmtree(directory.parent, ignore_errors=True)
+
+
+def _node(ns: argparse.Namespace) -> dict[str, Any]:
+    return {"api": ns.api, "timeout": ns.timeout}
 
 
 def _receipt(ns: argparse.Namespace) -> Any:
@@ -201,7 +216,8 @@ def _import_directory(pad: PopperPad, directory: Path, policy: TrustPolicy) -> d
 
     imported = import_bundle(directory, pad, policy)
     try:
-        uncounted = sorted(set(Market(pad).uncounted_events()).intersection(imported.imported_object_refs))
+        market = Market(pad).recorded()
+        uncounted = [ref for ref in imported.imported_object_refs if not market.counts(ref)]
     except ValidationError as exc:  # The import is done, so an older fault in the pad must not hide that.
         uncounted = [str(exc)]
     return {
