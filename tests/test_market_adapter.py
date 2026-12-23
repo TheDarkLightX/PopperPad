@@ -740,6 +740,15 @@ def test_malformed_bound_profile_returns_invalid_input(profile) -> None:
 # Time class enforcement.
 # ---------------------------------------------------------------------------
 
+def test_profile_times_must_name_one_class_each(profile) -> None:
+    semantic = profile.semantic_profile
+    times = dict(semantic["time_representatives"].items())
+    first, second = sorted(times)[:2]
+    times[second] = times[first]
+    with pytest.raises(ValueError, match="must be distinct"):
+        parse_market_profile(semantic.updated(time_representatives=freeze_json(times)))
+
+
 def test_time_class_mismatch_returns_invalid_input(binding) -> None:
     initial = initial_abstract_state()
     req = _make_request(binding, initial.as_json(),

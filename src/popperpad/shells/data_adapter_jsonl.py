@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sys
 from typing import BinaryIO
 
@@ -44,6 +45,8 @@ from ..refinement.profiles.market_single_slot_v1 import load_profile, load_bindi
 
 
 MAX_REQUEST_BYTES = 1_048_576
+MAX_REQUEST_DEPTH = 64
+_BRACKETS_QUOTES_AND_ESCAPES = re.compile(r'\\.|["\[\]{}]', re.DOTALL)
 _REQUEST_FIELDS = frozenset(
     {
         "schema",
@@ -101,11 +104,37 @@ def _reject_duplicate_pairs(pairs: list[tuple[str, object]]) -> dict[str, object
     return result
 
 
+def _nested_too_deeply(text: str) -> bool:
+    """Whether more than MAX_REQUEST_DEPTH arrays and objects are open at once.
+
+    Checked on the text before parsing, so the answer never depends on how deep
+    the parser or the interpreter can go.
+    """
+
+    if text.count("[") + text.count("{") <= MAX_REQUEST_DEPTH:
+        return False
+    depth = 0
+    quoted = False
+    for token in _BRACKETS_QUOTES_AND_ESCAPES.findall(text):
+        if token == '"':
+            quoted = not quoted
+        elif quoted or len(token) == 2:
+            continue
+        elif token in "[{":
+            depth += 1
+            if depth > MAX_REQUEST_DEPTH:
+                return True
+        else:
+            depth -= 1
+    return False
+
+
 def parse_canonical_json(data: bytes) -> object:
     """Parse bytes as strict canonical JSON.
 
     Rejects:
     - Non-UTF-8 bytes
+    - More than MAX_REQUEST_DEPTH nested arrays and objects
     - Trailing content after the JSON value
     - Duplicate object keys (detected at parse time via object_pairs_hook)
     - Non-canonical byte encodings (received bytes must equal canonical
@@ -124,6 +153,11 @@ def parse_canonical_json(data: bytes) -> object:
         raise StrictJSONParseError(
             InvalidInputCode.NON_CANONICAL_JSON,
             "empty input",
+        )
+    if _nested_too_deeply(text):
+        raise StrictJSONParseError(
+            InvalidInputCode.NON_CANONICAL_JSON,
+            f"nested more than {MAX_REQUEST_DEPTH} levels deep",
         )
     decoder = json.JSONDecoder(
         object_pairs_hook=_reject_duplicate_pairs,

@@ -137,6 +137,9 @@ def parse_market_profile(semantic: FrozenDict[JsonValue]) -> SingleSlotMarketPro
     policy = _parse_policy(semantic)
     identities = _get_dict(semantic, "identities")
     time_reps_raw = _get_dict(semantic, "time_representatives")
+    moments = tuple(time_reps_raw.values())
+    if len(set(moments)) != len(moments):
+        raise ValueError("time_representatives must be distinct, so a time names one class")
     command_ids_raw = _get_dict(semantic, "command_ids")
     bounds = _get_dict(semantic, "bounds")
     return SingleSlotMarketProfileData(

@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from popperpad.shells.data_adapter_jsonl import (
+    MAX_REQUEST_DEPTH,
     MAX_REQUEST_BYTES,
     StrictJSONParseError,
     parse_canonical_json,
@@ -137,6 +138,21 @@ def test_parse_rejects_float_and_non_finite_json_with_typed_error(value: bytes) 
     with pytest.raises(StrictJSONParseError) as exc_info:
         parse_canonical_json(value)
     assert exc_info.value.code.value == "float_not_allowed"
+
+
+def test_parse_accepts_nesting_up_to_the_limit_and_ignores_brackets_in_text() -> None:
+    assert parse_canonical_json(b"[" * MAX_REQUEST_DEPTH + b"]" * MAX_REQUEST_DEPTH)
+    text = '["' + "[{" * 500 + '\\"' + "[" * 500 + '",' + ",".join(["[]"] * 100) + "]"
+    assert len(parse_canonical_json(text.encode())) == 101
+
+
+@pytest.mark.parametrize("depth", [MAX_REQUEST_DEPTH + 1, 600, 5_000, 200_000])
+@pytest.mark.parametrize(("opening", "closing"), [(b"[", b"]"), (b'{"a":', b"}")])
+def test_deeply_nested_request_is_one_typed_failure(profile, binding, depth: int, opening: bytes, closing: bytes) -> None:
+    line = (opening * depth + b"1" + closing * depth)[: 1_048_576]
+    response = json.loads(process_line(line, profile, binding))
+    assert response["reason_code"] == "non_canonical_json"
+    assert response["reason_details"]["detail"] == "nested more than 64 levels deep"
 
 
 def test_parse_accepts_canonical_json() -> None:
