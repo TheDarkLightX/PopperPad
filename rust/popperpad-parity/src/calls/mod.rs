@@ -15,6 +15,7 @@ mod log;
 mod market;
 mod mechanism;
 mod outbox;
+mod pad;
 mod recipe;
 mod robust_prefix;
 mod session;
@@ -43,6 +44,7 @@ pub fn run(name: &str, arguments: &[Json]) -> Answer {
         "market" => market::run(call, arguments),
         "mechanism" => mechanism::run(call, arguments),
         "outbox" => outbox::run(call, arguments),
+        "pad" => pad::run(call, arguments),
         "recipe" => recipe::run(call, arguments),
         "robust_prefix" => robust_prefix::run(call, arguments),
         "strict_json" => strict_json::run(call, arguments),

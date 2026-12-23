@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["popperpad-core", "popperpad-parity"]
+members = ["popperpad", "popperpad-core", "popperpad-parity"]
 
 [workspace.package]
 version = "0.1.0"

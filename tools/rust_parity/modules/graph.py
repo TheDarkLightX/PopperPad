@@ -42,7 +42,7 @@ def _evidence(records) -> tuple[EvidenceRecord, ...]:
     )
 
 
-def _provenance(result: ProvenanceResult) -> dict[str, Any]:
+def shown_provenance(result: ProvenanceResult) -> dict[str, Any]:
     shown = plain(result) | {"smallest_change": result.smallest_change}
     for side in (result.supports, result.refutes):
         # Derivations with one edge and one evidence record come out of a set. Only edges that share a ref have such.
@@ -90,11 +90,11 @@ def _over_objects(derive):
 
 CALLS = {
     "status": lambda *snapshot: plain(derive_status(_status_snapshot(*snapshot))),
-    "provenance": lambda *snapshot: _provenance(derive_provenance(_status_snapshot(*snapshot))),
+    "provenance": lambda *snapshot: shown_provenance(derive_provenance(_status_snapshot(*snapshot))),
     "paths": _paths,
     "object_snapshot": lambda *given: plain(_over_objects(objects_graph.status_snapshot)(*given)),
     "object_status": lambda *given: plain(_over_objects(objects_graph.compute_status)(*given)),
-    "object_provenance": lambda *given: _provenance(_over_objects(objects_graph.compute_provenance)(*given)),
+    "object_provenance": lambda *given: shown_provenance(_over_objects(objects_graph.compute_provenance)(*given)),
     "object_paths": _object_paths,
     "objects_by_schema": lambda records, objects, schema: plain(
         list(objects_graph.iter_objects_by_schema(records, objects.get, schema))

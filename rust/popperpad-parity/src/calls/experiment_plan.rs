@@ -45,7 +45,7 @@ fn show_check(check: &CandidateCheck) -> Json {
     }
 }
 
-fn show_plan(plan: ExperimentPlan) -> Json {
+pub fn show_plan(plan: ExperimentPlan) -> Json {
     let checks = |checks: &Vec<CandidateCheck>| checks.iter().map(show_check).collect::<Vec<_>>();
     object! {
         "worlds" => plan.worlds,

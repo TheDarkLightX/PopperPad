@@ -68,11 +68,11 @@ fn evidence(records: &Json) -> Result<Vec<EvidenceRecord>> {
     list(records).iter().map(record).collect()
 }
 
-fn show_status(result: StatusResult) -> Json {
+pub fn show_status(result: StatusResult) -> Json {
     object! {"state" => result.state, "supports" => result.supports, "refutes" => result.refutes}
 }
 
-fn show_provenance(result: ProvenanceResult) -> Json {
+pub fn show_provenance(result: ProvenanceResult) -> Json {
     let changes = result.changes.iter().map(|change| {
         object! {
             "side" => change.side,

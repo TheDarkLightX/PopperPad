@@ -1,0 +1,17 @@
+[package]
+name = "popperpad"
+description = "PopperPad's shell: files, processes and commands around the functional core"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.89"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+popperpad-core = { path = "../popperpad-core" }
+indexmap = "2"
+rustix = { version = "1", features = ["fs"] }
+tempfile = "3"
+
+[lints]
+workspace = true

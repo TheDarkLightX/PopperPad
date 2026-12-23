@@ -11,7 +11,9 @@ publish.workspace = true
 ed25519-dalek = { version = "3", default-features = false }
 hex = "0.4"
 num-bigint = "0.4"
+popperpad = { path = "../popperpad" }
 popperpad-core = { path = "../popperpad-core" }
+tempfile = "3"
 
 [lints]
 workspace = true

@@ -4,8 +4,12 @@ The Python code in `src/popperpad` is the reference. This workspace implements t
 
 - `popperpad-core`: the functional core. It has no files, clocks, processes, environment or threads, and
   `clippy.toml` refuses the types that would bring them in.
-- `popperpad-parity`: named calls that both implementations answer. Its test replays the reference's recorded answers
-  from `vectors/rust`. See `tools/rust_parity` for how they are recorded, and for comparing random calls.
+- `popperpad`: the shell around it. So far the object store, the log, the journal of acknowledgements and the pad that
+  joins them. A pad on disk belongs to neither language: both can write it at the same time.
+- `popperpad-parity`: named calls that both implementations answer. For a pad, a call is a list of steps on a new
+  folder, and an answer has a digest of every file's name, mode and content after each step. Its test
+  replays the reference's recorded answers from `vectors/rust`. See `tools/rust_parity` for how they are recorded, and
+  for comparing random calls.
 
 ## How a module is ported
 
@@ -30,8 +34,12 @@ The Python code in `src/popperpad` is the reference. This workspace implements t
   in Rust hash one that their caller made; Python raises `ValueError`.
 - `log::append` and `committed_effects` do not limit how deep a value may nest that their caller built. Tens of
   thousands of levels overflow the stack, as dropping such a value does. Python raises `RecursionError`.
-- `log::verify` and the readers of `log.rs` and `outbox.rs` take text. Python decodes a log file while it reads it, so
-  records before a byte that is not UTF-8 may come first there. An append decodes all of the file first in both.
+- `log::verify` and the readers of the core's `log.rs` and `outbox.rs` take text. The shell reports what is wrong with
+  the lines before a byte that is not UTF-8, and then that byte. Python decodes a log file while it reads it, a buffer
+  at a time, so the byte may come first there. An append decodes all of the file first in both.
+- `Pad::put_object` refuses a value that is no object. Python's `dict()` makes one of an empty list.
+- `Log::append` checks its record under the lock, so a refused record can leave a new folder and lock file behind.
+- A path that is not UTF-8 is shown in an error text with replacement characters. Python shows its bytes as escapes.
 - A `ValidatedCommitRecord` comes only from `validate_commit_record`. Python's constructor is public.
 - Error texts follow Python 3.12. The `json` module of other versions words a few of them differently.
 - `repr` shows characters that Unicode has not assigned as they are. Python escapes them, and which ones they are
