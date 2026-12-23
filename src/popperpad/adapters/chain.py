@@ -12,6 +12,7 @@ from .base import (
     StorageReceipt,
     VerificationCheck,
     VerificationReport,
+    report,
 )
 
 
@@ -157,16 +158,7 @@ class EvmAnchorAdapter(AnchorAdapter):
                 block_ref=receipt.block_ref, required=int(receipt.finality.get("value", 0))
             )
             checks.append(VerificationCheck("finality", "pass" if finalized else "fail"))
-            return _report(receipt.bundle_root, checks, fail=not (event_matches and finalized))
+            return report(receipt.bundle_root, checks)
         except Exception as e:
             checks.append(VerificationCheck("chain_lookup", "fail", str(e)))
-            return _report(receipt.bundle_root, checks, fail=True)
-
-
-def _report(target_ref: str, checks: list[VerificationCheck], *, fail: bool) -> VerificationReport:
-    return VerificationReport(
-        target_ref=target_ref,
-        status="fail" if fail else "pass",
-        checks=checks,
-        verified_at=utc_now_iso(),
-    )
+            return report(receipt.bundle_root, checks)

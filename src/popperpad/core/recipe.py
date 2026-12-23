@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Iterator, Mapping
 
 from .result import Reject
-from .values import DeeplyImmutable, FrozenDict, JsonValue, freeze_json
+from .values import DeeplyImmutable, FrozenDict, freeze_json
 
 
 @dataclass(frozen=True, slots=True)

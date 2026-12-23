@@ -4,7 +4,15 @@ from dataclasses import dataclass
 
 from ..log import utc_now_iso
 from ..refs import is_ref, require
-from .base import AdapterCapability, AnchorAdapter, AnchorReceipt, StorageReceipt, VerificationCheck, VerificationReport
+from .base import (
+    AdapterCapability,
+    AnchorAdapter,
+    AnchorReceipt,
+    StorageReceipt,
+    VerificationCheck,
+    VerificationReport,
+    report,
+)
 
 
 @dataclass(frozen=True)
@@ -120,6 +128,4 @@ class TauNetAnchorAdapter(AnchorAdapter):
 
     def verify(self, receipt: AnchorReceipt, *, config: dict) -> VerificationReport:
         check = VerificationCheck("tau_anchor_recorded", "fail", "no Tau Net lookup is available to confirm this anchor")
-        return VerificationReport(
-            target_ref=receipt.bundle_root, status="fail", checks=(check,), verified_at=utc_now_iso()
-        )
+        return report(receipt.bundle_root, [check])

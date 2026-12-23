@@ -4,11 +4,11 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from ..canonical import stable_sha256
-from ..core.imports import TrustPolicy
 from ..core.values import FrozenDict, JsonValue, freeze_json, thaw_json
+from ..log import utc_now_iso
 
 
 class CheckStatus(str, Enum):
@@ -46,6 +46,14 @@ class VerificationReport:
     @property
     def ok(self) -> bool:
         return self.status == CheckStatus.PASS.value
+
+
+def report(target_ref: str, checks: Iterable[VerificationCheck]) -> VerificationReport:
+    """A report that passes when no check failed."""
+
+    checks = tuple(checks)
+    status = "fail" if any(check.status == "fail" for check in checks) else "pass"
+    return VerificationReport(target_ref=target_ref, status=status, checks=checks, verified_at=utc_now_iso())
 
 
 @dataclass(frozen=True, slots=True)

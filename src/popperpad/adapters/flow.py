@@ -5,14 +5,14 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from ..canonical import canonical_json_bytes, sha256_bytes
-from ..core.imports import VerifiedImportProvenance, admit_bundle_import
+from ..core.imports import TrustPolicy, VerifiedImportProvenance, admit_bundle_import
 from ..core.result import Reject
 from ..core.values import thaw_json
 from ..log import utc_now_iso
 from ..pad import PopperPad
-from ..refs import ValidationError, require
+from ..refs import require
 from ..validate import validate_object
-from .base import ImportReport, PreparedBundle, TrustPolicy, VerificationCheck, VerificationReport
+from .base import ImportReport, PreparedBundle, VerificationCheck, VerificationReport, report
 from .bundle import (
     Bundle,
     LoadedBundle,
@@ -81,11 +81,9 @@ def verify_bundle(bundle_dir: Path) -> VerificationReport:
         loaded = load_bundle_dir(bundle_dir)
     except Exception as exc:
         checks = [VerificationCheck("load", "fail", f"{type(exc).__name__}: {exc}")]
-        return _report("", checks, fail=True)
+        return report("", checks)
 
-    checks = list(_verification_checks(loaded))
-    fail = any(check.status != "pass" for check in checks)
-    return _report(bundle_root(loaded.manifest), checks, fail=fail)
+    return report(bundle_root(loaded.manifest), _verification_checks(loaded))
 
 
 def _verification_checks(loaded: LoadedBundle) -> tuple[VerificationCheck, ...]:
@@ -299,14 +297,6 @@ def _loaded_root(bundle_dir: Path) -> str:
     except Exception:
         return ""
 
-
-def _report(target_ref: str, checks: list[VerificationCheck], *, fail: bool) -> VerificationReport:
-    return VerificationReport(
-        target_ref=target_ref,
-        status="fail" if fail else "pass",
-        checks=tuple(checks),
-        verified_at=utc_now_iso(),
-    )
 
 
 def loaded_target(bundle_dir: Path) -> str:

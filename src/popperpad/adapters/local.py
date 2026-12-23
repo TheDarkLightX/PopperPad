@@ -16,6 +16,7 @@ from .base import (
     StorageReceipt,
     VerificationCheck,
     VerificationReport,
+    report,
 )
 
 
@@ -62,18 +63,18 @@ class LocalStorageAdapter(StorageAdapter):
         path = Path(receipt.retrieval["value"])
         checks.append(VerificationCheck("bundle_present", "pass" if path.exists() else "fail"))
         if not path.exists():
-            return _report(receipt.bundle_root, checks, fail=True)
+            return report(receipt.bundle_root, checks)
         from .bundle import bundle_root, load_bundle_dir
 
         try:
             loaded = load_bundle_dir(path)
         except Exception as e:
             checks.append(VerificationCheck("bundle_load", "fail", str(e)))
-            return _report(receipt.bundle_root, checks, fail=True)
+            return report(receipt.bundle_root, checks)
         root_ok = bundle_root(loaded.manifest) == receipt.bundle_root
         checks.append(VerificationCheck("manifest_root", "pass" if root_ok else "fail"))
         checks.append(VerificationCheck("object_hashes", "pass"))
-        return _report(receipt.bundle_root, checks, fail=not root_ok)
+        return report(receipt.bundle_root, checks)
 
 
 class LocalAnchorAdapter(AnchorAdapter):
@@ -130,7 +131,7 @@ class LocalAnchorAdapter(AnchorAdapter):
             recorded = [r.get("anchor") for r in log.iter_raw_records() if r["record_hash"] == receipt.tx_ref]
         except Exception as e:
             checks.append(VerificationCheck("anchor_log_intact", "fail", str(e)))
-            return _report(receipt.bundle_root, checks, fail=True)
+            return report(receipt.bundle_root, checks)
         checks.append(VerificationCheck("anchor_log_intact", "pass"))
         checks.append(VerificationCheck("anchor_recorded", "pass" if recorded else "fail"))
         matches = bool(recorded) and isinstance(recorded[0], Mapping) and all(
@@ -138,13 +139,8 @@ class LocalAnchorAdapter(AnchorAdapter):
             for name in ("bundle_root", "anchor_ref", "storage_receipt_ref")
         )
         checks.append(VerificationCheck("anchor_matches_bundle", "pass" if matches else "fail"))
-        return _report(receipt.bundle_root, checks, fail=not matches)
+        return report(receipt.bundle_root, checks)
 
 
 def _anchor_log(config: Mapping[str, Any]) -> AppendOnlyLog:
     return AppendOnlyLog(path=Path(config.get("log_path", ".popperpad/anchors.jsonl")))
-
-
-def _report(target_ref: str, checks: list[VerificationCheck], *, fail: bool) -> VerificationReport:
-    status = "fail" if fail else "pass"
-    return VerificationReport(target_ref=target_ref, status=status, checks=checks, verified_at=utc_now_iso())
