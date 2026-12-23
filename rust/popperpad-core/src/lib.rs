@@ -350,13 +350,6 @@ pub fn plan_commit(input: &CommitInput) -> Result<CommitSummary, CoreError> {
     let mut effect_rows = Vec::with_capacity(input.outbox.len());
     let mut effect_ids = Vec::with_capacity(input.outbox.len());
     for (index, effect) in input.outbox.iter().enumerate() {
-        if effect.kind.is_empty() {
-            return Err(CoreError::InvalidEffect);
-        }
-        if !effect.payload.is_object() {
-            return Err(CoreError::InvalidObject);
-        }
-        canonical_object_bytes(&effect.payload)?;
         let effect_id = canonical_hash(
             "outbox-effect-id/v2",
             &json!({
