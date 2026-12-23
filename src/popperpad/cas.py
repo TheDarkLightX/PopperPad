@@ -87,11 +87,26 @@ class ContentAddressedStore:
         require(sha256_bytes(data) == ref, "CAS corruption: object hash mismatch on read")
         return data
 
+    def holds(self, ref: str, data: bytes) -> bool:
+        """True when the stored file for ``ref`` contains exactly ``data``.
+
+        For a caller that kept bytes it already verified. False gives no reason: ``get_bytes`` does.
+        """
+        try:
+            # The path of _path_for_ref as text: building Path objects takes longer than the read itself.
+            with open(f"{self.obj_dir}/{ref[7:9]}/{ref[9:]}", "rb", buffering=0) as handle:
+                return handle.read() == data
+        except OSError:
+            return False
+
     def put_json(self, obj: Any) -> CasPutResult:
         return self.put_bytes(canonical_json_bytes(obj))
 
     def get_json(self, ref: str) -> Any:
-        b = self.get_bytes(ref)
+        return self.parse_json(self.get_bytes(ref))
+
+    @staticmethod
+    def parse_json(b: bytes) -> Any:
         obj = json.loads(b.decode("utf-8"))
         require(canonical_json_bytes(obj) == b, "CAS JSON is not canonical (integrity check failed)")
         return obj
