@@ -66,7 +66,11 @@ class LocalStorageAdapter(StorageAdapter):
             return _report(receipt.bundle_root, checks, fail=True)
         from .bundle import bundle_root, load_bundle_dir
 
-        loaded = load_bundle_dir(path)
+        try:
+            loaded = load_bundle_dir(path)
+        except Exception as e:
+            checks.append(VerificationCheck("bundle_load", "fail", str(e)))
+            return _report(receipt.bundle_root, checks, fail=True)
         root_ok = bundle_root(loaded.manifest) == receipt.bundle_root
         checks.append(VerificationCheck("manifest_root", "pass" if root_ok else "fail"))
         checks.append(VerificationCheck("object_hashes", "pass"))

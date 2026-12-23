@@ -100,9 +100,13 @@ class IpfsStorageAdapter(StorageAdapter):
     def retrieve(self, receipt: StorageReceipt, *, config: Mapping[str, Any]) -> Path:
         client = self._resolve_client(config)
         tmp = Path(tempfile.mkdtemp(prefix="popperpad_ipfs_"))
-        client.get(receipt.content_id, str(tmp))
-        candidates = [p for p in tmp.iterdir() if p.is_dir()]
-        require(len(candidates) == 1, "expected exactly one retrieved bundle directory")
+        try:
+            client.get(receipt.content_id, str(tmp))
+            candidates = [p for p in tmp.iterdir() if p.is_dir()]
+            require(len(candidates) == 1, "expected exactly one retrieved bundle directory")
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
         return candidates[0]
 
     def verify(self, receipt: StorageReceipt, *, config: Mapping[str, Any]) -> VerificationReport:
@@ -112,7 +116,11 @@ class IpfsStorageAdapter(StorageAdapter):
         except Exception as e:
             checks.append(VerificationCheck("client", "fail", str(e)))
             return _report(receipt.bundle_root, checks, fail=True)
-        pinned = client.is_pinned(receipt.content_id)
+        try:
+            pinned = client.is_pinned(receipt.content_id)
+        except Exception as e:
+            checks.append(VerificationCheck("pinned", "fail", str(e)))
+            return _report(receipt.bundle_root, checks, fail=True)
         checks.append(VerificationCheck("pinned", "pass" if pinned else "fail"))
         try:
             fetched = self.retrieve(receipt, config=config)
@@ -124,6 +132,8 @@ class IpfsStorageAdapter(StorageAdapter):
         except Exception as e:
             checks.append(VerificationCheck("bundle_load", "fail", str(e)))
             return _report(receipt.bundle_root, checks, fail=True)
+        finally:
+            shutil.rmtree(fetched.parent, ignore_errors=True)
         root_ok = bundle_root(loaded.manifest) == receipt.bundle_root
         checks.append(VerificationCheck("bundle_root_matches", "pass" if root_ok else "fail"))
         checks.append(VerificationCheck("object_hashes", "pass"))

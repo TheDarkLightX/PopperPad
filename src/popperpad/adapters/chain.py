@@ -92,11 +92,12 @@ class EvmAnchorAdapter(AnchorAdapter):
     the MVP. See ``docs/blockchain-anchor-spec.md`` contract surface section.
     """
 
-    adapter_id = "evm-anchor-v1"
     kind = "anchor"
 
     def __init__(self, family: ChainFamily, client: EvmClient | None = None) -> None:
         self._family = family
+        # One adapter per chain, so a receipt names the registry entry that can verify it.
+        self.adapter_id = f"evm-anchor-{family.chain_id}"
         self._client = client
 
     @property
