@@ -8,6 +8,7 @@ from .codec import canonical_hash, canonical_json_bytes, domain_frame, sha256_by
 from .verifier import ed25519_verifier_ref, verify_ed25519_signature
 from .result import Accept, CommittedFailure, Reject
 from .values import (
+    SHA256_REF_RE,
     Amount,
     ClosedStrEnum,
     DeeplyImmutable,
@@ -19,7 +20,6 @@ from .values import (
 )
 
 
-_REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _ID_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
 
 
@@ -403,14 +403,16 @@ def apply_market_command(
     invalid = _validate_common_command(command)
     if invalid is not None:
         return invalid
-    invalid_evidence = _validate_market_evidence(evidence)
-    if invalid_evidence is not None:
-        return _reject("INVALID_EVIDENCE", "evidence", invalid_evidence)
-    invalid_binding = _validate_command_evidence_binding(
-        state, command, policy, evidence
-    )
-    if invalid_binding is not None:
-        return invalid_binding
+    receipt_refs = _authenticated_receipt_refs(evidence)
+    if isinstance(receipt_refs, str):
+        return _reject("INVALID_EVIDENCE", "evidence", receipt_refs)
+    receipt: VerifierReceipt | None = None
+    if isinstance(command, (VerifySubmission, ResolveChallenge)):
+        if command.verifier_receipt_ref in receipt_refs:
+            receipt = evidence.verifier_receipts[receipt_refs.index(command.verifier_receipt_ref)]
+            unbound = _unbound_receipt(state, command, policy, receipt)
+            if unbound is not None:
+                return unbound
     if command.command_id in state.processed_command_ids:
         return _reject("DUPLICATE_COMMAND", "command_id", command.command_id)
 
@@ -419,11 +421,11 @@ def apply_market_command(
     if isinstance(command, SubmitCandidate):
         return _submit_candidate(state, command, policy)
     if isinstance(command, VerifySubmission):
-        return _verify_submission(state, command, policy, evidence)
+        return _verify_submission(state, command, receipt)
     if isinstance(command, OpenChallenge):
         return _open_challenge(state, command, policy)
     if isinstance(command, ResolveChallenge):
-        return _resolve_challenge(state, command, policy, evidence)
+        return _resolve_challenge(state, command, policy, receipt)
     if isinstance(command, AdvanceBounty):
         return _advance_bounty(state, command, policy)
     if isinstance(command, SettleBounty):
@@ -509,9 +511,10 @@ def _submit_candidate(
 def _verify_submission(
     state: BountyState,
     command: VerifySubmission,
-    policy: MarketPolicy,
-    evidence: MarketEvidence,
+    receipt: VerifierReceipt | None,
 ) -> MarketDecision:
+    """Record a verdict. ``receipt`` is authenticated and bound to this state, policy and command."""
+
     if not (_valid_id(command.submission_id) and _valid_ref(command.verifier_ref)):
         return _reject("INVALID_COMMAND", "submission_or_verifier", "invalid")
     if not _valid_ref(command.verifier_receipt_ref):
@@ -527,15 +530,10 @@ def _verify_submission(
         return _reject("POLICY_MISMATCH", "submission_status", submission.status.value)
     if command.verifier_ref != submission.verifier_ref:
         return _reject("POLICY_MISMATCH", "verifier_ref", command.verifier_ref)
-    admitted = _admit_submission_receipt(
-        state=state,
-        command=command,
-        policy=policy,
-        evidence=evidence,
-        submission=submission,
-    )
-    if isinstance(admitted, Reject):
-        return admitted
+    if receipt is None:
+        return _reject("MISSING_EVIDENCE", "verifier_receipt_ref", command.verifier_receipt_ref)
+    if command.verifier_ref not in state.terms.accepted_verifier_refs:
+        return _reject("POLICY_MISMATCH", "verifier_ref", command.verifier_ref)
 
     next_submission = replace(
         submission,
@@ -632,8 +630,10 @@ def _resolve_challenge(
     state: BountyState,
     command: ResolveChallenge,
     policy: MarketPolicy,
-    evidence: MarketEvidence,
+    receipt: VerifierReceipt | None,
 ) -> MarketDecision:
+    """Record a verdict. ``receipt`` is authenticated and bound to this state, policy and command."""
+
     if not (_valid_id(command.challenge_id) and _valid_ref(command.verifier_ref)):
         return _reject("INVALID_COMMAND", "challenge_or_verifier", "invalid")
     if not _valid_ref(command.verifier_receipt_ref):
@@ -654,15 +654,8 @@ def _resolve_challenge(
     submission = _submission(state, challenge.submission_id)
     if submission is None:
         return _reject("UNKNOWN_ENTITY", "submission_id", challenge.submission_id)
-    admitted = _admit_challenge_receipt(
-        state=state,
-        command=command,
-        policy=policy,
-        evidence=evidence,
-        challenge=challenge,
-    )
-    if isinstance(admitted, Reject):
-        return admitted
+    if receipt is None:
+        return _reject("MISSING_EVIDENCE", "verifier_receipt_ref", command.verifier_receipt_ref)
 
     next_challenge = replace(
         challenge,
@@ -735,24 +728,26 @@ def _advance_bounty(
         return _reject("WRONG_PHASE", "phase", state.phase.value)
     if command.now_epoch_s <= _challenge_deadline(state):
         return _reject("TIME_WINDOW", "challenge_deadline", "window is still open")
-    open_challenges = tuple(
-        challenge for challenge in state.challenges if challenge.status is ChallengeStatus.OPEN
-    )
     if any(
-        command.now_epoch_s <= _resolution_deadline(state, challenge, policy)
-        for challenge in open_challenges
+        challenge.status is ChallengeStatus.OPEN
+        and command.now_epoch_s <= _resolution_deadline(state, challenge, policy)
+        for challenge in state.challenges
     ):
         return _reject("POLICY_MISMATCH", "challenges", "challenge adjudication is still open")
 
-    next_challenges = state.challenges
+    next_challenges: list[ChallengeState] = []
     effects: list[MarketEffect] = []
-    for challenge in open_challenges:
-        timed_out = replace(
-            challenge,
-            status=ChallengeStatus.REJECTED,
-            deposit_locked=Amount.zero(),
+    for challenge in state.challenges:
+        if challenge.status is not ChallengeStatus.OPEN:
+            next_challenges.append(challenge)
+            continue
+        next_challenges.append(
+            replace(
+                challenge,
+                status=ChallengeStatus.REJECTED,
+                deposit_locked=Amount.zero(),
+            )
         )
-        next_challenges = _replace_challenge(next_challenges, timed_out)
         effects.append(
             _effect(
                 "slash_challenge_deposit",
@@ -773,7 +768,7 @@ def _advance_bounty(
         next_state = replace(
             state,
             phase=BountyPhase.PAYABLE,
-            challenges=next_challenges,
+            challenges=tuple(next_challenges),
             payable_submission_ids=eligible,
             processed_command_ids=state.processed_command_ids | frozenset({command.command_id}),
         )
@@ -808,7 +803,7 @@ def _advance_bounty(
         phase=BountyPhase.EXPIRED,
         escrow_locked=Amount.zero(),
         submissions=tuple(next_submissions),
-        challenges=next_challenges,
+        challenges=tuple(next_challenges),
         processed_command_ids=state.processed_command_ids | frozenset({command.command_id}),
     )
     return _committed_failure(
@@ -831,7 +826,8 @@ def _settle_bounty(state: BountyState, command: SettleBounty) -> MarketDecision:
     if not command.payouts:
         return _reject("MISSING_EVIDENCE", "payouts", "must be non-empty")
 
-    eligible = {submission_id: _submission(state, submission_id) for submission_id in state.payable_submission_ids}
+    submissions = {submission.submission_id: submission for submission in state.submissions}
+    eligible = {submission_id: submissions[submission_id] for submission_id in state.payable_submission_ids}
     seen_submission_ids: set[str] = set()
     payout_total = 0
     for payout in command.payouts:
@@ -1013,7 +1009,9 @@ def _validate_market_policy(value: object) -> str | None:
     return None
 
 
-def _validate_market_evidence(value: object) -> str | None:
+def _authenticated_receipt_refs(value: object) -> tuple[str, ...] | str:
+    """The ref of every receipt once all signatures hold, or the reason the evidence is invalid."""
+
     if type(value) is not MarketEvidence:
         return f"expected MarketEvidence, got {type(value).__name__}"
     if type(value.verifier_receipts) is not tuple or any(
@@ -1025,21 +1023,21 @@ def _validate_market_evidence(value: object) -> str | None:
         for receipt in value.verifier_receipts
     ):
         return "verifier_receipts must contain exact VerifierReceipt values"
+    refs: list[str] = []
     try:
-        refs: list[str] = []
         for receipt in value.verifier_receipts:
-            receipt_ref = verifier_receipt_ref(receipt)
-            authentication_error = _verify_receipt_authentication(
-                receipt, receipt_ref
-            )
-            if authentication_error is not None:
-                return str(authentication_error.details["reason"])
-            refs.append(receipt_ref)
+            refs.append(verifier_receipt_ref(receipt))
+            if not verify_ed25519_signature(
+                public_key=receipt.public_key,
+                signature=receipt.signature,
+                message=verifier_statement_signing_bytes(receipt.statement),
+            ):
+                return "invalid Ed25519 signature"
     except (AttributeError, TypeError, ValueError) as exc:
         return str(exc)
     if len(set(refs)) != len(refs):
         return "verifier receipt refs must be unique"
-    return None
+    return tuple(refs)
 
 
 def _is_ref_tuple(value: object) -> bool:
@@ -1047,11 +1045,60 @@ def _is_ref_tuple(value: object) -> bool:
 
 
 def market_state_hash(state: BountyState) -> str:
-    return canonical_hash("market-state/v1", _state_json(state))
+    value = {
+        "terms": {
+            "bounty_id": state.terms.bounty_id,
+            "sponsor_ref": state.terms.sponsor_ref,
+            "claim_ref": state.terms.claim_ref,
+            "context_ref": state.terms.context_ref,
+            "reward_atoms": state.terms.reward.atoms,
+            "minimum_submission_bond_atoms": state.terms.minimum_submission_bond.atoms,
+            "deadline_epoch_s": state.terms.deadline_epoch_s,
+            "challenge_window_seconds": state.terms.challenge_window_seconds,
+            "accepted_recipe_refs": tuple(sorted(state.terms.accepted_recipe_refs)),
+            "accepted_verifier_refs": tuple(sorted(state.terms.accepted_verifier_refs)),
+        },
+        "phase": state.phase.value,
+        "escrow_locked_atoms": state.escrow_locked.atoms,
+        "submissions": tuple(
+            {
+                "submission_id": submission.submission_id,
+                "submitter_ref": submission.submitter_ref,
+                "recipe_ref": submission.recipe_ref,
+                "verifier_ref": submission.verifier_ref,
+                "evidence_refs": submission.evidence_refs,
+                "artifact_refs": submission.artifact_refs,
+                "submitted_at": submission.submitted_at,
+                "status": submission.status.value,
+                "bond_locked_atoms": submission.bond_locked.atoms,
+                "verifier_receipt_ref": submission.verifier_receipt_ref,
+            }
+            for submission in state.submissions
+        ),
+        "challenges": tuple(
+            {
+                "challenge_id": challenge.challenge_id,
+                "submission_id": challenge.submission_id,
+                "challenger_ref": challenge.challenger_ref,
+                "finding_kind": challenge.finding_kind,
+                "evidence_refs": challenge.evidence_refs,
+                "opened_at": challenge.opened_at,
+                "status": challenge.status.value,
+                "deposit_locked_atoms": challenge.deposit_locked.atoms,
+                "verifier_receipt_ref": challenge.verifier_receipt_ref,
+            }
+            for challenge in state.challenges
+        ),
+        "payable_submission_ids": state.payable_submission_ids,
+        "settlement_ref": state.settlement_ref,
+        "processed_command_ids": tuple(sorted(state.processed_command_ids)),
+    }
+    return canonical_hash("market-state/v1", value)
 
 
 def market_policy_hash(policy: MarketPolicy) -> str:
-    value = freeze_json(
+    return canonical_hash(
+        "market-policy/v1",
         {
             "version": policy.version,
             "minimum_bounty_atoms": policy.minimum_bounty.atoms,
@@ -1060,10 +1107,8 @@ def market_policy_hash(policy: MarketPolicy) -> str:
             "slashable_findings": tuple(sorted(policy.slashable_findings)),
             "treasury_ref": policy.treasury_ref,
             "challenge_resolution_seconds": policy.challenge_resolution_seconds,
-        }
+        },
     )
-    assert isinstance(value, FrozenDict)
-    return canonical_hash("market-policy/v1", value)
 
 
 def verifier_statement_json(statement: VerifierStatement) -> FrozenDict[JsonValue]:
@@ -1127,16 +1172,6 @@ def verifier_receipt_ref(receipt: VerifierReceipt) -> str:
     return sha256_bytes(canonical_json_bytes(verifier_receipt_json(receipt)))
 
 
-def _find_verifier_receipt(
-    evidence: MarketEvidence,
-    receipt_ref: str,
-) -> VerifierReceipt | None:
-    for receipt in evidence.verifier_receipts:
-        if verifier_receipt_ref(receipt) == receipt_ref:
-            return receipt
-    return None
-
-
 def submission_verifier_statement(
     state: BountyState,
     command: VerifySubmission,
@@ -1185,198 +1220,59 @@ def challenge_verifier_statement(
     )
 
 
-def _validate_command_evidence_binding(
+def _unbound_receipt(
     state: BountyState,
-    command: MarketCommand,
+    command: VerifySubmission | ResolveChallenge,
     policy: MarketPolicy,
-    evidence: MarketEvidence,
-) -> Reject | None:
-    if type(command) is VerifySubmission:
-        receipt = _find_verifier_receipt(evidence, command.verifier_receipt_ref)
-        if receipt is None:
-            return None
-        if type(receipt.statement) is not SubmissionVerifierStatement:
-            return _reject("INVALID_EVIDENCE", "verifier_receipt", "wrong statement kind")
-        statement = receipt.statement
-        expected_outcome = (
-            SubmissionVerdict.ACCEPTED
-            if command.accepted
-            else SubmissionVerdict.REJECTED
-        )
-        if (
-            statement.pre_state_hash != market_state_hash(state)
-            or statement.policy_hash != market_policy_hash(policy)
-            or statement.bounty_id != state.terms.bounty_id
-            or statement.claim_ref != state.terms.claim_ref
-            or statement.context_ref != state.terms.context_ref
-            or statement.submission_id != command.submission_id
-            or statement.outcome is not expected_outcome
-        ):
-            return _reject(
-                "INVALID_EVIDENCE",
-                "verifier_receipt",
-                "statement is not bound to the current state, policy, command, and outcome",
-            )
-        submission = _submission(state, command.submission_id)
-        if submission is not None and statement != submission_verifier_statement(
-            state, command, policy, submission
-        ):
-            return _reject(
-                "INVALID_EVIDENCE",
-                "verifier_receipt",
-                "statement is not bound to the exact submission",
-            )
-        verifier_ref = ed25519_verifier_ref(receipt.public_key)
-        if verifier_ref != command.verifier_ref or (
-            submission is not None and verifier_ref != submission.verifier_ref
-        ):
-            return _reject(
-                "INVALID_EVIDENCE",
-                "verifier_ref",
-                "signing key does not match command",
-            )
-        return None
-
-    if type(command) is ResolveChallenge:
-        receipt = _find_verifier_receipt(evidence, command.verifier_receipt_ref)
-        if receipt is None:
-            return None
-        if type(receipt.statement) is not ChallengeVerifierStatement:
-            return _reject("INVALID_EVIDENCE", "verifier_receipt", "wrong statement kind")
-        statement = receipt.statement
-        expected_outcome = (
-            ChallengeVerdict.UPHELD
-            if command.upheld
-            else ChallengeVerdict.REJECTED
-        )
-        if (
-            statement.pre_state_hash != market_state_hash(state)
-            or statement.policy_hash != market_policy_hash(policy)
-            or statement.bounty_id != state.terms.bounty_id
-            or statement.claim_ref != state.terms.claim_ref
-            or statement.context_ref != state.terms.context_ref
-            or statement.challenge_id != command.challenge_id
-            or statement.outcome is not expected_outcome
-        ):
-            return _reject(
-                "INVALID_EVIDENCE",
-                "verifier_receipt",
-                "statement is not bound to the current state, policy, command, and outcome",
-            )
-        challenge = _challenge(state, command.challenge_id)
-        if challenge is not None and statement != challenge_verifier_statement(
-            state, command, policy, challenge
-        ):
-            return _reject(
-                "INVALID_EVIDENCE",
-                "verifier_receipt",
-                "statement is not bound to the exact challenge",
-            )
-        verifier_ref = ed25519_verifier_ref(receipt.public_key)
-        if verifier_ref != command.verifier_ref:
-            return _reject(
-                "INVALID_EVIDENCE",
-                "verifier_ref",
-                "signing key does not match command",
-            )
-    return None
-
-
-def _verify_receipt_authentication(
     receipt: VerifierReceipt,
-    receipt_ref: str,
 ) -> Reject | None:
-    try:
-        if verifier_receipt_ref(receipt) != receipt_ref:
-            return _reject("INVALID_EVIDENCE", "verifier_receipt_ref", "content ref mismatch")
-        signing_bytes = verifier_statement_signing_bytes(receipt.statement)
-    except (AttributeError, TypeError, ValueError) as exc:
-        return _reject("INVALID_EVIDENCE", "verifier_receipt", str(exc))
-    if not verify_ed25519_signature(
-        public_key=receipt.public_key,
-        signature=receipt.signature,
-        message=signing_bytes,
+    """Reject an authentic receipt that is not for exactly this state, policy, command and key."""
+
+    statement = receipt.statement
+    subject: SubmissionState | ChallengeState | None
+    if isinstance(command, VerifySubmission):
+        if type(statement) is not SubmissionVerifierStatement:
+            return _reject("INVALID_EVIDENCE", "verifier_receipt", "wrong statement kind")
+        name, subject = "submission", _submission(state, command.submission_id)
+        outcome = SubmissionVerdict.ACCEPTED if command.accepted else SubmissionVerdict.REJECTED
+        names_command = statement.submission_id == command.submission_id
+        names_subject = subject is None or (
+            statement.recipe_ref == subject.recipe_ref
+            and statement.evidence_refs == subject.evidence_refs
+            and statement.artifact_refs == subject.artifact_refs
+        )
+        expected_keys = {command.verifier_ref} | (set() if subject is None else {subject.verifier_ref})
+    else:
+        if type(statement) is not ChallengeVerifierStatement:
+            return _reject("INVALID_EVIDENCE", "verifier_receipt", "wrong statement kind")
+        name, subject = "challenge", _challenge(state, command.challenge_id)
+        outcome = ChallengeVerdict.UPHELD if command.upheld else ChallengeVerdict.REJECTED
+        names_command = statement.challenge_id == command.challenge_id
+        names_subject = subject is None or (
+            statement.submission_id == subject.submission_id
+            and statement.finding_kind == subject.finding_kind
+            and statement.evidence_refs == subject.evidence_refs
+        )
+        expected_keys = {command.verifier_ref}
+    if not (
+        names_command
+        and statement.outcome is outcome
+        and statement.bounty_id == state.terms.bounty_id
+        and statement.claim_ref == state.terms.claim_ref
+        and statement.context_ref == state.terms.context_ref
+        and statement.policy_hash == market_policy_hash(policy)
+        and statement.pre_state_hash == market_state_hash(state)
     ):
-        return _reject("INVALID_EVIDENCE", "verifier_receipt", "invalid Ed25519 signature")
+        return _reject(
+            "INVALID_EVIDENCE",
+            "verifier_receipt",
+            "statement is not bound to the current state, policy, command, and outcome",
+        )
+    if not names_subject:
+        return _reject("INVALID_EVIDENCE", "verifier_receipt", f"statement is not bound to the exact {name}")
+    if expected_keys != {ed25519_verifier_ref(receipt.public_key)}:
+        return _reject("INVALID_EVIDENCE", "verifier_ref", "signing key does not match command")
     return None
-
-
-def _admit_submission_receipt(
-    *,
-    state: BountyState,
-    command: VerifySubmission,
-    policy: MarketPolicy,
-    evidence: MarketEvidence,
-    submission: SubmissionState,
-) -> SubmissionVerifierStatement | Reject:
-    receipt = _find_verifier_receipt(evidence, command.verifier_receipt_ref)
-    if receipt is None:
-        return _reject("MISSING_EVIDENCE", "verifier_receipt_ref", command.verifier_receipt_ref)
-    authentication_error = _verify_receipt_authentication(
-        receipt,
-        command.verifier_receipt_ref,
-    )
-    if authentication_error is not None:
-        return authentication_error
-    if type(receipt.statement) is not SubmissionVerifierStatement:
-        return _reject("INVALID_EVIDENCE", "verifier_receipt", "wrong statement kind")
-    try:
-        verifier_ref = ed25519_verifier_ref(receipt.public_key)
-    except ValueError as exc:
-        return _reject("INVALID_EVIDENCE", "verifier_public_key", str(exc))
-    expected = submission_verifier_statement(
-        state, command, policy, submission
-    )
-    if receipt.statement != expected:
-        return _reject(
-            "INVALID_EVIDENCE",
-            "verifier_receipt",
-            "statement is not bound to the exact state, policy, subject, and outcome",
-        )
-    if verifier_ref != command.verifier_ref or verifier_ref != submission.verifier_ref:
-        return _reject("INVALID_EVIDENCE", "verifier_ref", "signing key does not match command")
-    if verifier_ref not in state.terms.accepted_verifier_refs:
-        return _reject("POLICY_MISMATCH", "verifier_ref", verifier_ref)
-    return receipt.statement
-
-
-def _admit_challenge_receipt(
-    *,
-    state: BountyState,
-    command: ResolveChallenge,
-    policy: MarketPolicy,
-    evidence: MarketEvidence,
-    challenge: ChallengeState,
-) -> ChallengeVerifierStatement | Reject:
-    receipt = _find_verifier_receipt(evidence, command.verifier_receipt_ref)
-    if receipt is None:
-        return _reject("MISSING_EVIDENCE", "verifier_receipt_ref", command.verifier_receipt_ref)
-    authentication_error = _verify_receipt_authentication(
-        receipt,
-        command.verifier_receipt_ref,
-    )
-    if authentication_error is not None:
-        return authentication_error
-    if type(receipt.statement) is not ChallengeVerifierStatement:
-        return _reject("INVALID_EVIDENCE", "verifier_receipt", "wrong statement kind")
-    try:
-        verifier_ref = ed25519_verifier_ref(receipt.public_key)
-    except ValueError as exc:
-        return _reject("INVALID_EVIDENCE", "verifier_public_key", str(exc))
-    expected = challenge_verifier_statement(
-        state, command, policy, challenge
-    )
-    if receipt.statement != expected:
-        return _reject(
-            "INVALID_EVIDENCE",
-            "verifier_receipt",
-            "statement is not bound to the exact state, policy, subject, and outcome",
-        )
-    if verifier_ref != command.verifier_ref:
-        return _reject("INVALID_EVIDENCE", "verifier_ref", "signing key does not match command")
-    if verifier_ref not in state.terms.accepted_verifier_refs:
-        return _reject("POLICY_MISMATCH", "verifier_ref", verifier_ref)
-    return receipt.statement
 
 
 def _accept(
@@ -1417,8 +1313,6 @@ def _receipt(
     event_kind: str,
     effects: tuple[MarketEffect, ...],
 ) -> TransitionReceipt:
-    command_hash = canonical_hash("market-command/v1", _command_json(command))
-    state_hash = canonical_hash("market-state/v1", _state_json(next_state))
     effect_plan_hash = canonical_hash(
         "market-effects/v1",
         tuple(effect.as_json() for effect in effects),
@@ -1431,13 +1325,13 @@ def _receipt(
         occurred_at=command.now_epoch_s,
         previous_phase=previous.phase,
         next_phase=next_state.phase,
-        command_hash=command_hash,
-        state_hash=state_hash,
+        command_hash=_command_hash(command),
+        state_hash=market_state_hash(next_state),
         effect_plan_hash=effect_plan_hash,
     )
 
 
-def _command_json(command: MarketCommand) -> FrozenDict[JsonValue]:
+def _command_hash(command: MarketCommand) -> str:
     if isinstance(command, OpenBounty):
         value = {
             "kind": "open_bounty",
@@ -1520,63 +1414,7 @@ def _command_json(command: MarketCommand) -> FrozenDict[JsonValue]:
             "sponsor_ref": command.sponsor_ref,
             "now_epoch_s": command.now_epoch_s,
         }
-    frozen = freeze_json(value)
-    assert isinstance(frozen, FrozenDict)
-    return frozen
-
-
-def _state_json(state: BountyState) -> FrozenDict[JsonValue]:
-    value = {
-        "terms": {
-            "bounty_id": state.terms.bounty_id,
-            "sponsor_ref": state.terms.sponsor_ref,
-            "claim_ref": state.terms.claim_ref,
-            "context_ref": state.terms.context_ref,
-            "reward_atoms": state.terms.reward.atoms,
-            "minimum_submission_bond_atoms": state.terms.minimum_submission_bond.atoms,
-            "deadline_epoch_s": state.terms.deadline_epoch_s,
-            "challenge_window_seconds": state.terms.challenge_window_seconds,
-            "accepted_recipe_refs": tuple(sorted(state.terms.accepted_recipe_refs)),
-            "accepted_verifier_refs": tuple(sorted(state.terms.accepted_verifier_refs)),
-        },
-        "phase": state.phase.value,
-        "escrow_locked_atoms": state.escrow_locked.atoms,
-        "submissions": tuple(
-            {
-                "submission_id": submission.submission_id,
-                "submitter_ref": submission.submitter_ref,
-                "recipe_ref": submission.recipe_ref,
-                "verifier_ref": submission.verifier_ref,
-                "evidence_refs": submission.evidence_refs,
-                "artifact_refs": submission.artifact_refs,
-                "submitted_at": submission.submitted_at,
-                "status": submission.status.value,
-                "bond_locked_atoms": submission.bond_locked.atoms,
-                "verifier_receipt_ref": submission.verifier_receipt_ref,
-            }
-            for submission in state.submissions
-        ),
-        "challenges": tuple(
-            {
-                "challenge_id": challenge.challenge_id,
-                "submission_id": challenge.submission_id,
-                "challenger_ref": challenge.challenger_ref,
-                "finding_kind": challenge.finding_kind,
-                "evidence_refs": challenge.evidence_refs,
-                "opened_at": challenge.opened_at,
-                "status": challenge.status.value,
-                "deposit_locked_atoms": challenge.deposit_locked.atoms,
-                "verifier_receipt_ref": challenge.verifier_receipt_ref,
-            }
-            for challenge in state.challenges
-        ),
-        "payable_submission_ids": state.payable_submission_ids,
-        "settlement_ref": state.settlement_ref,
-        "processed_command_ids": tuple(sorted(state.processed_command_ids)),
-    }
-    frozen = freeze_json(value)
-    assert isinstance(frozen, FrozenDict)
-    return frozen
+    return canonical_hash("market-command/v1", value)
 
 
 def _effect(
@@ -1635,7 +1473,7 @@ def _resolution_deadline(
 
 
 def _valid_ref(value: object) -> bool:
-    return type(value) is str and bool(_REF_RE.fullmatch(value))
+    return type(value) is str and bool(SHA256_REF_RE.fullmatch(value))
 
 
 def _valid_id(value: object) -> bool:

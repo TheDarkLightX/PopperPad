@@ -21,7 +21,6 @@ import re
 from dataclasses import dataclass
 from typing import ClassVar
 
-from .codec import canonical_hash
 from .market import (
     BountyPhase,
     BountyState,
@@ -32,6 +31,7 @@ from .market import (
     SubmissionStatus,
 )
 from .values import (
+    SHA256_REF_RE,
     Amount,
     ClosedStrEnum,
     DeeplyImmutable,
@@ -43,7 +43,6 @@ from .values import (
 )
 
 
-_REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _ID_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
 
 
@@ -274,7 +273,7 @@ def _valid_id(value: object) -> bool:
 
 
 def _valid_ref(value: object) -> bool:
-    return type(value) is str and bool(_REF_RE.fullmatch(value))
+    return type(value) is str and bool(SHA256_REF_RE.fullmatch(value))
 
 
 def _valid_ref_tuple(value: object) -> bool:
