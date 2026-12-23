@@ -4,7 +4,7 @@ import hashlib
 import json
 from typing import Any
 
-from .values import freeze_json, thaw_json
+from .values import plain_json
 
 
 CANONICAL_JSON_VERSION = "popperpad-json-int-v2"
@@ -19,10 +19,8 @@ def canonical_json_bytes(value: Any) -> bytes:
     binary floating point is rejected. The trailing newline is part of v2.
     """
 
-    owned = freeze_json(value)
-    plain = thaw_json(owned)
     encoded = json.dumps(
-        plain,
+        plain_json(value),
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,

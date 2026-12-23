@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import re
 from enum import Enum
 from typing import Any
 
-
-REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+from .core.values import SHA256_REF_RE as REF_RE
 
 
 class ValidationError(ValueError):

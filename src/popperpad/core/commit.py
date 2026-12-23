@@ -1,15 +1,21 @@
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import Any, Mapping
 
 from .codec import canonical_hash, canonical_json_bytes, sha256_bytes
 from .result import Reject
-from .values import DeeplyImmutable, FrozenDict, JsonValue, freeze_json, thaw_json
+from .values import (
+    SHA256_REF_RE,
+    DeeplyImmutable,
+    FrozenDict,
+    JsonValue,
+    NestedTooDeeply,
+    freeze_json,
+    thaw_json,
+)
 
 
-_REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _LOG_SCHEMA_V2 = "popperpad/log_record/v2"
 _RECEIPT_V1 = "popperpad/receipt/v1"
 _RECEIPT_V2 = "popperpad/receipt/v2"
@@ -204,7 +210,7 @@ def _require_string(field_name: str, value: object) -> None:
 
 
 def _require_ref(field_name: str, value: object) -> None:
-    if type(value) is not str or not _REF_RE.fullmatch(value):
+    if type(value) is not str or not SHA256_REF_RE.fullmatch(value):
         raise TypeError(f"{field_name} must be a sha256 ref")
 
 
@@ -214,7 +220,7 @@ def _require_value_tuple(field_name: str, value: object, item_type: type[object]
 
 
 def _valid_root(value: object) -> bool:
-    return isinstance(value, str) and (value == "" or bool(_REF_RE.fullmatch(value)))
+    return isinstance(value, str) and (value == "" or bool(SHA256_REF_RE.fullmatch(value)))
 
 
 def _is_text(value: object) -> bool:
@@ -721,17 +727,20 @@ def _plan_commit(
             return encoded_payload
         outbox_intents.append((kind, frozen_payload))
 
-    receipt, outbox_effects, commit_root, record_hash, record = _derive_commit_record(
-        receipt_version=_RECEIPT_V2,
-        expected_head=expected_head,
-        created_at=created_at,
-        object_rows=tuple(object_rows),
-        blob_rows=tuple(blob_rows),
-        outbox_intents=tuple(outbox_intents),
-        evidence_root=evidence_root,
-        policy_version=policy_version,
-        core_version=core_version,
-    )
+    try:
+        receipt, outbox_effects, commit_root, record_hash, record = _derive_commit_record(
+            receipt_version=_RECEIPT_V2,
+            expected_head=expected_head,
+            created_at=created_at,
+            object_rows=tuple(object_rows),
+            blob_rows=tuple(blob_rows),
+            outbox_intents=tuple(outbox_intents),
+            evidence_root=evidence_root,
+            policy_version=policy_version,
+            core_version=core_version,
+        )
+    except (NestedTooDeeply, RecursionError):  # an outbox payload sits a few levels deep in the record
+        return _reject("INVALID_OBJECT", "object is nested too deeply")
     return CommitBundle(
         expected_head=expected_head,
         commit_root=commit_root,

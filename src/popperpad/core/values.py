@@ -1,17 +1,28 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Iterator, Mapping
+import re
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, fields, is_dataclass
+from operator import itemgetter
 from types import MappingProxyType
 from typing import Any, Generic, TypeAlias, TypeVar, cast
 
 
 V = TypeVar("V")
 
+# The one spelling of a content reference. Use ``fullmatch``.
+SHA256_REF_RE = re.compile(r"sha256:[0-9a-f]{64}")
+
 # Fixed limits, so every implementation accepts the same values. They fit native 128-bit and 64-bit integers.
 MAX_ATOMS = 2**128 - 1
 MAX_TIME_S = 2**64 - 1
+# How deep objects and arrays may nest. Without it, Python's stack decides, which differs by version and by caller.
+MAX_NESTING = 128
+
+
+class NestedTooDeeply(ValueError):
+    """A value exceeds ``MAX_NESTING``."""
 
 
 class DeeplyImmutable:
@@ -162,7 +173,10 @@ class FrozenDict(DeeplyImmutable, Mapping[str, V], Generic[V]):
     _items: tuple[tuple[str, V], ...]
 
     def __init__(self, source: Mapping[str, V] | Iterable[tuple[str, V]] = ()) -> None:
-        pairs = tuple(source.items()) if isinstance(source, Mapping) else tuple(source)
+        if type(source) is FrozenDict:
+            pairs = source.items_tuple()
+        else:
+            pairs = tuple(source.items()) if isinstance(source, Mapping) else tuple(source)
         owned: dict[str, V] = {}
         for key, value in pairs:
             if type(key) is not str:
@@ -207,26 +221,77 @@ def freeze_json(value: Any, *, path: str = "$") -> JsonValue:
     or rational representation.
     """
 
-    if value is None or type(value) in (bool, str):
-        return cast(JsonScalar, value)
-    if isinstance(value, ClosedStrEnum):
-        return value.value
-    if type(value) is int:
+    return cast(JsonValue, _own_json(value, path, _frozen_map, tuple, MAX_NESTING))
+
+
+def plain_json(value: Any) -> Any:
+    """Check a value exactly as ``freeze_json`` does, and return ordinary JSON containers."""
+
+    return _own_json(value, "$", _plain_map, list, MAX_NESTING)
+
+
+# Where a value sits: the caller's path, or the place of its container and its own key or index.
+_Place: TypeAlias = "str | tuple[_Place, str | int]"
+
+
+def _own_json(
+    value: Any,
+    place: _Place,
+    own_map: Callable[[list[tuple[str, Any]]], Any],
+    own_array: Callable[[Iterable[Any]], Any],
+    levels_left: int,
+) -> Any:
+    kind = type(value)
+    if value is None or kind is str or kind is int or kind is bool:
         return value
+    if isinstance(value, ClosedStrEnum):
+        return _own_json(value.value, place, own_map, own_array, levels_left)
     if isinstance(value, float):
         if not math.isfinite(value):
-            raise ValueError(f"non-finite number at {path}")
-        raise TypeError(f"floating-point value at {path}; encode exact integer atoms or a decimal string")
+            raise ValueError(f"non-finite number at {_shown_place(place)}")
+        raise TypeError(
+            f"floating-point value at {_shown_place(place)}; encode exact integer atoms or a decimal string"
+        )
     if isinstance(value, Mapping):
-        frozen_items: list[tuple[str, JsonValue]] = []
-        for key, child in value.items():
+        if not levels_left:
+            raise NestedTooDeeply("object is nested too deeply")
+        pairs = []
+        for key, child in value.items_tuple() if kind is FrozenDict else value.items():
             if type(key) is not str:
-                raise TypeError(f"non-string object key at {path}")
-            frozen_items.append((key, freeze_json(child, path=f"{path}.{key}")))
-        return FrozenDict(frozen_items)
-    if type(value) in (list, tuple):
-        return tuple(freeze_json(child, path=f"{path}[{index}]") for index, child in enumerate(value))
-    raise TypeError(f"unsupported JSON value at {path}: {type(value).__name__}")
+                raise TypeError(f"non-string object key at {_shown_place(place)}")
+            pairs.append((key, _own_json(child, (place, key), own_map, own_array, levels_left - 1)))
+        return own_map(pairs)
+    if kind is list or kind is tuple:
+        if not levels_left:
+            raise NestedTooDeeply("object is nested too deeply")
+        items = []
+        for index, child in enumerate(value):
+            items.append(_own_json(child, (place, index), own_map, own_array, levels_left - 1))
+        return own_array(items)
+    raise TypeError(f"unsupported JSON value at {_shown_place(place)}: {kind.__name__}")
+
+
+def _shown_place(place: _Place) -> str:
+    parts: list[str] = []
+    while not isinstance(place, str):
+        place, part = place
+        parts.append(f".{part}" if isinstance(part, str) else f"[{part}]")
+    return place + "".join(reversed(parts))
+
+
+def _plain_map(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    owned = dict(pairs)
+    if len(owned) != len(pairs):
+        FrozenDict((key, None) for key, _value in pairs)  # raises, and names the repeated key
+    return owned
+
+
+def _frozen_map(pairs: list[tuple[str, Any]]) -> FrozenDict[Any]:
+    """Own pairs whose keys and values have just been checked, without walking every value again."""
+
+    owned = object.__new__(FrozenDict)
+    object.__setattr__(owned, "_items", tuple(sorted(_plain_map(pairs).items(), key=itemgetter(0))))
+    return owned
 
 
 def thaw_json(value: JsonValue) -> Any:
@@ -266,20 +331,25 @@ def is_deeply_immutable(value: Any, *, _seen: frozenset[int] = frozenset()) -> b
     if value_id in _seen:
         return False
     seen = _seen | {value_id}
-    if type(value) is tuple:
-        return all(is_deeply_immutable(child, _seen=seen) for child in value)
-    if type(value) is frozenset:
-        return all(is_deeply_immutable(child, _seen=seen) for child in value)
-    if type(value) is FrozenDict:
-        return all(is_deeply_immutable(child, _seen=seen) for _key, child in value.items_tuple())
-    if is_dataclass(value) and not isinstance(value, type):
+    children: Iterable[Any]
+    if type(value) in (tuple, frozenset):
+        children = value
+    elif type(value) is FrozenDict:
+        children = (child for _key, child in value.items_tuple())
+    elif is_dataclass(value) and not isinstance(value, type):
         params = getattr(type(value), "__dataclass_params__", None)
-        return isinstance(value, DeeplyImmutable) and bool(
-            params and params.frozen
-        ) and not hasattr(value, "__dict__") and all(
-            is_deeply_immutable(getattr(value, field.name), _seen=seen) for field in fields(value)
-        )
-    return False
+        if not (
+            isinstance(value, DeeplyImmutable) and params and params.frozen and not hasattr(value, "__dict__")
+        ):
+            return False
+        children = (getattr(value, field.name) for field in fields(value))
+    else:
+        return False
+    # A plain loop takes one stack frame per level, so every value within MAX_NESTING can be checked.
+    for child in children:
+        if not is_deeply_immutable(child, _seen=seen):
+            return False
+    return True
 
 
 @dataclass(frozen=True, slots=True, order=True)

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from ..refs import REF_RE
 from ..schemas import (
     SCHEMA_DISCOVERY_BATCH_V1,
     SCHEMA_DISCOVERY_CANDIDATE_V1,
@@ -55,7 +56,6 @@ _CATEGORY_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _DATE_RANGE_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 _ARXIV_ID_RE = re.compile(r"^[A-Za-z0-9._/-]{3,64}$")
 _VERSION_SUFFIX_RE = re.compile(r"v[1-9][0-9]*$")
-_REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
 class KurateAdapterError(ValueError):
@@ -400,7 +400,7 @@ def fetch_kurate_candidates(
 
 def build_batch_object(batch: KurateBatch, *, candidate_refs: Sequence[str]) -> dict[str, Any]:
     refs = [str(ref) for ref in candidate_refs]
-    if len(refs) != len(batch.candidates) or any(not _REF_RE.fullmatch(ref) for ref in refs):
+    if len(refs) != len(batch.candidates) or any(not REF_RE.fullmatch(ref) for ref in refs):
         raise ValueError("candidate_refs must bind every candidate with sha256 refs")
     return {
         "schema": DISCOVERY_BATCH_SCHEMA_V1,
@@ -517,7 +517,7 @@ def validate_discovery_candidate(candidate: Mapping[str, Any]) -> None:
     expected_paper_path = "/paper/" + urllib.parse.quote(paper_id, safe="")
     _validate_kurate_uri(provenance.get("paper_uri"), path=expected_paper_path, allow_query=False)
     _validate_kurate_uri(provenance.get("api_uri"), path="/api/papers-list", allow_query=True)
-    if not _REF_RE.fullmatch(str(provenance.get("snapshot_ref", ""))):
+    if not REF_RE.fullmatch(str(provenance.get("snapshot_ref", ""))):
         raise ValueError("discovery candidate snapshot_ref is invalid")
 
     _require_exact_keys(selection, required=("sort_key", "sort_dir", "position"), label="selection")
@@ -551,16 +551,16 @@ def validate_discovery_batch(batch: Mapping[str, Any]) -> None:
         ),
         label="discovery batch",
     )
-    if not _REF_RE.fullmatch(str(batch.get("snapshot_ref", ""))):
+    if not REF_RE.fullmatch(str(batch.get("snapshot_ref", ""))):
         raise ValueError("discovery batch snapshot_ref is invalid")
-    if not _REF_RE.fullmatch(str(batch.get("raw_response_ref", ""))):
+    if not REF_RE.fullmatch(str(batch.get("raw_response_ref", ""))):
         raise ValueError("discovery batch raw_response_ref is invalid")
     refs = batch.get("candidate_refs")
     if (
         not isinstance(refs, list)
         or len(refs) > KURATE_MAX_LIMIT
         or len({str(ref) for ref in refs}) != len(refs)
-        or any(not _REF_RE.fullmatch(str(ref)) for ref in refs)
+        or any(not REF_RE.fullmatch(str(ref)) for ref in refs)
     ):
         raise ValueError("discovery batch candidate_refs are invalid")
     request = batch.get("request")

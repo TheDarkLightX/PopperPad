@@ -8,6 +8,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+from ..refs import REF_RE
 from .strict_json import canonical_bytes, parse_strict_json, sha256_ref
 
 LITERATURE_CANDIDATE_SCHEMA_V1 = "research-discovery/literature-candidate/v1"
@@ -25,7 +26,6 @@ _DOI_PREFIX_RE = re.compile(r"(?:(?:https?://)?(?:dx\.|www\.)?doi\.org/|doi:)\s*
 _ARXIV_PREFIX_RE = re.compile(
     r"(?:(?:https?://)?(?:www\.|export\.)?arxiv\.org/(?:abs|pdf)/|arxiv:)\s*", re.IGNORECASE
 )
-_REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _KEY_RE = re.compile(r"^(citracer|mosaic):[0-9a-f]{64}$")
 LITERATURE_NON_CLAIMS = (
     "Search ranking and citation parsing are discovery signals, not peer review.",
@@ -391,9 +391,9 @@ def build_batch_object(
 ) -> dict[str, Any]:
     candidates = [str(ref) for ref in candidate_refs]
     relations = [str(ref) for ref in relation_refs]
-    if len(candidates) != len(batch.candidates) or any(not _REF_RE.fullmatch(ref) for ref in candidates):
+    if len(candidates) != len(batch.candidates) or any(not REF_RE.fullmatch(ref) for ref in candidates):
         raise ValueError("candidate_refs must bind every candidate with sha256 refs")
-    if len(relations) != len(batch.relations) or any(not _REF_RE.fullmatch(ref) for ref in relations):
+    if len(relations) != len(batch.relations) or any(not REF_RE.fullmatch(ref) for ref in relations):
         raise ValueError("relation_refs must bind every relation with sha256 refs")
     return {
         "schema": LITERATURE_BATCH_SCHEMA_V1,
@@ -434,7 +434,7 @@ def _exact_keys(value: Mapping[str, Any], expected: set[str], label: str) -> Non
 
 def _require_ref(value: Any, label: str) -> str:
     text = str(value or "")
-    if not _REF_RE.fullmatch(text):
+    if not REF_RE.fullmatch(text):
         raise ValueError(f"{label} must be a sha256 ref")
     return text
 

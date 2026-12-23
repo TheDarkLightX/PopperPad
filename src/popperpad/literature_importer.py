@@ -14,10 +14,10 @@ from typing import Any
 
 from .cli import main as popperpad_main
 from .discovery.literature import MAX_EXPORT_BYTES
+from .refs import REF_RE
 
 RECEIPT_SCHEMA = "codex-fleet-literature-import-receipt/v1"
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,127}")
-SHA_RE = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 def sha_ref(raw: bytes) -> str:
@@ -70,7 +70,7 @@ def run(argv: list[str] | None = None) -> int:
     for label, value in (("import-id", args.import_id), ("importer-id", args.importer_id)):
         if not ID_RE.fullmatch(value):
             parser.error(f"--{label} is invalid")
-    if not SHA_RE.fullmatch(args.artifact_sha256):
+    if not REF_RE.fullmatch(args.artifact_sha256):
         parser.error("--artifact-sha256 must be a sha256 reference")
 
     try:
@@ -104,7 +104,7 @@ def run(argv: list[str] | None = None) -> int:
             *result.get("candidate_refs", []),
             *result.get("relation_refs", []),
         ]
-        if any(not isinstance(ref, str) or not SHA_RE.fullmatch(ref) for ref in refs):
+        if any(not isinstance(ref, str) or not REF_RE.fullmatch(ref) for ref in refs):
             raise ValueError("PopperPad returned an invalid reference")
         value = make_receipt(
             importer_id=args.importer_id,
