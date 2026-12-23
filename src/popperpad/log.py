@@ -35,6 +35,18 @@ class AppendResult:
     record_hash: str
 
 
+@dataclass(frozen=True, slots=True)
+class _VerifiedLog:
+    """Log bytes that passed every check, and what the next record is checked against."""
+
+    data: bytes
+    count: int
+    head: str
+
+
+_NOTHING_VERIFIED = _VerifiedLog(data=b"", count=0, head="")
+
+
 def _strip_record_hash(record: Mapping[str, Any]) -> dict[str, Any]:
     out = dict(record)
     out.pop("record_hash", None)
@@ -110,6 +122,9 @@ class AppendOnlyLog:
     physical atomic records and are projected into legacy add-object/add-blob
     records for existing index and doctor consumers.
     """
+
+    # What this instance last read from disk and verified before an append.
+    _verified = _NOTHING_VERIFIED
 
     def __init__(self, *, path: Path):
         self.path = Path(path).resolve()
@@ -206,14 +221,22 @@ class AppendOnlyLog:
     def _append_line_atomically_unlocked(self, obj: Mapping[str, Any]) -> None:
         existing = self.path.read_bytes() if self.path.exists() else b""
         require(not existing or existing.endswith(b"\n"), "log corruption: final record is incomplete")
+
+        # Only bytes read back and checked are remembered, never bytes this instance just wrote.
+        # Compare the bytes themselves: an equal length and head do not show that an earlier
+        # record is unchanged.
+        known = self._verified
+        if not existing.startswith(known.data):
+            known = _NOTHING_VERIFIED
+        # Decode all of it first, so that an encoding error names its position in the file.
+        existing.decode("utf-8")
+        tail = existing[len(known.data) :].decode("utf-8")
         # Same line rule as iter_raw_records. str.splitlines() would also break a record at a
         # U+0085, U+2028 or U+2029 inside its text, which canonical JSON leaves unescaped.
-        existing_records = (
-            json.loads(line)
-            for line in io.StringIO(existing.decode("utf-8"), newline=None)
-            if line.strip()
-        )
-        self._verify_records(existing_records)
+        records = (json.loads(line) for line in io.StringIO(tail, newline=None) if line.strip())
+        count, head = self._verify_records(records, count=known.count, previous=known.head)
+        self._verified = _VerifiedLog(data=existing, count=count, head=head)
+
         next_bytes = existing + canonical_json_bytes(obj)
 
         descriptor, temporary_name = tempfile.mkstemp(
@@ -266,9 +289,17 @@ class AppendOnlyLog:
         self._verify_records(self.iter_raw_records())
 
     @staticmethod
-    def _verify_records(records: Iterator[Mapping[str, Any]]) -> None:
-        previous = ""
-        for index, record in enumerate(records, start=1):
+    def _verify_records(
+        records: Iterator[Mapping[str, Any]], *, count: int = 0, previous: str = ""
+    ) -> tuple[int, str]:
+        """Verify records that follow ``count`` verified ones ending in hash ``previous``.
+
+        Returns the count and hash after them, so a log checked in parts gives the same
+        result, and the same line numbers in errors, as a log checked at once.
+        """
+
+        index = count
+        for index, record in enumerate(records, start=count + 1):
             schema = record.get("schema")
             require(schema in {_LOG_SCHEMA_V1, _LOG_SCHEMA_V2}, f"log corruption: bad schema at line {index}")
             record_hash = record.get("record_hash")
@@ -298,6 +329,7 @@ class AppendOnlyLog:
                     f"log corruption: record_hash mismatch at line {index}",
                 )
             previous = record_hash
+        return index, previous
 
     def stats(self) -> dict[str, Any]:
         count = 0
