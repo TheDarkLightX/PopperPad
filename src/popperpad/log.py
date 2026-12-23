@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator, Mapping
+from typing import Any, Iterable, Iterator, Mapping
 
 from .canonical import canonical_json_bytes, stable_sha256
 from .core.commit import (
@@ -45,6 +45,26 @@ class _VerifiedLog:
 
 
 _NOTHING_VERIFIED = _VerifiedLog(data=b"", count=0, head="")
+
+
+def _parsed_lines(lines: Iterable[str], *, count: int = 0) -> Iterator[Mapping[str, Any]]:
+    """Parse the lines after the first ``count`` records. Blank lines are no records."""
+
+    for line in lines:
+        text = line.strip()
+        if not text:
+            continue
+        count += 1
+        yield _parsed_line(text, f"line {count}")
+
+
+def _parsed_line(text: str, where: str) -> Mapping[str, Any]:
+    try:
+        record = json.loads(text)
+    except (ValueError, RecursionError) as exc:
+        raise ValidationError(f"log corruption: {where} is not JSON: {exc}") from exc
+    require(isinstance(record, dict), f"log corruption: {where} is not an object")
+    return record
 
 
 def _strip_record_hash(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -160,8 +180,7 @@ class AppendOnlyLog:
         line = _read_last_nonempty_line(self.path)
         if not line:
             return ""
-        record = json.loads(line)
-        record_hash = record.get("record_hash", "")
+        record_hash = _parsed_line(line, "the last line").get("record_hash", "")
         require(
             isinstance(record_hash, str) and bool(REF_RE.fullmatch(record_hash)),
             "log corruption: invalid record_hash",
@@ -233,7 +252,7 @@ class AppendOnlyLog:
         tail = existing[len(known.data) :].decode("utf-8")
         # Same line rule as iter_raw_records. str.splitlines() would also break a record at a
         # U+0085, U+2028 or U+2029 inside its text, which canonical JSON leaves unescaped.
-        records = (json.loads(line) for line in io.StringIO(tail, newline=None) if line.strip())
+        records = _parsed_lines(io.StringIO(tail, newline=None), count=known.count)
         count, head = self._verify_records(records, count=known.count, previous=known.head)
         self._verified = _VerifiedLog(data=existing, count=count, head=head)
 
@@ -271,10 +290,7 @@ class AppendOnlyLog:
         if not self.path.exists():
             return
         with self.path.open("r", encoding="utf-8") as handle:
-            for line in handle:
-                line = line.strip()
-                if line:
-                    yield json.loads(line)
+            yield from _parsed_lines(handle)
 
     def iter_records(self) -> Iterator[Mapping[str, Any]]:
         """Iterate the legacy logical projection consumed by indexes and doctor."""
