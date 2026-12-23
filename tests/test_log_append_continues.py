@@ -8,6 +8,7 @@ import pytest
 
 from popperpad.log import AppendOnlyLog
 from popperpad.pad import PopperPad
+from popperpad.refs import ValidationError
 
 
 CORE = {"schema": "popperpad/log_record/v1", "op": "note", "created_at": "2026-01-01T00:00:00Z"}
@@ -43,3 +44,30 @@ def test_head_reads_a_last_record_of_any_length(tmp_path: Path, earlier_records:
     assert log.head() == last.record_hash
     log.path.write_bytes(log.path.read_bytes() + b"\n \n" * 3000)
     assert log.head() == last.record_hash
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"record_hash": "x"},
+        {"record_hash": None},
+        {"counts": {1: "a", 2: "b", 10: "c"}},
+    ],
+)
+def test_append_refuses_a_record_it_could_not_verify_later(tmp_path: Path, extra: dict[str, object]) -> None:
+    log = _log(tmp_path)
+    log.append(CORE)
+    before = log.path.read_bytes()
+    with pytest.raises(ValidationError, match="log record does not read back as written"):
+        log.append({**CORE, **extra})
+    assert log.path.read_bytes() == before
+    log.append(CORE)
+    log.verify()
+
+
+@pytest.mark.parametrize("extra", [{"counts": {1: "a", 2: "b"}}, {"items": (1, 2)}, {"value": 1.1}, {"key": {None: 1}}])
+def test_append_still_accepts_records_that_read_back_as_written(tmp_path: Path, extra: dict[str, object]) -> None:
+    log = _log(tmp_path)
+    log.append({**CORE, **extra})
+    log.append(CORE)
+    log.verify()

@@ -172,6 +172,13 @@ class AppendOnlyLog:
             record["prev_record_hash"] = previous
             record_hash = stable_sha256(record)
             full = {**record, "record_hash": record_hash}
+            # A caller's own record_hash, or keys that are not text, can change the hash of the
+            # stored record. Every later append would then refuse the whole log.
+            read_back = json.loads(canonical_json_bytes(full))
+            require(
+                stable_sha256(_strip_record_hash(read_back)) == record_hash,
+                "log record does not read back as written",
+            )
             self._append_line_atomically_unlocked(full)
             return AppendResult(record_hash=record_hash)
 
