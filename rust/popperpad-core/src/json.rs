@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 /// Containers may be nested this deep. Python's own limit depends on its version and on the caller's stack.
 pub const MAX_DEPTH: usize = 1_000;
 /// Python refuses to convert longer decimal integers.
-const MAX_INT_DIGITS: usize = 4_300;
+pub const MAX_INT_DIGITS: usize = 4_300;
 
 pub type Map = IndexMap<String, Json>;
 
@@ -239,6 +239,12 @@ pub trait Build {
     fn string(&mut self, text: String) -> Self::Value;
     fn array(&mut self, items: Vec<Self::Value>) -> Self::Value;
     fn object(&mut self, pairs: Vec<(String, Self::Value)>) -> Result<Self::Value>;
+
+    /// The text of a string or a key, before the calls above get it. A `String` cannot hold half of a surrogate
+    /// pair, so U+FFFD stands for each escape of one, and `halves` has its place in bytes and its code.
+    fn text(&mut self, text: String, _halves: &[(usize, u32)]) -> String {
+        text
+    }
 }
 
 struct Plain;
@@ -352,14 +358,7 @@ pub fn loads_with<B: Build>(text: &str, build: &mut B) -> Result<B::Value> {
             "Unexpected UTF-8 BOM (decode using utf-8-sig)",
         ));
     }
-    let mut parser = Parser {
-        text,
-        bytes: text.as_bytes(),
-        at: 0,
-        depth: 0,
-        half_pair: false,
-        build,
-    };
+    let mut parser = Parser::new(text, build);
     parser.skip_space();
     let value = parser.value()?;
     parser.skip_space();
@@ -373,6 +372,14 @@ pub fn loads_with<B: Build>(text: &str, build: &mut B) -> Result<B::Value> {
         ));
     }
     Ok(value)
+}
+
+/// Python's `JSONDecoder().raw_decode(text)`: the value at the very start of the text, and the place where it ends.
+/// Halves of surrogate pairs are left to [`Build::text`].
+pub fn raw_decode_with<B: Build>(text: &str, build: &mut B) -> Result<(B::Value, usize)> {
+    let mut parser = Parser::new(text, build);
+    let value = parser.value()?;
+    Ok((value, parser.at))
 }
 
 /// The text of Python's `JSONDecodeError`, whose positions count characters.
@@ -399,7 +406,18 @@ struct Parser<'a, B: Build> {
     build: &'a mut B,
 }
 
-impl<B: Build> Parser<'_, B> {
+impl<'a, B: Build> Parser<'a, B> {
+    fn new(text: &'a str, build: &'a mut B) -> Self {
+        Self {
+            text,
+            bytes: text.as_bytes(),
+            at: 0,
+            depth: 0,
+            half_pair: false,
+            build,
+        }
+    }
+
     fn error(&self, at: usize, problem: &str) -> Error {
         syntax_error(self.text, at, problem)
     }
@@ -554,6 +572,7 @@ impl<B: Build> Parser<'_, B> {
         let quote = self.at;
         self.at += 1;
         let mut out = String::new();
+        let mut halves = Vec::new();
         loop {
             let start = self.at;
             while matches!(self.peek(), Some(byte) if byte > 0x1f && byte != b'"' && byte != b'\\')
@@ -565,15 +584,23 @@ impl<B: Build> Parser<'_, B> {
                 None => return Err(self.error(quote, "Unterminated string starting at")),
                 Some(b'"') => {
                     self.at += 1;
-                    return Ok(out);
+                    self.half_pair |= !halves.is_empty();
+                    return Ok(self.build.text(out, &halves));
                 }
-                Some(b'\\') => out.push(self.escape(quote)?),
+                Some(b'\\') => {
+                    let code = self.escape(quote)?;
+                    let character = char::from_u32(code);
+                    if character.is_none() {
+                        halves.push((out.len(), code));
+                    }
+                    out.push(character.unwrap_or(char::REPLACEMENT_CHARACTER));
+                }
                 Some(_) => return Err(self.error(self.at, "Invalid control character at")),
             }
         }
     }
 
-    fn escape(&mut self, quote: usize) -> Result<char> {
+    fn escape(&mut self, quote: usize) -> Result<u32> {
         let backslash = self.at;
         self.at += 1;
         let Some(kind) = self.peek() else {
@@ -581,33 +608,30 @@ impl<B: Build> Parser<'_, B> {
         };
         self.at += 1;
         Ok(match kind {
-            b'"' | b'\\' | b'/' => char::from(kind),
-            b'b' => '\u{8}',
-            b'f' => '\u{c}',
-            b'n' => '\n',
-            b'r' => '\r',
-            b't' => '\t',
+            b'"' | b'\\' | b'/' => kind,
+            b'b' => 0x8,
+            b'f' => 0xc,
+            b'n' => b'\n',
+            b'r' => b'\r',
+            b't' => b'\t',
             b'u' => return self.unicode_escape(),
             _ => return Err(self.error(backslash, "Invalid \\escape")),
-        })
+        }
+        .into())
     }
 
-    fn unicode_escape(&mut self) -> Result<char> {
+    fn unicode_escape(&mut self) -> Result<u32> {
         let first = self.four_hex_digits()?;
         if (0xd800..0xdc00).contains(&first) && self.bytes[self.at..].starts_with(b"\\u") {
             let resume = self.at;
             self.at += 2;
             let second = self.four_hex_digits()?;
             if (0xdc00..0xe000).contains(&second) {
-                let code = 0x1_0000 + ((first - 0xd800) << 10) + (second - 0xdc00);
-                return Ok(char::from_u32(code).expect("a surrogate pair names a character"));
+                return Ok(0x1_0000 + ((first - 0xd800) << 10) + (second - 0xdc00));
             }
             self.at = resume;
         }
-        Ok(char::from_u32(first).unwrap_or_else(|| {
-            self.half_pair = true;
-            char::REPLACEMENT_CHARACTER
-        }))
+        Ok(first)
     }
 
     /// Reads the digits after `\u`. The text must go on after them, because a string still has to end.

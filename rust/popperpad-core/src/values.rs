@@ -6,6 +6,8 @@ use num_bigint::BigInt;
 use num_traits::{Signed, ToPrimitive};
 
 pub const MAX_TIME_S: u64 = u64::MAX;
+/// How deep the objects and arrays of a committed value may nest.
+pub const MAX_NESTING: usize = 128;
 
 /// An exact non-negative protocol quantity measured in declared atoms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -66,6 +68,40 @@ pub fn freeze_json(value: &Json) -> Result<Json> {
     own(value, &mut vec![Step::Root("$")])
 }
 
+/// An object that [`freeze_json`] accepted, so it has canonical bytes. Two of them are equal when Python finds them
+/// equal, which includes `True == 1`.
+#[derive(Debug, Clone)]
+pub struct FrozenDict(Json);
+
+impl FrozenDict {
+    /// `freeze_json(map)`
+    pub fn new(map: &Map) -> Result<Self> {
+        own_map(map, &mut vec![Step::Root("$")]).map(|owned| Self(Json::Object(owned)))
+    }
+
+    #[must_use]
+    pub fn as_json(&self) -> &Json {
+        &self.0
+    }
+
+    #[must_use]
+    pub fn get(&self, key: &str) -> Option<&Json> {
+        self.0.get(key)
+    }
+}
+
+impl PartialEq for FrozenDict {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.py_eq(&other.0)
+    }
+}
+
+impl From<&FrozenDict> for Json {
+    fn from(value: &FrozenDict) -> Self {
+        value.0.clone()
+    }
+}
+
 enum Step<'a> {
     Root(&'a str),
     Key(&'a str),
@@ -87,6 +123,7 @@ fn own<'a>(value: &'a Json, place: &mut Vec<Step<'a>>) -> Result<Json> {
             )));
         }
         Json::Array(items) => {
+            check_level(place)?;
             let mut owned = Vec::with_capacity(items.len());
             for (index, item) in items.iter().enumerate() {
                 place.push(Step::Index(index));
@@ -95,18 +132,29 @@ fn own<'a>(value: &'a Json, place: &mut Vec<Step<'a>>) -> Result<Json> {
             }
             Json::Array(owned)
         }
-        Json::Object(map) => {
-            let mut owned = Map::with_capacity(map.len());
-            for (key, child) in map {
-                place.push(Step::Key(key));
-                owned.insert(key.clone(), own(child, place)?);
-                place.pop();
-            }
-            owned.sort_unstable_keys();
-            Json::Object(owned)
-        }
+        Json::Object(map) => Json::Object(own_map(map, place)?),
         other => other.clone(),
     })
+}
+
+/// Fail if the container at `place` is one too many.
+fn check_level(place: &[Step]) -> Result<()> {
+    if place.len() > MAX_NESTING {
+        return Err(Error::nested_too_deeply());
+    }
+    Ok(())
+}
+
+fn own_map<'a>(map: &'a Map, place: &mut Vec<Step<'a>>) -> Result<Map> {
+    check_level(place)?;
+    let mut owned = Map::with_capacity(map.len());
+    for (key, child) in map {
+        place.push(Step::Key(key));
+        owned.insert(key.clone(), own(child, place)?);
+        place.pop();
+    }
+    owned.sort_unstable_keys();
+    Ok(owned)
 }
 
 fn shown(place: &[Step<'_>]) -> String {

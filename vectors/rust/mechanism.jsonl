@@ -1,0 +1,633 @@
+{"call":["mechanism.treasury","one",1,10,100,1000],"answer":{"value":{"name":"one","margin":-1089,"solvent":false}}}
+{"call":["mechanism.treasury","",1,10,100,1000],"answer":{"error":["TypeError","name must be a non-empty string"]}}
+{"call":["mechanism.treasury","",-1,-1,-1,-1],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.treasury","one",-1,10,100,1000],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.treasury","one",0,10,100,1000],"answer":{"value":{"name":"one","margin":-1090,"solvent":false}}}
+{"call":["mechanism.treasury","one",1,10,100,1000],"answer":{"value":{"name":"one","margin":-1089,"solvent":false}}}
+{"call":["mechanism.treasury","one",340282366920938463463374607431768211455,10,100,1000],"answer":{"value":{"name":"one","margin":340282366920938463463374607431768210365,"solvent":true}}}
+{"call":["mechanism.treasury","one",340282366920938463463374607431768211456,10,100,1000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.treasury","one",1,-1,100,1000],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.treasury","one",1,0,100,1000],"answer":{"value":{"name":"one","margin":-1099,"solvent":false}}}
+{"call":["mechanism.treasury","one",1,1,100,1000],"answer":{"value":{"name":"one","margin":-1098,"solvent":false}}}
+{"call":["mechanism.treasury","one",1,340282366920938463463374607431768211455,100,1000],"answer":{"value":{"name":"one","margin":340282366920938463463374607431768210356,"solvent":true}}}
+{"call":["mechanism.treasury","one",1,340282366920938463463374607431768211456,100,1000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.treasury","one",1,10,-1,1000],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.treasury","one",1,10,0,1000],"answer":{"value":{"name":"one","margin":-989,"solvent":false}}}
+{"call":["mechanism.treasury","one",1,10,1,1000],"answer":{"value":{"name":"one","margin":-990,"solvent":false}}}
+{"call":["mechanism.treasury","one",1,10,340282366920938463463374607431768211455,1000],"answer":{"value":{"name":"one","margin":-340282366920938463463374607431768212444,"solvent":false}}}
+{"call":["mechanism.treasury","one",1,10,340282366920938463463374607431768211456,1000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.treasury","one",1,10,100,-1],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.treasury","one",1,10,100,0],"answer":{"value":{"name":"one","margin":-89,"solvent":false}}}
+{"call":["mechanism.treasury","one",1,10,100,1],"answer":{"value":{"name":"one","margin":-90,"solvent":false}}}
+{"call":["mechanism.treasury","one",1,10,100,340282366920938463463374607431768211455],"answer":{"value":{"name":"one","margin":-340282366920938463463374607431768211544,"solvent":false}}}
+{"call":["mechanism.treasury","one",1,10,100,340282366920938463463374607431768211456],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.treasury","one",-1,340282366920938463463374607431768211456,-1,340282366920938463463374607431768211456],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.treasury","one",1,-1,340282366920938463463374607431768211456,-1],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.treasury","one",1,1,-1,340282366920938463463374607431768211456],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.treasury","one",1,1,1,-1],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_cost","one",1,10,100,1000,10000,100000],"answer":{"value":111110}}
+{"call":["mechanism.resource_cost","",1,10,100,1000,10000,100000],"answer":{"error":["TypeError","budget_id must be a non-empty string"]}}
+{"call":["mechanism.resource_cost","",-1,-1,-1,-1,-1,-1],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_cost","one",-1,10,100,1000,10000,100000],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_cost","one",0,10,100,1000,10000,100000],"answer":{"value":111110}}
+{"call":["mechanism.resource_cost","one",1,10,100,1000,10000,100000],"answer":{"value":111110}}
+{"call":["mechanism.resource_cost","one",340282366920938463463374607431768211455,10,100,1000,10000,100000],"answer":{"value":111110}}
+{"call":["mechanism.resource_cost","one",340282366920938463463374607431768211456,10,100,1000,10000,100000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_cost","one",1,-1,100,1000,10000,100000],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_cost","one",1,0,100,1000,10000,100000],"answer":{"value":111100}}
+{"call":["mechanism.resource_cost","one",1,1,100,1000,10000,100000],"answer":{"value":111101}}
+{"call":["mechanism.resource_cost","one",1,340282366920938463463374607431768211455,100,1000,10000,100000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_cost","one",1,340282366920938463463374607431768211456,100,1000,10000,100000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_cost","one",1,10,-1,1000,10000,100000],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_cost","one",1,10,0,1000,10000,100000],"answer":{"value":111010}}
+{"call":["mechanism.resource_cost","one",1,10,1,1000,10000,100000],"answer":{"value":111011}}
+{"call":["mechanism.resource_cost","one",1,10,340282366920938463463374607431768211455,1000,10000,100000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_cost","one",1,10,340282366920938463463374607431768211456,1000,10000,100000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_cost","one",1,10,100,-1,10000,100000],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_cost","one",1,10,100,0,10000,100000],"answer":{"value":110110}}
+{"call":["mechanism.resource_cost","one",1,10,100,1,10000,100000],"answer":{"value":110111}}
+{"call":["mechanism.resource_cost","one",1,10,100,340282366920938463463374607431768211455,10000,100000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_cost","one",1,10,100,340282366920938463463374607431768211456,10000,100000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_cost","one",1,10,100,1000,-1,100000],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_cost","one",1,10,100,1000,0,100000],"answer":{"value":101110}}
+{"call":["mechanism.resource_cost","one",1,10,100,1000,1,100000],"answer":{"value":101111}}
+{"call":["mechanism.resource_cost","one",1,10,100,1000,340282366920938463463374607431768211455,100000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_cost","one",1,10,100,1000,340282366920938463463374607431768211456,100000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_cost","one",1,10,100,1000,10000,-1],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_cost","one",1,10,100,1000,10000,0],"answer":{"value":11110}}
+{"call":["mechanism.resource_cost","one",1,10,100,1000,10000,1],"answer":{"value":11111}}
+{"call":["mechanism.resource_cost","one",1,10,100,1000,10000,340282366920938463463374607431768211455],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_cost","one",1,10,100,1000,10000,340282366920938463463374607431768211456],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_cost","one",-1,340282366920938463463374607431768211456,-1,340282366920938463463374607431768211456,-1,340282366920938463463374607431768211456],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_cost","one",1,-1,340282366920938463463374607431768211456,-1,340282366920938463463374607431768211456,-1],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_cost","one",1,1,-1,340282366920938463463374607431768211456,-1,340282366920938463463374607431768211456],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_cost","one",1,1,1,-1,340282366920938463463374607431768211456,-1],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_cost","one",1,1,1,1,-1,340282366920938463463374607431768211456],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_cost","one",1,1,1,1,1,-1],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_budget_covered","one",1,10,100,1000,10000,100000],"answer":{"value":false}}
+{"call":["mechanism.resource_budget_covered","",1,10,100,1000,10000,100000],"answer":{"error":["TypeError","budget_id must be a non-empty string"]}}
+{"call":["mechanism.resource_budget_covered","",-1,-1,-1,-1,-1,-1],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_budget_covered","one",-1,10,100,1000,10000,100000],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_budget_covered","one",0,10,100,1000,10000,100000],"answer":{"value":false}}
+{"call":["mechanism.resource_budget_covered","one",1,10,100,1000,10000,100000],"answer":{"value":false}}
+{"call":["mechanism.resource_budget_covered","one",340282366920938463463374607431768211455,10,100,1000,10000,100000],"answer":{"value":true}}
+{"call":["mechanism.resource_budget_covered","one",340282366920938463463374607431768211456,10,100,1000,10000,100000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_budget_covered","one",1,-1,100,1000,10000,100000],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_budget_covered","one",1,0,100,1000,10000,100000],"answer":{"value":false}}
+{"call":["mechanism.resource_budget_covered","one",1,1,100,1000,10000,100000],"answer":{"value":false}}
+{"call":["mechanism.resource_budget_covered","one",1,340282366920938463463374607431768211455,100,1000,10000,100000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_budget_covered","one",1,340282366920938463463374607431768211456,100,1000,10000,100000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_budget_covered","one",1,10,-1,1000,10000,100000],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_budget_covered","one",1,10,0,1000,10000,100000],"answer":{"value":false}}
+{"call":["mechanism.resource_budget_covered","one",1,10,1,1000,10000,100000],"answer":{"value":false}}
+{"call":["mechanism.resource_budget_covered","one",1,10,340282366920938463463374607431768211455,1000,10000,100000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_budget_covered","one",1,10,340282366920938463463374607431768211456,1000,10000,100000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_budget_covered","one",1,10,100,-1,10000,100000],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_budget_covered","one",1,10,100,0,10000,100000],"answer":{"value":false}}
+{"call":["mechanism.resource_budget_covered","one",1,10,100,1,10000,100000],"answer":{"value":false}}
+{"call":["mechanism.resource_budget_covered","one",1,10,100,340282366920938463463374607431768211455,10000,100000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_budget_covered","one",1,10,100,340282366920938463463374607431768211456,10000,100000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_budget_covered","one",1,10,100,1000,-1,100000],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_budget_covered","one",1,10,100,1000,0,100000],"answer":{"value":false}}
+{"call":["mechanism.resource_budget_covered","one",1,10,100,1000,1,100000],"answer":{"value":false}}
+{"call":["mechanism.resource_budget_covered","one",1,10,100,1000,340282366920938463463374607431768211455,100000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_budget_covered","one",1,10,100,1000,340282366920938463463374607431768211456,100000],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_budget_covered","one",1,10,100,1000,10000,-1],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_budget_covered","one",1,10,100,1000,10000,0],"answer":{"value":false}}
+{"call":["mechanism.resource_budget_covered","one",1,10,100,1000,10000,1],"answer":{"value":false}}
+{"call":["mechanism.resource_budget_covered","one",1,10,100,1000,10000,340282366920938463463374607431768211455],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_budget_covered","one",1,10,100,1000,10000,340282366920938463463374607431768211456],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_budget_covered","one",-1,340282366920938463463374607431768211456,-1,340282366920938463463374607431768211456,-1,340282366920938463463374607431768211456],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_budget_covered","one",1,-1,340282366920938463463374607431768211456,-1,340282366920938463463374607431768211456,-1],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_budget_covered","one",1,1,-1,340282366920938463463374607431768211456,-1,340282366920938463463374607431768211456],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_budget_covered","one",1,1,1,-1,340282366920938463463374607431768211456,-1],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_budget_covered","one",1,1,1,1,-1,340282366920938463463374607431768211456],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.resource_budget_covered","one",1,1,1,1,1,-1],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.earn","one",1,10],"answer":{"value":{"name":"one","margin":-9}}}
+{"call":["mechanism.earn","",1,10],"answer":{"error":["TypeError","name must be a non-empty string"]}}
+{"call":["mechanism.earn","",-1,-1],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.earn","one",-1,10],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.earn","one",0,10],"answer":{"value":{"name":"one","margin":-10}}}
+{"call":["mechanism.earn","one",1,10],"answer":{"value":{"name":"one","margin":-9}}}
+{"call":["mechanism.earn","one",340282366920938463463374607431768211455,10],"answer":{"value":{"name":"one","margin":340282366920938463463374607431768211445}}}
+{"call":["mechanism.earn","one",340282366920938463463374607431768211456,10],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.earn","one",1,-1],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.earn","one",1,0],"answer":{"value":{"name":"one","margin":1}}}
+{"call":["mechanism.earn","one",1,1],"answer":{"value":{"name":"one","margin":0}}}
+{"call":["mechanism.earn","one",1,340282366920938463463374607431768211455],"answer":{"value":{"name":"one","margin":-340282366920938463463374607431768211454}}}
+{"call":["mechanism.earn","one",1,340282366920938463463374607431768211456],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.earn","one",-1,340282366920938463463374607431768211456],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.earn","one",1,-1],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.certificate","one",1,true,true,false],"answer":{"value":{"name":"one","payable":true}}}
+{"call":["mechanism.certificate","",1,true,true,false],"answer":{"error":["TypeError","name must be a non-empty string"]}}
+{"call":["mechanism.certificate","",-1,true,true,false],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.certificate","one",-1,true,true,false],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.certificate","one",0,true,true,false],"answer":{"value":{"name":"one","payable":false}}}
+{"call":["mechanism.certificate","one",1,true,true,false],"answer":{"value":{"name":"one","payable":true}}}
+{"call":["mechanism.certificate","one",340282366920938463463374607431768211455,true,true,false],"answer":{"value":{"name":"one","payable":true}}}
+{"call":["mechanism.certificate","one",340282366920938463463374607431768211456,true,true,false],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.certificate","one",-1,true,true,false],"answer":{"error":["ValueError","amount atoms must be non-negative"]}}
+{"call":["mechanism.treasury","one",9,5,7,8],"answer":{"value":{"name":"one","margin":-1,"solvent":false}}}
+{"call":["mechanism.resource_budget_covered","one",9,1,2,3,4,0],"answer":{"value":false}}
+{"call":["mechanism.earn","one",9,10],"answer":{"value":{"name":"one","margin":-1}}}
+{"call":["mechanism.treasury","one",10,5,7,8],"answer":{"value":{"name":"one","margin":0,"solvent":true}}}
+{"call":["mechanism.resource_budget_covered","one",10,1,2,3,4,0],"answer":{"value":true}}
+{"call":["mechanism.earn","one",10,10],"answer":{"value":{"name":"one","margin":0}}}
+{"call":["mechanism.treasury","one",11,5,7,8],"answer":{"value":{"name":"one","margin":1,"solvent":true}}}
+{"call":["mechanism.resource_budget_covered","one",11,1,2,3,4,0],"answer":{"value":true}}
+{"call":["mechanism.earn","one",11,10],"answer":{"value":{"name":"one","margin":1}}}
+{"call":["mechanism.resource_cost","one",0,340282366920938463463374607431768211454,1,0,0,0],"answer":{"value":340282366920938463463374607431768211455}}
+{"call":["mechanism.resource_cost","one",0,340282366920938463463374607431768211454,1,0,0,1],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.resource_budget_covered","one",340282366920938463463374607431768211455,340282366920938463463374607431768211455,340282366920938463463374607431768211455,340282366920938463463374607431768211455,340282366920938463463374607431768211455,340282366920938463463374607431768211455],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.certificate","one",0,false,false,false],"answer":{"value":{"name":"one","payable":false}}}
+{"call":["mechanism.certificate","one",1,false,false,false],"answer":{"value":{"name":"one","payable":false}}}
+{"call":["mechanism.truth_boundary",false,false,false,false],"answer":{"value":true}}
+{"call":["mechanism.truth_boundary",false,false,false,true],"answer":{"value":false}}
+{"call":["mechanism.certificate","one",0,false,false,true],"answer":{"value":{"name":"one","payable":false}}}
+{"call":["mechanism.certificate","one",1,false,false,true],"answer":{"value":{"name":"one","payable":false}}}
+{"call":["mechanism.truth_boundary",false,false,true,false],"answer":{"value":true}}
+{"call":["mechanism.truth_boundary",false,false,true,true],"answer":{"value":true}}
+{"call":["mechanism.certificate","one",0,false,true,false],"answer":{"value":{"name":"one","payable":false}}}
+{"call":["mechanism.certificate","one",1,false,true,false],"answer":{"value":{"name":"one","payable":false}}}
+{"call":["mechanism.truth_boundary",false,true,false,false],"answer":{"value":true}}
+{"call":["mechanism.truth_boundary",false,true,false,true],"answer":{"value":true}}
+{"call":["mechanism.certificate","one",0,false,true,true],"answer":{"value":{"name":"one","payable":false}}}
+{"call":["mechanism.certificate","one",1,false,true,true],"answer":{"value":{"name":"one","payable":false}}}
+{"call":["mechanism.truth_boundary",false,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.truth_boundary",false,true,true,true],"answer":{"value":true}}
+{"call":["mechanism.certificate","one",0,true,false,false],"answer":{"value":{"name":"one","payable":false}}}
+{"call":["mechanism.certificate","one",1,true,false,false],"answer":{"value":{"name":"one","payable":false}}}
+{"call":["mechanism.truth_boundary",true,false,false,false],"answer":{"value":true}}
+{"call":["mechanism.truth_boundary",true,false,false,true],"answer":{"value":false}}
+{"call":["mechanism.certificate","one",0,true,false,true],"answer":{"value":{"name":"one","payable":false}}}
+{"call":["mechanism.certificate","one",1,true,false,true],"answer":{"value":{"name":"one","payable":false}}}
+{"call":["mechanism.truth_boundary",true,false,true,false],"answer":{"value":true}}
+{"call":["mechanism.truth_boundary",true,false,true,true],"answer":{"value":true}}
+{"call":["mechanism.certificate","one",0,true,true,false],"answer":{"value":{"name":"one","payable":false}}}
+{"call":["mechanism.certificate","one",1,true,true,false],"answer":{"value":{"name":"one","payable":true}}}
+{"call":["mechanism.truth_boundary",true,true,false,false],"answer":{"value":true}}
+{"call":["mechanism.truth_boundary",true,true,false,true],"answer":{"value":true}}
+{"call":["mechanism.certificate","one",0,true,true,true],"answer":{"value":{"name":"one","payable":false}}}
+{"call":["mechanism.certificate","one",1,true,true,true],"answer":{"value":{"name":"one","payable":false}}}
+{"call":["mechanism.truth_boundary",true,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.truth_boundary",true,true,true,true],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_margin",0,0,0,0],"answer":{"value":0}}
+{"call":["mechanism.legacy_treasury_margin",1,10,100,1000],"answer":{"value":-1089}}
+{"call":["mechanism.legacy_treasury_margin",100,1,2,3],"answer":{"value":96}}
+{"call":["mechanism.legacy_treasury_margin",100,1,2,3],"answer":{"value":96}}
+{"call":["mechanism.legacy_treasury_margin",0.5,1,2.25,3],"answer":{"value":-3.75}}
+{"call":["mechanism.legacy_treasury_margin",0.1,0.2,0.3,0.4],"answer":{"value":-0.39999999999999997}}
+{"call":["mechanism.legacy_treasury_margin",0.3,0.1,0.1,0.1],"answer":{"value":0.20000000000000004}}
+{"call":["mechanism.legacy_treasury_margin",0.5,0.1,0.1,0.1],"answer":{"value":0.4}}
+{"call":["mechanism.legacy_treasury_margin",-0.0,-0.0,-0.0,-0.0],"answer":{"value":0.0}}
+{"call":["mechanism.legacy_treasury_margin",1.0,1e+16,1.0,-1e+16],"answer":{"value":2e+16}}
+{"call":["mechanism.legacy_treasury_margin",1.0,1,1e+100,1],"answer":{"value":-1e+100}}
+{"call":["mechanism.legacy_treasury_margin",1e+308,1e+308,1e+308,-1e+308],"answer":{"value":Infinity}}
+{"call":["mechanism.legacy_treasury_margin",0.0,1e+308,-1e+308,-1e+308],"answer":{"value":Infinity}}
+{"call":["mechanism.legacy_treasury_margin",Infinity,Infinity,1,2],"answer":{"value":Infinity}}
+{"call":["mechanism.legacy_treasury_margin",1,2,Infinity,-Infinity],"answer":{"value":NaN}}
+{"call":["mechanism.legacy_treasury_margin",NaN,1,2,3],"answer":{"value":NaN}}
+{"call":["mechanism.legacy_treasury_margin",1,NaN,2,3],"answer":{"value":NaN}}
+{"call":["mechanism.legacy_treasury_margin",1,0.5,NaN,Infinity],"answer":{"value":NaN}}
+{"call":["mechanism.legacy_treasury_margin",9223372036854775808,9223372036854775807,1,0.5],"answer":{"value":1.8446744073709552e+19}}
+{"call":["mechanism.legacy_treasury_margin",1180591620717411303424,1180591620717411303424,1180591620717411303424,1180591620717411303424],"answer":{"value":0}}
+{"call":["mechanism.legacy_treasury_margin",1180591620717411303424,0.5,9223372036854775807,9223372036854775808],"answer":{"value":1.1621448766437018e+21}}
+{"call":["mechanism.legacy_treasury_margin",9007199254740993,9007199254740993,0.5,1],"answer":{"value":1.8014398509481984e+16}}
+{"call":["mechanism.legacy_treasury_margin",0.5,0.1,0.1,18446744073709551616],"answer":{"value":-1.8446744073709552e+19}}
+{"call":["mechanism.legacy_treasury_margin",0.5,0.1,0.1,-9223372036854775808],"answer":{"value":9.223372036854776e+18}}
+{"call":["mechanism.legacy_treasury_margin",0.5,0.1,0.1,0.1],"answer":{"value":0.4}}
+{"call":["mechanism.legacy_treasury_margin",0.1,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5,1],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_treasury_margin",0.1,0.5,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,1],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_treasury_margin",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_treasury_margin",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5,0,0],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_treasury_margin",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,Infinity,0,0],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_treasury_margin",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,NaN,0,0],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_treasury_margin",-179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5,0,0],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_treasury_margin",-179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,-Infinity,0,0],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_treasury_margin",9007199254740992,9007199254740992.0,0,0],"answer":{"value":1.8014398509481984e+16}}
+{"call":["mechanism.legacy_treasury_margin",9007199254740993,9007199254740992.0,0,0],"answer":{"value":1.8014398509481984e+16}}
+{"call":["mechanism.legacy_treasury_margin",9007199254740991,9007199254740992.0,0,0],"answer":{"value":1.8014398509481984e+16}}
+{"call":["mechanism.legacy_treasury_margin",9007199254740992.0,9007199254740993,0,0],"answer":{"value":1.8014398509481984e+16}}
+{"call":["mechanism.legacy_treasury_margin",-1,0,0,0],"answer":{"value":-1}}
+{"call":["mechanism.legacy_treasury_margin",0.0,0,0,0],"answer":{"value":0.0}}
+{"call":["mechanism.legacy_treasury_margin",5e-324,0,0,0],"answer":{"value":5e-324}}
+{"call":["mechanism.legacy_treasury_margin",1,1e+308,1e+308,0],"answer":{"value":0.0}}
+{"call":["mechanism.legacy_treasury_margin",0.0,-1e+308,-1e+308,1e+308],"answer":{"value":-1e+308}}
+{"call":["mechanism.legacy_treasury_margin",0,89884656743115795386465259539451236680898848947115328636715040578866337902750481566354238661203768010560056939935696678829394884407208311246423715319737062188883946712432742638151109800623047059726541476042502884419075341171231440736956555270413618581675255342293149119973622969239858152417678164812112068608,89884656743115795386465259539451236680898848947115328636715040578866337902750481566354238661203768010560056939935696678829394884407208311246423715319737062188883946712432742638151109800623047059726541476042502884419075341171231440736956555270413618581675255342293149119973622969239858152417678164812112068608,0.5],"answer":{"value":-0.5}}
+{"call":["mechanism.legacy_treasury_margin",1e+20,8000.0,8000.0,18446744073709551616],"answer":{"value":8.155325592629045e+19}}
+{"call":["mechanism.legacy_treasury_margin",1e+20,18446744073709551616,8000.0,8000.0],"answer":{"value":1.1844674407370955e+20}}
+{"call":["mechanism.legacy_treasury_margin",8000.0,8000.0,1e+20,9223372036854775808],"answer":{"value":-1.0922337203685476e+20}}
+{"call":["mechanism.legacy_treasury_margin",8000.0,8000.0,1e+20,9223372036854775807],"answer":{"value":-1.0922337203685476e+20}}
+{"call":["mechanism.legacy_treasury_margin",1e+20,8000.0,8000.0,-9223372036854775808],"answer":{"value":1.0922337203685478e+20}}
+{"call":["mechanism.legacy_treasury_margin",1e+20,8000.0,8000.0,-9223372036854775809],"answer":{"value":1.0922337203685478e+20}}
+{"call":["mechanism.legacy_treasury_margin",0,18014398509481986,0.5,0],"answer":{"value":1.8014398509481984e+16}}
+{"call":["mechanism.legacy_treasury_margin",0,18014398509481987,0.5,0],"answer":{"value":1.8014398509481988e+16}}
+{"call":["mechanism.legacy_treasury_margin",0,18014398509481990,0.5,0],"answer":{"value":1.801439850948199e+16}}
+{"call":["mechanism.legacy_treasury_margin",0,1208925819614629308923904,0.5,0],"answer":{"value":1.2089258196146292e+24}}
+{"call":["mechanism.legacy_treasury_margin",0,1208925819614629308923905,0.5,0],"answer":{"value":1.2089258196146294e+24}}
+{"call":["mechanism.legacy_treasury_margin",{"amount":1},{"amount":10},{"amount":100},{"amount":1000}],"answer":{"value":-1089}}
+{"call":["mechanism.legacy_treasury_margin",{"amount":340282366920938463463374607431768211455},{"amount":340282366920938463463374607431768211455},{"amount":340282366920938463463374607431768211455},{"amount":340282366920938463463374607431768211455}],"answer":{"value":0}}
+{"call":["mechanism.legacy_treasury_margin",1,{"amount":10},{"amount":100},{"amount":1000}],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_treasury_margin",{"amount":1},1,{"amount":100},{"amount":1000}],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_treasury_margin",{"amount":1},{"amount":10},1,{"amount":1000}],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_treasury_margin",{"amount":1},{"amount":10},{"amount":100},1],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_treasury_solvent",0,0,0,0],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",1,10,100,1000],"answer":{"value":false}}
+{"call":["mechanism.legacy_treasury_solvent",100,1,2,3],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",100,1,2,3],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",0.5,1,2.25,3],"answer":{"value":false}}
+{"call":["mechanism.legacy_treasury_solvent",0.1,0.2,0.3,0.4],"answer":{"value":false}}
+{"call":["mechanism.legacy_treasury_solvent",0.3,0.1,0.1,0.1],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",0.5,0.1,0.1,0.1],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",-0.0,-0.0,-0.0,-0.0],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",1.0,1e+16,1.0,-1e+16],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",1.0,1,1e+100,1],"answer":{"value":false}}
+{"call":["mechanism.legacy_treasury_solvent",1e+308,1e+308,1e+308,-1e+308],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",0.0,1e+308,-1e+308,-1e+308],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",Infinity,Infinity,1,2],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",1,2,Infinity,-Infinity],"answer":{"value":false}}
+{"call":["mechanism.legacy_treasury_solvent",NaN,1,2,3],"answer":{"value":false}}
+{"call":["mechanism.legacy_treasury_solvent",1,NaN,2,3],"answer":{"value":false}}
+{"call":["mechanism.legacy_treasury_solvent",1,0.5,NaN,Infinity],"answer":{"value":false}}
+{"call":["mechanism.legacy_treasury_solvent",9223372036854775808,9223372036854775807,1,0.5],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",1180591620717411303424,1180591620717411303424,1180591620717411303424,1180591620717411303424],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",1180591620717411303424,0.5,9223372036854775807,9223372036854775808],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",9007199254740993,9007199254740993,0.5,1],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",0.5,0.1,0.1,18446744073709551616],"answer":{"value":false}}
+{"call":["mechanism.legacy_treasury_solvent",0.5,0.1,0.1,-9223372036854775808],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",0.5,0.1,0.1,0.1],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",0.1,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5,1],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_treasury_solvent",0.1,0.5,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,1],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_treasury_solvent",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_treasury_solvent",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5,0,0],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_treasury_solvent",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,Infinity,0,0],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_treasury_solvent",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,NaN,0,0],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_treasury_solvent",-179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5,0,0],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_treasury_solvent",-179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,-Infinity,0,0],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_treasury_solvent",9007199254740992,9007199254740992.0,0,0],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",9007199254740993,9007199254740992.0,0,0],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",9007199254740991,9007199254740992.0,0,0],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",9007199254740992.0,9007199254740993,0,0],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",-1,0,0,0],"answer":{"value":false}}
+{"call":["mechanism.legacy_treasury_solvent",0.0,0,0,0],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",5e-324,0,0,0],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",1,1e+308,1e+308,0],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",0.0,-1e+308,-1e+308,1e+308],"answer":{"value":false}}
+{"call":["mechanism.legacy_treasury_solvent",0,89884656743115795386465259539451236680898848947115328636715040578866337902750481566354238661203768010560056939935696678829394884407208311246423715319737062188883946712432742638151109800623047059726541476042502884419075341171231440736956555270413618581675255342293149119973622969239858152417678164812112068608,89884656743115795386465259539451236680898848947115328636715040578866337902750481566354238661203768010560056939935696678829394884407208311246423715319737062188883946712432742638151109800623047059726541476042502884419075341171231440736956555270413618581675255342293149119973622969239858152417678164812112068608,0.5],"answer":{"value":false}}
+{"call":["mechanism.legacy_treasury_solvent",1e+20,8000.0,8000.0,18446744073709551616],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",1e+20,18446744073709551616,8000.0,8000.0],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",8000.0,8000.0,1e+20,9223372036854775808],"answer":{"value":false}}
+{"call":["mechanism.legacy_treasury_solvent",8000.0,8000.0,1e+20,9223372036854775807],"answer":{"value":false}}
+{"call":["mechanism.legacy_treasury_solvent",1e+20,8000.0,8000.0,-9223372036854775808],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",1e+20,8000.0,8000.0,-9223372036854775809],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",0,18014398509481986,0.5,0],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",0,18014398509481987,0.5,0],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",0,18014398509481990,0.5,0],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",0,1208925819614629308923904,0.5,0],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",0,1208925819614629308923905,0.5,0],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",{"amount":1},{"amount":10},{"amount":100},{"amount":1000}],"answer":{"value":false}}
+{"call":["mechanism.legacy_treasury_solvent",{"amount":340282366920938463463374607431768211455},{"amount":340282366920938463463374607431768211455},{"amount":340282366920938463463374607431768211455},{"amount":340282366920938463463374607431768211455}],"answer":{"value":true}}
+{"call":["mechanism.legacy_treasury_solvent",1,{"amount":10},{"amount":100},{"amount":1000}],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_treasury_solvent",{"amount":1},1,{"amount":100},{"amount":1000}],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_treasury_solvent",{"amount":1},{"amount":10},1,{"amount":1000}],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_treasury_solvent",{"amount":1},{"amount":10},{"amount":100},1],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_resource_cost",0,0,0,0,0,0],"answer":{"value":0}}
+{"call":["mechanism.legacy_resource_cost",0,0,0,0,0,0],"answer":{"value":0}}
+{"call":["mechanism.legacy_resource_cost",1,10,100,1000,10000,100000],"answer":{"value":111110}}
+{"call":["mechanism.legacy_resource_cost",0,1,10,100,1000,10000],"answer":{"value":11111}}
+{"call":["mechanism.legacy_resource_cost",100,1,2,3,4,90],"answer":{"value":100}}
+{"call":["mechanism.legacy_resource_cost",0,100,1,2,3,4],"answer":{"value":110}}
+{"call":["mechanism.legacy_resource_cost",100,1,2,3,4,91],"answer":{"value":101}}
+{"call":["mechanism.legacy_resource_cost",0,100,1,2,3,4],"answer":{"value":110}}
+{"call":["mechanism.legacy_resource_cost",0.5,1,2.25,3,4.125,5],"answer":{"value":15.375}}
+{"call":["mechanism.legacy_resource_cost",0,0.5,1,2.25,3,4.125],"answer":{"value":10.875}}
+{"call":["mechanism.legacy_resource_cost",0.1,0.2,0.3,0.4,0.5,0.6],"answer":{"value":2.0}}
+{"call":["mechanism.legacy_resource_cost",0,0.1,0.2,0.3,0.4,0.5],"answer":{"value":1.5}}
+{"call":["mechanism.legacy_resource_cost",0.3,0.1,0.1,0.1,0,0],"answer":{"value":0.30000000000000004}}
+{"call":["mechanism.legacy_resource_cost",0,0.3,0.1,0.1,0.1,0],"answer":{"value":0.6}}
+{"call":["mechanism.legacy_resource_cost",0.5,0.1,0.1,0.1,0.1,0.1],"answer":{"value":0.5}}
+{"call":["mechanism.legacy_resource_cost",0,0.5,0.1,0.1,0.1,0.1],"answer":{"value":0.9}}
+{"call":["mechanism.legacy_resource_cost",-0.0,-0.0,-0.0,-0.0,-0.0,-0.0],"answer":{"value":0.0}}
+{"call":["mechanism.legacy_resource_cost",0,-0.0,-0.0,-0.0,-0.0,-0.0],"answer":{"value":0.0}}
+{"call":["mechanism.legacy_resource_cost",1.0,1e+16,1.0,-1e+16,1.0,1e-09],"answer":{"value":2.000000001}}
+{"call":["mechanism.legacy_resource_cost",0,1.0,1e+16,1.0,-1e+16,1.0],"answer":{"value":3.0}}
+{"call":["mechanism.legacy_resource_cost",1.0,1,1e+100,1,-1e+100,0.5],"answer":{"value":0.5}}
+{"call":["mechanism.legacy_resource_cost",0,1.0,1,1e+100,1,-1e+100],"answer":{"value":2.0}}
+{"call":["mechanism.legacy_resource_cost",1e+308,1e+308,1e+308,-1e+308,-1e+308,1],"answer":{"value":Infinity}}
+{"call":["mechanism.legacy_resource_cost",0,1e+308,1e+308,1e+308,-1e+308,-1e+308],"answer":{"value":Infinity}}
+{"call":["mechanism.legacy_resource_cost",0.0,1e+308,-1e+308,-1e+308,1e+308,1e+308],"answer":{"value":1e+308}}
+{"call":["mechanism.legacy_resource_cost",0,0.0,1e+308,-1e+308,-1e+308,1e+308],"answer":{"value":0.0}}
+{"call":["mechanism.legacy_resource_cost",Infinity,Infinity,1,2,3,4],"answer":{"value":Infinity}}
+{"call":["mechanism.legacy_resource_cost",0,Infinity,Infinity,1,2,3],"answer":{"value":Infinity}}
+{"call":["mechanism.legacy_resource_cost",1,2,Infinity,-Infinity,3,4],"answer":{"value":NaN}}
+{"call":["mechanism.legacy_resource_cost",0,1,2,Infinity,-Infinity,3],"answer":{"value":NaN}}
+{"call":["mechanism.legacy_resource_cost",NaN,1,2,3,4,5],"answer":{"value":15}}
+{"call":["mechanism.legacy_resource_cost",0,NaN,1,2,3,4],"answer":{"value":NaN}}
+{"call":["mechanism.legacy_resource_cost",1,NaN,2,3,4,5],"answer":{"value":NaN}}
+{"call":["mechanism.legacy_resource_cost",0,1,NaN,2,3,4],"answer":{"value":NaN}}
+{"call":["mechanism.legacy_resource_cost",1,0.5,NaN,Infinity,4,5],"answer":{"value":NaN}}
+{"call":["mechanism.legacy_resource_cost",0,1,0.5,NaN,Infinity,4],"answer":{"value":NaN}}
+{"call":["mechanism.legacy_resource_cost",9223372036854775808,9223372036854775807,1,0.5,1,1],"answer":{"value":9.223372036854776e+18}}
+{"call":["mechanism.legacy_resource_cost",0,9223372036854775808,9223372036854775807,1,0.5,1],"answer":{"value":1.8446744073709552e+19}}
+{"call":["mechanism.legacy_resource_cost",1180591620717411303424,1180591620717411303424,1180591620717411303424,1180591620717411303424,1180591620717411303424,1180591620717411303424],"answer":{"value":5902958103587056517120}}
+{"call":["mechanism.legacy_resource_cost",0,1180591620717411303424,1180591620717411303424,1180591620717411303424,1180591620717411303424,1180591620717411303424],"answer":{"value":5902958103587056517120}}
+{"call":["mechanism.legacy_resource_cost",1180591620717411303424,0.5,9223372036854775807,9223372036854775808,0.25,1],"answer":{"value":1.8446744073709552e+19}}
+{"call":["mechanism.legacy_resource_cost",0,1180591620717411303424,0.5,9223372036854775807,9223372036854775808,0.25],"answer":{"value":1.1990383647911209e+21}}
+{"call":["mechanism.legacy_resource_cost",9007199254740993,9007199254740993,0.5,1,1,1],"answer":{"value":9007199254740992.0}}
+{"call":["mechanism.legacy_resource_cost",0,9007199254740993,9007199254740993,0.5,1,1],"answer":{"value":1.8014398509481984e+16}}
+{"call":["mechanism.legacy_resource_cost",0.5,0.1,0.1,18446744073709551616,0.1,0.1],"answer":{"value":1.8446744073709552e+19}}
+{"call":["mechanism.legacy_resource_cost",0,0.5,0.1,0.1,18446744073709551616,0.1],"answer":{"value":1.8446744073709552e+19}}
+{"call":["mechanism.legacy_resource_cost",0.5,0.1,0.1,-9223372036854775808,0.1,0.1],"answer":{"value":-9.223372036854776e+18}}
+{"call":["mechanism.legacy_resource_cost",0,0.5,0.1,0.1,-9223372036854775808,0.1],"answer":{"value":-9.223372036854776e+18}}
+{"call":["mechanism.legacy_resource_cost",0.5,0.1,0.1,0.1,0.1,-9223372036854775809],"answer":{"value":-9.223372036854776e+18}}
+{"call":["mechanism.legacy_resource_cost",0,0.5,0.1,0.1,0.1,0.1],"answer":{"value":0.9}}
+{"call":["mechanism.legacy_resource_cost",0.1,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5,1,1,1],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_resource_cost",0,0.1,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5,1,1],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_resource_cost",0.1,0.5,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,1,1,1],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_resource_cost",0,0.1,0.5,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,1,1],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_resource_cost",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5,0,0],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_resource_cost",0,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5,0],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_resource_cost",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5,0,0,0,0],"answer":{"value":0.5}}
+{"call":["mechanism.legacy_resource_cost",0,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5,0,0,0],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_resource_cost",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,Infinity,0,0,0,0],"answer":{"value":Infinity}}
+{"call":["mechanism.legacy_resource_cost",0,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,Infinity,0,0,0],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_resource_cost",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,NaN,0,0,0,0],"answer":{"value":NaN}}
+{"call":["mechanism.legacy_resource_cost",0,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,NaN,0,0,0],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_resource_cost",-179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5,0,0,0,0],"answer":{"value":0.5}}
+{"call":["mechanism.legacy_resource_cost",0,-179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5,0,0,0],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_resource_cost",-179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,-Infinity,0,0,0,0],"answer":{"value":-Infinity}}
+{"call":["mechanism.legacy_resource_cost",0,-179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,-Infinity,0,0,0],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_resource_cost",9007199254740992,9007199254740992.0,0,0,0,0],"answer":{"value":9007199254740992.0}}
+{"call":["mechanism.legacy_resource_cost",0,9007199254740992,9007199254740992.0,0,0,0],"answer":{"value":1.8014398509481984e+16}}
+{"call":["mechanism.legacy_resource_cost",9007199254740993,9007199254740992.0,0,0,0,0],"answer":{"value":9007199254740992.0}}
+{"call":["mechanism.legacy_resource_cost",0,9007199254740993,9007199254740992.0,0,0,0],"answer":{"value":1.8014398509481984e+16}}
+{"call":["mechanism.legacy_resource_cost",9007199254740991,9007199254740992.0,0,0,0,0],"answer":{"value":9007199254740992.0}}
+{"call":["mechanism.legacy_resource_cost",0,9007199254740991,9007199254740992.0,0,0,0],"answer":{"value":1.8014398509481984e+16}}
+{"call":["mechanism.legacy_resource_cost",9007199254740992.0,9007199254740993,0,0,0,0],"answer":{"value":9007199254740993}}
+{"call":["mechanism.legacy_resource_cost",0,9007199254740992.0,9007199254740993,0,0,0],"answer":{"value":1.8014398509481984e+16}}
+{"call":["mechanism.legacy_resource_cost",-1,0,0,0,0,0],"answer":{"value":0}}
+{"call":["mechanism.legacy_resource_cost",0,-1,0,0,0,0],"answer":{"value":-1}}
+{"call":["mechanism.legacy_resource_cost",0.0,0,0,0,0,0],"answer":{"value":0}}
+{"call":["mechanism.legacy_resource_cost",0,0.0,0,0,0,0],"answer":{"value":0.0}}
+{"call":["mechanism.legacy_resource_cost",5e-324,0,0,0,0,0],"answer":{"value":0}}
+{"call":["mechanism.legacy_resource_cost",0,5e-324,0,0,0,0],"answer":{"value":5e-324}}
+{"call":["mechanism.legacy_resource_cost",1,1e+308,1e+308,0,0,0],"answer":{"value":Infinity}}
+{"call":["mechanism.legacy_resource_cost",0,1,1e+308,1e+308,0,0],"answer":{"value":Infinity}}
+{"call":["mechanism.legacy_resource_cost",0.0,-1e+308,-1e+308,1e+308,1e+308,0.1],"answer":{"value":-Infinity}}
+{"call":["mechanism.legacy_resource_cost",0,0.0,-1e+308,-1e+308,1e+308,1e+308],"answer":{"value":-Infinity}}
+{"call":["mechanism.legacy_resource_cost",0,89884656743115795386465259539451236680898848947115328636715040578866337902750481566354238661203768010560056939935696678829394884407208311246423715319737062188883946712432742638151109800623047059726541476042502884419075341171231440736956555270413618581675255342293149119973622969239858152417678164812112068608,89884656743115795386465259539451236680898848947115328636715040578866337902750481566354238661203768010560056939935696678829394884407208311246423715319737062188883946712432742638151109800623047059726541476042502884419075341171231440736956555270413618581675255342293149119973622969239858152417678164812112068608,0.5,1,1],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_resource_cost",0,0,89884656743115795386465259539451236680898848947115328636715040578866337902750481566354238661203768010560056939935696678829394884407208311246423715319737062188883946712432742638151109800623047059726541476042502884419075341171231440736956555270413618581675255342293149119973622969239858152417678164812112068608,89884656743115795386465259539451236680898848947115328636715040578866337902750481566354238661203768010560056939935696678829394884407208311246423715319737062188883946712432742638151109800623047059726541476042502884419075341171231440736956555270413618581675255342293149119973622969239858152417678164812112068608,0.5,1],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_resource_cost",1e+20,8000.0,8000.0,18446744073709551616,-1e+20,1.0],"answer":{"value":-8.155325592629043e+19}}
+{"call":["mechanism.legacy_resource_cost",0,1e+20,8000.0,8000.0,18446744073709551616,-1e+20],"answer":{"value":1.844674407370957e+19}}
+{"call":["mechanism.legacy_resource_cost",1e+20,18446744073709551616,8000.0,8000.0,-1e+20,1.0],"answer":{"value":-8.155325592629043e+19}}
+{"call":["mechanism.legacy_resource_cost",0,1e+20,18446744073709551616,8000.0,8000.0,-1e+20],"answer":{"value":1.8446744073709552e+19}}
+{"call":["mechanism.legacy_resource_cost",8000.0,8000.0,1e+20,9223372036854775808,-1e+20,1.0],"answer":{"value":9.223372036854776e+18}}
+{"call":["mechanism.legacy_resource_cost",0,8000.0,8000.0,1e+20,9223372036854775808,-1e+20],"answer":{"value":9.223372036854792e+18}}
+{"call":["mechanism.legacy_resource_cost",8000.0,8000.0,1e+20,9223372036854775807,-1e+20,1.0],"answer":{"value":9.223372036854784e+18}}
+{"call":["mechanism.legacy_resource_cost",0,8000.0,8000.0,1e+20,9223372036854775807,-1e+20],"answer":{"value":9.223372036854792e+18}}
+{"call":["mechanism.legacy_resource_cost",1e+20,8000.0,8000.0,-9223372036854775808,-1e+20,1.0],"answer":{"value":-1.0922337203685476e+20}}
+{"call":["mechanism.legacy_resource_cost",0,1e+20,8000.0,8000.0,-9223372036854775808,-1e+20],"answer":{"value":-9.223372036854759e+18}}
+{"call":["mechanism.legacy_resource_cost",1e+20,8000.0,8000.0,-9223372036854775809,-1e+20,1.0],"answer":{"value":-1.0922337203685476e+20}}
+{"call":["mechanism.legacy_resource_cost",0,1e+20,8000.0,8000.0,-9223372036854775809,-1e+20],"answer":{"value":-9.223372036854759e+18}}
+{"call":["mechanism.legacy_resource_cost",0,18014398509481986,0.5,0,0,0],"answer":{"value":1.8014398509481984e+16}}
+{"call":["mechanism.legacy_resource_cost",0,0,18014398509481986,0.5,0,0],"answer":{"value":1.8014398509481984e+16}}
+{"call":["mechanism.legacy_resource_cost",0,18014398509481987,0.5,0,0,0],"answer":{"value":1.8014398509481988e+16}}
+{"call":["mechanism.legacy_resource_cost",0,0,18014398509481987,0.5,0,0],"answer":{"value":1.8014398509481988e+16}}
+{"call":["mechanism.legacy_resource_cost",0,18014398509481990,0.5,0,0,0],"answer":{"value":1.801439850948199e+16}}
+{"call":["mechanism.legacy_resource_cost",0,0,18014398509481990,0.5,0,0],"answer":{"value":1.801439850948199e+16}}
+{"call":["mechanism.legacy_resource_cost",0,1208925819614629308923904,0.5,0,0,0],"answer":{"value":1.2089258196146292e+24}}
+{"call":["mechanism.legacy_resource_cost",0,0,1208925819614629308923904,0.5,0,0],"answer":{"value":1.2089258196146292e+24}}
+{"call":["mechanism.legacy_resource_cost",0,1208925819614629308923905,0.5,0,0,0],"answer":{"value":1.2089258196146294e+24}}
+{"call":["mechanism.legacy_resource_cost",0,0,1208925819614629308923905,0.5,0,0],"answer":{"value":1.2089258196146294e+24}}
+{"call":["mechanism.legacy_resource_cost",{"amount":1},{"amount":10},{"amount":100},{"amount":1000},{"amount":10000},{"amount":100000}],"answer":{"value":{"amount":111110}}}
+{"call":["mechanism.legacy_resource_cost",{"amount":340282366920938463463374607431768211455},{"amount":340282366920938463463374607431768211455},{"amount":340282366920938463463374607431768211455},{"amount":340282366920938463463374607431768211455},{"amount":340282366920938463463374607431768211455},{"amount":340282366920938463463374607431768211455}],"answer":{"error":["ValueError","amount atoms must be below 2**128"]}}
+{"call":["mechanism.legacy_resource_cost",1,{"amount":10},{"amount":100},{"amount":1000},{"amount":10000},{"amount":100000}],"answer":{"value":{"amount":111110}}}
+{"call":["mechanism.legacy_resource_cost",{"amount":1},1,{"amount":100},{"amount":1000},{"amount":10000},{"amount":100000}],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_resource_cost",{"amount":1},{"amount":10},1,{"amount":1000},{"amount":10000},{"amount":100000}],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_resource_cost",{"amount":1},{"amount":10},{"amount":100},1,{"amount":10000},{"amount":100000}],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_resource_cost",{"amount":1},{"amount":10},{"amount":100},{"amount":1000},1,{"amount":100000}],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_resource_cost",{"amount":1},{"amount":10},{"amount":100},{"amount":1000},{"amount":10000},1],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_resource_budget_covered",0,0,0,0,0,0],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",1,10,100,1000,10000,100000],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",100,1,2,3,4,90],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",100,1,2,3,4,91],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",0.5,1,2.25,3,4.125,5],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",0.1,0.2,0.3,0.4,0.5,0.6],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",0.3,0.1,0.1,0.1,0,0],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",0.5,0.1,0.1,0.1,0.1,0.1],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",-0.0,-0.0,-0.0,-0.0,-0.0,-0.0],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",1.0,1e+16,1.0,-1e+16,1.0,1e-09],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",1.0,1,1e+100,1,-1e+100,0.5],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",1e+308,1e+308,1e+308,-1e+308,-1e+308,1],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",0.0,1e+308,-1e+308,-1e+308,1e+308,1e+308],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",Infinity,Infinity,1,2,3,4],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",1,2,Infinity,-Infinity,3,4],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",NaN,1,2,3,4,5],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",1,NaN,2,3,4,5],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",1,0.5,NaN,Infinity,4,5],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",9223372036854775808,9223372036854775807,1,0.5,1,1],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",1180591620717411303424,1180591620717411303424,1180591620717411303424,1180591620717411303424,1180591620717411303424,1180591620717411303424],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",1180591620717411303424,0.5,9223372036854775807,9223372036854775808,0.25,1],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",9007199254740993,9007199254740993,0.5,1,1,1],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",0.5,0.1,0.1,18446744073709551616,0.1,0.1],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",0.5,0.1,0.1,-9223372036854775808,0.1,0.1],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",0.5,0.1,0.1,0.1,0.1,-9223372036854775809],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",0.1,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5,1,1,1],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_resource_budget_covered",0.1,0.5,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,1,1,1],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_resource_budget_covered",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5,0,0],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_resource_budget_covered",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5,0,0,0,0],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,Infinity,0,0,0,0],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,NaN,0,0,0,0],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",-179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5,0,0,0,0],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",-179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,-Infinity,0,0,0,0],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",9007199254740992,9007199254740992.0,0,0,0,0],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",9007199254740993,9007199254740992.0,0,0,0,0],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",9007199254740991,9007199254740992.0,0,0,0,0],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",9007199254740992.0,9007199254740993,0,0,0,0],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",-1,0,0,0,0,0],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",0.0,0,0,0,0,0],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",5e-324,0,0,0,0,0],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",1,1e+308,1e+308,0,0,0],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",0.0,-1e+308,-1e+308,1e+308,1e+308,0.1],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",0,89884656743115795386465259539451236680898848947115328636715040578866337902750481566354238661203768010560056939935696678829394884407208311246423715319737062188883946712432742638151109800623047059726541476042502884419075341171231440736956555270413618581675255342293149119973622969239858152417678164812112068608,89884656743115795386465259539451236680898848947115328636715040578866337902750481566354238661203768010560056939935696678829394884407208311246423715319737062188883946712432742638151109800623047059726541476042502884419075341171231440736956555270413618581675255342293149119973622969239858152417678164812112068608,0.5,1,1],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_resource_budget_covered",1e+20,8000.0,8000.0,18446744073709551616,-1e+20,1.0],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",1e+20,18446744073709551616,8000.0,8000.0,-1e+20,1.0],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",8000.0,8000.0,1e+20,9223372036854775808,-1e+20,1.0],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",8000.0,8000.0,1e+20,9223372036854775807,-1e+20,1.0],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",1e+20,8000.0,8000.0,-9223372036854775808,-1e+20,1.0],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",1e+20,8000.0,8000.0,-9223372036854775809,-1e+20,1.0],"answer":{"value":true}}
+{"call":["mechanism.legacy_resource_budget_covered",0,18014398509481986,0.5,0,0,0],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",0,18014398509481987,0.5,0,0,0],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",0,18014398509481990,0.5,0,0,0],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",0,1208925819614629308923904,0.5,0,0,0],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",0,1208925819614629308923905,0.5,0,0,0],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",{"amount":1},{"amount":10},{"amount":100},{"amount":1000},{"amount":10000},{"amount":100000}],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",{"amount":340282366920938463463374607431768211455},{"amount":340282366920938463463374607431768211455},{"amount":340282366920938463463374607431768211455},{"amount":340282366920938463463374607431768211455},{"amount":340282366920938463463374607431768211455},{"amount":340282366920938463463374607431768211455}],"answer":{"value":false}}
+{"call":["mechanism.legacy_resource_budget_covered",1,{"amount":10},{"amount":100},{"amount":1000},{"amount":10000},{"amount":100000}],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_resource_budget_covered",{"amount":1},1,{"amount":100},{"amount":1000},{"amount":10000},{"amount":100000}],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_resource_budget_covered",{"amount":1},{"amount":10},1,{"amount":1000},{"amount":10000},{"amount":100000}],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_resource_budget_covered",{"amount":1},{"amount":10},{"amount":100},1,{"amount":10000},{"amount":100000}],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_resource_budget_covered",{"amount":1},{"amount":10},{"amount":100},{"amount":1000},1,{"amount":100000}],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_resource_budget_covered",{"amount":1},{"amount":10},{"amount":100},{"amount":1000},{"amount":10000},1],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_earn_margin",0,0],"answer":{"value":0}}
+{"call":["mechanism.legacy_earn_margin",1,10],"answer":{"value":-9}}
+{"call":["mechanism.legacy_earn_margin",100,1],"answer":{"value":99}}
+{"call":["mechanism.legacy_earn_margin",100,1],"answer":{"value":99}}
+{"call":["mechanism.legacy_earn_margin",0.5,1],"answer":{"value":-0.5}}
+{"call":["mechanism.legacy_earn_margin",0.1,0.2],"answer":{"value":-0.1}}
+{"call":["mechanism.legacy_earn_margin",0.3,0.1],"answer":{"value":0.19999999999999998}}
+{"call":["mechanism.legacy_earn_margin",0.5,0.1],"answer":{"value":0.4}}
+{"call":["mechanism.legacy_earn_margin",-0.0,-0.0],"answer":{"value":0.0}}
+{"call":["mechanism.legacy_earn_margin",1.0,1e+16],"answer":{"value":-1e+16}}
+{"call":["mechanism.legacy_earn_margin",1.0,1],"answer":{"value":0.0}}
+{"call":["mechanism.legacy_earn_margin",1e+308,1e+308],"answer":{"value":0.0}}
+{"call":["mechanism.legacy_earn_margin",0.0,1e+308],"answer":{"value":-1e+308}}
+{"call":["mechanism.legacy_earn_margin",Infinity,Infinity],"answer":{"value":NaN}}
+{"call":["mechanism.legacy_earn_margin",1,2],"answer":{"value":-1}}
+{"call":["mechanism.legacy_earn_margin",NaN,1],"answer":{"value":NaN}}
+{"call":["mechanism.legacy_earn_margin",1,NaN],"answer":{"value":NaN}}
+{"call":["mechanism.legacy_earn_margin",1,0.5],"answer":{"value":0.5}}
+{"call":["mechanism.legacy_earn_margin",9223372036854775808,9223372036854775807],"answer":{"value":1}}
+{"call":["mechanism.legacy_earn_margin",1180591620717411303424,1180591620717411303424],"answer":{"value":0}}
+{"call":["mechanism.legacy_earn_margin",1180591620717411303424,0.5],"answer":{"value":1.1805916207174113e+21}}
+{"call":["mechanism.legacy_earn_margin",9007199254740993,9007199254740993],"answer":{"value":0}}
+{"call":["mechanism.legacy_earn_margin",0.5,0.1],"answer":{"value":0.4}}
+{"call":["mechanism.legacy_earn_margin",0.5,0.1],"answer":{"value":0.4}}
+{"call":["mechanism.legacy_earn_margin",0.5,0.1],"answer":{"value":0.4}}
+{"call":["mechanism.legacy_earn_margin",0.1,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_earn_margin",0.1,0.5],"answer":{"value":-0.4}}
+{"call":["mechanism.legacy_earn_margin",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216],"answer":{"value":0}}
+{"call":["mechanism.legacy_earn_margin",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_earn_margin",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,Infinity],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_earn_margin",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,NaN],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_earn_margin",-179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,0.5],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_earn_margin",-179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,-Infinity],"answer":{"error":["OverflowError","int too large to convert to float"]}}
+{"call":["mechanism.legacy_earn_margin",9007199254740992,9007199254740992.0],"answer":{"value":0.0}}
+{"call":["mechanism.legacy_earn_margin",9007199254740993,9007199254740992.0],"answer":{"value":0.0}}
+{"call":["mechanism.legacy_earn_margin",9007199254740991,9007199254740992.0],"answer":{"value":-1.0}}
+{"call":["mechanism.legacy_earn_margin",9007199254740992.0,9007199254740993],"answer":{"value":0.0}}
+{"call":["mechanism.legacy_earn_margin",-1,0],"answer":{"value":-1}}
+{"call":["mechanism.legacy_earn_margin",0.0,0],"answer":{"value":0.0}}
+{"call":["mechanism.legacy_earn_margin",5e-324,0],"answer":{"value":5e-324}}
+{"call":["mechanism.legacy_earn_margin",1,1e+308],"answer":{"value":-1e+308}}
+{"call":["mechanism.legacy_earn_margin",0.0,-1e+308],"answer":{"value":1e+308}}
+{"call":["mechanism.legacy_earn_margin",0,89884656743115795386465259539451236680898848947115328636715040578866337902750481566354238661203768010560056939935696678829394884407208311246423715319737062188883946712432742638151109800623047059726541476042502884419075341171231440736956555270413618581675255342293149119973622969239858152417678164812112068608],"answer":{"value":-89884656743115795386465259539451236680898848947115328636715040578866337902750481566354238661203768010560056939935696678829394884407208311246423715319737062188883946712432742638151109800623047059726541476042502884419075341171231440736956555270413618581675255342293149119973622969239858152417678164812112068608}}
+{"call":["mechanism.legacy_earn_margin",1e+20,8000.0],"answer":{"value":1e+20}}
+{"call":["mechanism.legacy_earn_margin",1e+20,18446744073709551616],"answer":{"value":8.155325592629045e+19}}
+{"call":["mechanism.legacy_earn_margin",8000.0,8000.0],"answer":{"value":0.0}}
+{"call":["mechanism.legacy_earn_margin",8000.0,8000.0],"answer":{"value":0.0}}
+{"call":["mechanism.legacy_earn_margin",1e+20,8000.0],"answer":{"value":1e+20}}
+{"call":["mechanism.legacy_earn_margin",1e+20,8000.0],"answer":{"value":1e+20}}
+{"call":["mechanism.legacy_earn_margin",0,18014398509481986],"answer":{"value":-18014398509481986}}
+{"call":["mechanism.legacy_earn_margin",0,18014398509481987],"answer":{"value":-18014398509481987}}
+{"call":["mechanism.legacy_earn_margin",0,18014398509481990],"answer":{"value":-18014398509481990}}
+{"call":["mechanism.legacy_earn_margin",0,1208925819614629308923904],"answer":{"value":-1208925819614629308923904}}
+{"call":["mechanism.legacy_earn_margin",0,1208925819614629308923905],"answer":{"value":-1208925819614629308923905}}
+{"call":["mechanism.legacy_earn_margin",{"amount":1},{"amount":10}],"answer":{"value":-9}}
+{"call":["mechanism.legacy_earn_margin",{"amount":340282366920938463463374607431768211455},{"amount":340282366920938463463374607431768211455}],"answer":{"value":0}}
+{"call":["mechanism.legacy_earn_margin",1,{"amount":10}],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_earn_margin",{"amount":1},1],"answer":{"error":["TypeError","cannot mix legacy numeric quantities with Amount values"]}}
+{"call":["mechanism.legacy_certificate_payable",0,true,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",1,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",100,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",100,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",0.5,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",0.1,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",0.3,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",0.5,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",-0.0,true,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",1.0,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",1.0,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",1e+308,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",0.0,true,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",Infinity,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",1,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",NaN,true,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",1,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",1,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",9223372036854775808,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",1180591620717411303424,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",1180591620717411303424,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",9007199254740993,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",0.5,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",0.5,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",0.5,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",0.1,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",0.1,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",-179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,true,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",-179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216,true,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",9007199254740992,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",9007199254740993,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",9007199254740991,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",9007199254740992.0,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",-1,true,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",0.0,true,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",5e-324,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",1,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",0.0,true,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",0,true,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",1e+20,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",1e+20,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",8000.0,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",8000.0,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",1e+20,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",1e+20,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",0,true,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",0,true,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",0,true,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",0,true,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",0,true,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",{"amount":1},true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",{"amount":340282366920938463463374607431768211455},true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",0,false,false,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",1,false,false,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",0.5,false,false,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",-0.0,false,false,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",{"amount":0},false,false,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",{"amount":1},false,false,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",0,false,false,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",1,false,false,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",0.5,false,false,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",-0.0,false,false,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",{"amount":0},false,false,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",{"amount":1},false,false,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",0,false,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",1,false,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",0.5,false,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",-0.0,false,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",{"amount":0},false,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",{"amount":1},false,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",0,false,true,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",1,false,true,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",0.5,false,true,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",-0.0,false,true,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",{"amount":0},false,true,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",{"amount":1},false,true,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",0,true,false,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",1,true,false,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",0.5,true,false,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",-0.0,true,false,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",{"amount":0},true,false,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",{"amount":1},true,false,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",0,true,false,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",1,true,false,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",0.5,true,false,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",-0.0,true,false,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",{"amount":0},true,false,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",{"amount":1},true,false,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",0,true,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",1,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",0.5,true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",-0.0,true,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",{"amount":0},true,true,false],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",{"amount":1},true,true,false],"answer":{"value":true}}
+{"call":["mechanism.legacy_certificate_payable",0,true,true,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",1,true,true,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",0.5,true,true,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",-0.0,true,true,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",{"amount":0},true,true,true],"answer":{"value":false}}
+{"call":["mechanism.legacy_certificate_payable",{"amount":1},true,true,true],"answer":{"value":false}}

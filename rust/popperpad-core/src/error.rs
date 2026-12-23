@@ -2,7 +2,7 @@
 
 use std::fmt::{Display, Formatter};
 
-pub type Result<T> = std::result::Result<T, Error>;
+pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// `class` is the Python exception's name. Both parts can end up in a doctor report or on a terminal, so they are
 /// part of the behaviour the two implementations share.
@@ -33,6 +33,11 @@ impl Error {
         Self::new("TypeError", message)
     }
 
+    /// A value exceeds [`crate::values::MAX_NESTING`].
+    pub fn nested_too_deeply() -> Self {
+        Self::new("NestedTooDeeply", "object is nested too deeply")
+    }
+
     /// Whether Python code that catches `ValueError` would catch this error.
     #[must_use]
     pub fn is_value_error(&self) -> bool {
@@ -40,9 +45,12 @@ impl Error {
             self.class,
             "ValueError"
                 | "ValidationError"
+                | "NestedTooDeeply"
                 | "JSONDecodeError"
                 | "UnicodeDecodeError"
                 | "UnicodeEncodeError"
+                | "KurateAdapterError"
+                | "LiteratureAdapterError"
         )
     }
 }

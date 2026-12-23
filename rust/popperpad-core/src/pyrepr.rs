@@ -5,24 +5,26 @@ use std::fmt::Write as _;
 
 #[must_use]
 pub fn repr_str(text: &str) -> String {
-    let quote = if text.contains('\'') && !text.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
+    repr_points(text.chars().map(u32::from))
+}
+
+/// `repr` of the text with these code points, which may be halves of surrogate pairs.
+#[must_use]
+pub fn repr_points(points: impl Iterator<Item = u32> + Clone) -> String {
+    let has = |mark: char| points.clone().any(|code| code == u32::from(mark));
+    let quote = if has('\'') && !has('"') { '"' } else { '\'' };
     let mut out = String::from(quote);
-    for character in text.chars() {
-        let code = u32::from(character);
-        match character {
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            _ if character == quote => {
+    for code in points {
+        match char::from_u32(code) {
+            Some('\\') => out.push_str("\\\\"),
+            Some('\n') => out.push_str("\\n"),
+            Some('\r') => out.push_str("\\r"),
+            Some('\t') => out.push_str("\\t"),
+            Some(character) if character == quote => {
                 out.push('\\');
                 out.push(quote);
             }
-            _ if is_printable(character) => out.push(character),
+            Some(character) if is_printable(character) => out.push(character),
             _ if code <= 0xff => write!(out, "\\x{code:02x}").expect("writing to a string"),
             _ if code <= 0xffff => write!(out, "\\u{code:04x}").expect("writing to a string"),
             _ => write!(out, "\\U{code:08x}").expect("writing to a string"),
@@ -33,7 +35,7 @@ pub fn repr_str(text: &str) -> String {
 }
 
 /// Python's `str.isprintable` for one character, except that characters which Unicode has not assigned count as
-/// printable. Which ones those are depends on the Python version.
+/// printable. Which ones those are depends on the Python version. The ones that never will be assigned are not printable.
 fn is_printable(character: char) -> bool {
     let code = u32::from(character);
     let format_or_space = matches!(
@@ -53,6 +55,7 @@ fn is_printable(character: char) -> bool {
             | 0x2066..=0x206f
             | 0x3000
             | 0xe000..=0xf8ff
+            | 0xfdd0..=0xfdef
             | 0xfeff
             | 0xfff9..=0xfffb
             | 0x1_10bd
@@ -64,7 +67,17 @@ fn is_printable(character: char) -> bool {
             | 0xe_0020..=0xe_007f
             | 0xf_0000..=0x10_ffff
     );
-    !character.is_control() && !format_or_space
+    let never_assigned = code & 0xfffe == 0xfffe;
+    !character.is_control() && !format_or_space && !never_assigned
+}
+
+/// Python's `str(value)`.
+#[must_use]
+pub fn to_str(value: &Json) -> String {
+    match value {
+        Json::Str(text) => text.clone(),
+        other => repr(other),
+    }
 }
 
 #[must_use]

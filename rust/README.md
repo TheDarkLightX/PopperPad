@@ -22,8 +22,26 @@ The Python code in `src/popperpad` is the reference. This workspace implements t
 ## Known differences
 
 - A JSON escape for half a surrogate pair (`"\ud800"`) is refused when text is read. Python reads it and fails when the
-  value is written as UTF-8.
-- JSON may nest 1,000 levels. Python's limit depends on its version and on the caller's stack.
+  value is written as UTF-8. The adapter's request reader gives Python's answer, because that answer is committed.
+- JSON text may nest 1,000 levels. Python's limit depends on its version and on the caller's stack. A debug build needs
+  more than the 2 MiB of a Rust thread for that; a release build does not. A committed value nests at most 128 levels
+  in both.
+- Neither reads an integer of more than 4,300 digits. Rust writes one that its caller made; Python raises `ValueError`.
+- `log::verify` and the readers of `log.rs` and `outbox.rs` take text. Python decodes a log file while it reads it, so
+  records before a byte that is not UTF-8 may come first there. An append decodes all of the file first in both.
+- A `ValidatedCommitRecord` comes only from `validate_commit_record`. Python's constructor is public.
 - Error texts follow Python 3.12. The `json` module of other versions words a few of them differently.
 - `repr` shows characters that Unicode has not assigned as they are. Python escapes them, and which ones they are
   depends on its version.
+- Where Python answers in the order of a set, which differs between runs, Rust answers in the order of the text.
+- The sums of floats in `mechanism::legacy` are those of Python 3.12. Earlier versions do not make up for rounding.
+- A position in a plan chart or a rule is never negative. Python counts a negative rule position from the end.
+- `recipe` has no regular expressions. It names the pattern that it needs answered, and its caller asks an engine with
+  Python's dialect and calls again.
+- An exit code that was observed is an `i64`. Byte sizes and durations are `u64`.
+- A frozen value and a plain one are the same `Json`, so an error text shows a frozen array as a list, not as a tuple.
+- `lower` and `casefold` follow the Unicode version of the Rust release. Python 3.12 has Unicode 15, and leaves the
+  capital letters that came later as they are. A capital sigma before U+0295 or U+1171E, or after them at the end of a
+  word, becomes another small sigma, because Unicode 16 changed what those two characters are.
+- `MarketStateViolationCode` leaves out the codes that Rust's types rule out, those of invalid terms, which cannot be
+  constructed, and `terminal_retains_escrow`, which Python declares and never reports.

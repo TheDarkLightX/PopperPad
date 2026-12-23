@@ -65,6 +65,11 @@ def cases() -> Iterator[list[Any]]:
     for text in (*NUMBERS, *STRINGS, *STRUCTURES, "1" * 4_300, "1" * 4_301, "-" + "1" * 4_301):
         for call in READERS:
             yield [f"foundation.{call}", text]
+    for levels in (128, 129, 130):
+        for text in ("[" * levels + "]" * levels, '{"a":' * levels + "1" + "}" * levels, '{"z":1.5,"a":' * levels + "[]" + "}" * levels):
+            for call in ("freeze", "v1_bytes", "v2_bytes"):
+                yield [f"foundation.{call}", text]
+    yield ["foundation.freeze", '[{"b":' + "[" * 128 + "]" * 128 + ',"a":' + "[" * 129 + "]" * 129 + "}]"]
     for left in VALUES:
         for right in VALUES:
             yield ["foundation.equal", left, right]
@@ -122,6 +127,9 @@ def _is_exempt(text: str) -> bool:
 
 def random_call(rng: random.Random) -> list[Any]:
     text = _text(rng)
+    if rng.random() < 0.05:  # near the deepest that is allowed
+        levels = rng.randrange(122, 132)
+        text = "[" * levels + text + "]" * levels
     if rng.random() < 0.4 and text:  # damage it somewhere
         at = rng.randrange(len(text))
         text = text[:at] + rng.choice(("", " ", "\n", ",", '"', "}", "]", "\\", "é", "0", "\\u12", "e")) + text[at + rng.randrange(2):]
