@@ -65,6 +65,11 @@ STATUS_COLORS = {
 # What a pad holds is shown as ``Text``. In a plain string, "[...]" would be read as markup.
 
 
+def _plain(value: Any) -> str:
+    """The value as text, without the characters that steer a terminal or change the order of others."""
+    return "".join(one if one.isprintable() else " " if one.isspace() else "\ufffd" for one in str(value))
+
+
 class DashboardWidget(Static):
     """Pad statistics: object count, log head, schema distribution. A message can take their place."""
 
@@ -79,7 +84,7 @@ class DashboardWidget(Static):
         try:
             self.update(self._stats())
         except (OSError, ValueError) as error:
-            self.update(Text(f"Error: {error}", style="red"))
+            self.update(_error(error))
 
     def _stats(self) -> Panel:
         stats = self._pad.log.stats()
@@ -90,11 +95,11 @@ class DashboardWidget(Static):
         table.add_row("objects", str(doctor.stats.get("objects", 0)))
         table.add_row("blobs", str(doctor.stats.get("blobs", 0)))
         table.add_row("log events", str(stats.get("event_count", 0)))
-        table.add_row("log head", str(stats.get("head", ""))[:20] + "...")
+        table.add_row("log head", Text(_plain(stats.get("head", ""))[:20] + "..."))
         table.add_row("integrity", "OK" if doctor.ok else f"{len(doctor.issues)} issues")
         schemas = doctor.stats.get("schemas", {})
         schema_str = ", ".join(f"{k}: {v}" for k, v in sorted(schemas.items()))
-        table.add_row("schemas", Text(schema_str or "(none)"))
+        table.add_row("schemas", Text(_plain(schema_str) or "(none)"))
         return Panel(table, title="[bold]Pad Dashboard[/]", border_style="blue")
 
 
@@ -116,8 +121,8 @@ class ObjectListWidget(ListView):
                     continue
                 ref = str(record.get("obj_ref", ""))
                 schema = str(record.get("obj_schema", ""))
-                label = Text(f"{schema.split('/')[-1]}  ", style="cyan")
-                label.append(ref[:20], style="dim")
+                label = Text(f"{_plain(schema.removeprefix('popperpad/'))}  ", style="cyan")
+                label.append(_plain(ref[:20]), style="dim")
                 self.append(ListItem(Label(label), name=ref))
 
 
@@ -134,14 +139,17 @@ class DetailWidget(Static):
         try:
             obj = self._pad.get_object(ref)
         except Exception as e:
-            self.update(Text(f"Error: {e}", style="red"))
+            self.update(_error(e))
             return
-        if not isinstance(obj, dict):
-            self.update(Text(str(obj), style="dim"))
-            return
-        tree = Tree(Text(str(obj.get("schema", "unknown")), style="bold cyan"))
-        _add_fields(tree, obj, depth=0)
-        self.update(tree)
+        self.update(_object_tree(obj))
+
+
+def _object_tree(obj: Any) -> Text | Tree:
+    if not isinstance(obj, dict):
+        return Text(_plain(obj), style="dim")
+    tree = Tree(Text(_plain(obj.get("schema", "unknown")), style="bold cyan"))
+    _add_fields(tree, obj, depth=0)
+    return tree
 
 
 def _add_fields(tree: Tree, data: dict[str, Any], depth: int) -> None:
@@ -151,21 +159,21 @@ def _add_fields(tree: Tree, data: dict[str, Any], depth: int) -> None:
     for key in sorted(data):
         value = data[key]
         if isinstance(value, dict) and depth < 3:
-            _add_fields(tree.add(Text(key, style="yellow")), value, depth + 1)
+            _add_fields(tree.add(Text(_plain(key), style="yellow")), value, depth + 1)
         elif isinstance(value, list):
-            branch = tree.add(Text.assemble((key, "yellow"), f" ({len(value)} items)"))
+            branch = tree.add(Text.assemble((_plain(key), "yellow"), f" ({len(value)} items)"))
             for i, item in enumerate(value[:5]):
                 if isinstance(item, dict):
                     _add_fields(branch.add(Text(f"[{i}]", style="dim")), item, depth + 1)
                 else:
-                    branch.add(Text.assemble((f"[{i}]", "dim"), f" {item}"))
+                    branch.add(Text.assemble((f"[{i}]", "dim"), f" {_plain(item)}"))
             if len(value) > 5:
                 branch.add(f"[dim]... {len(value) - 5} more[/]")
         else:
-            shown = str(value)
+            shown = _plain(value)
             if len(shown) > 60:
                 shown = shown[:57] + "..."
-            tree.add(Text.assemble((key, "yellow"), ": ", (shown, "white")))
+            tree.add(Text.assemble((_plain(key), "yellow"), ": ", (shown, "white")))
 
 
 class PopperPadTUI(App):
@@ -230,7 +238,11 @@ class PopperPadTUI(App):
 
 
 def _issue(issue: Mapping[str, Any]) -> Text:
-    return Text.assemble((str(issue.get("kind", "?")), "yellow"), f": {issue.get('error', '')}")
+    return Text.assemble((_plain(issue.get("kind", "?")), "yellow"), f": {_plain(issue.get('error', ''))}")
+
+
+def _error(error: Exception) -> Text:
+    return Text(f"Error: {_plain(error)}", style="red")
 
 
 def run_tui(pad_root: str) -> None:
@@ -252,11 +264,11 @@ def print_dashboard(pad_root: str) -> None:
     table.add_row("Objects", str(doctor.stats.get("objects", 0)))
     table.add_row("Blobs", str(doctor.stats.get("blobs", 0)))
     table.add_row("Log Events", str(stats.get("event_count", 0)))
-    table.add_row("Log Head", str(stats.get("head", ""))[:32])
+    table.add_row("Log Head", Text(_plain(stats.get("head", ""))[:32]))
     table.add_row("Integrity", "[green]OK[/]" if doctor.ok else f"[red]{len(doctor.issues)} issues[/]")
     schemas = doctor.stats.get("schemas", {})
     for schema, count in sorted(schemas.items()):
-        table.add_row(Text(f"  {schema}"), str(count))
+        table.add_row(Text(f"  {_plain(schema)}"), str(count))
     console.print(table)
     if doctor.issues:
         console.print("[bold red]Issues:[/]")
