@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
+
+from .strict_json import canonical_bytes, parse_strict_json, sha256_ref
 
 LITERATURE_CANDIDATE_SCHEMA_V1 = "research-discovery/literature-candidate/v1"
 LITERATURE_RELATION_SCHEMA_V1 = "research-discovery/literature-relation/v1"
@@ -49,61 +50,10 @@ class LiteratureBatch:
     source_path: str
 
 
-def _sha256_ref(data: bytes) -> str:
-    return "sha256:" + hashlib.sha256(data).hexdigest()
-
-
-def _canonical_value(value: Any) -> Any:
-    if isinstance(value, Decimal):
-        return {"$decimal": format(value, "f")}
-    if isinstance(value, Mapping):
-        return {str(key): _canonical_value(child) for key, child in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_canonical_value(child) for child in value]
-    return value
-
-
-def _canonical_bytes(value: Any) -> bytes:
-    return json.dumps(
-        _canonical_value(value),
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        allow_nan=False,
-    ).encode("utf-8")
-
-
-def _reject_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in out:
-            raise LiteratureAdapterError("MALFORMED_EXPORT", f"duplicate JSON key: {key}")
-        out[key] = value
-    return out
-
-
-def _reject_constant(value: str) -> None:
-    raise LiteratureAdapterError("MALFORMED_EXPORT", f"non-finite JSON number: {value}")
-
-
 def _parse_json(raw: bytes) -> Mapping[str, Any]:
     if len(raw) > MAX_EXPORT_BYTES:
         raise LiteratureAdapterError("EXPORT_TOO_LARGE", "export exceeds 32 MiB")
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise LiteratureAdapterError("MALFORMED_EXPORT", "export is not UTF-8") from exc
-    try:
-        value = json.loads(
-            text,
-            object_pairs_hook=_reject_duplicate_pairs,
-            parse_float=Decimal,
-            parse_constant=_reject_constant,
-        )
-    except LiteratureAdapterError:
-        raise
-    except (json.JSONDecodeError, InvalidOperation, ValueError) as exc:
-        raise LiteratureAdapterError("MALFORMED_EXPORT", "export is not strict JSON") from exc
+    value = parse_strict_json(raw, noun="export", malformed=lambda detail: LiteratureAdapterError("MALFORMED_EXPORT", detail))
     if not isinstance(value, Mapping):
         raise LiteratureAdapterError("SCHEMA_DRIFT", "top-level export must be an object")
     return value
@@ -237,7 +187,7 @@ def _candidate(
     retrieval_policy_kind: str,
 ) -> dict[str, Any]:
     paper, work_key = _paper(record, provider_id=provider_id)
-    record_ref = _sha256_ref(_canonical_bytes(record))
+    record_ref = sha256_ref(canonical_bytes(record))
     candidate_key = f"{provider}:{record_ref.removeprefix('sha256:')}"
     return {
         "schema": LITERATURE_CANDIDATE_SCHEMA_V1,
@@ -324,7 +274,7 @@ def _normalize_citracer(payload: Mapping[str, Any], snapshot_ref: str) -> tuple[
             "context": _text(raw_edge.get("context"), "edge.context", maximum=100_000),
             "snapshot_ref": snapshot_ref,
         }
-        relation_ref = _sha256_ref(_canonical_bytes(semantic))
+        relation_ref = sha256_ref(canonical_bytes(semantic))
         relation_key = "citracer:" + relation_ref.removeprefix("sha256:")
         if relation_key in relation_keys:
             continue
@@ -405,7 +355,7 @@ def normalize_literature_export(
     if provider_name not in SUPPORTED_PROVIDERS:
         raise LiteratureAdapterError("INVALID_REQUEST", f"unsupported provider: {provider_name}")
     payload = _parse_json(raw)
-    snapshot_ref = _sha256_ref(raw)
+    snapshot_ref = sha256_ref(raw)
     if provider_name == "citracer":
         candidates, relations, warnings = _normalize_citracer(payload, snapshot_ref)
     else:
@@ -424,7 +374,7 @@ def normalize_literature_export(
 
 def candidate_receipt_ref(candidate: Mapping[str, Any]) -> str:
     validate_literature_candidate(candidate)
-    return _sha256_ref(_canonical_bytes(candidate))
+    return sha256_ref(canonical_bytes(candidate))
 
 
 def build_batch_object(
@@ -563,7 +513,7 @@ def validate_literature_candidate(candidate: Mapping[str, Any]) -> None:
         maximum=128,
         required=True,
     )
-    _canonical_bytes(candidate)
+    canonical_bytes(candidate)
 
 
 def validate_literature_relation(relation: Mapping[str, Any]) -> None:
@@ -589,7 +539,7 @@ def validate_literature_relation(relation: Mapping[str, Any]) -> None:
     _integer(relation.get("depth"), "relation.depth", minimum=0, maximum=10_000)
     _text(relation.get("context"), "relation.context", maximum=100_000)
     _require_ref(relation.get("snapshot_ref"), "relation.snapshot_ref")
-    _canonical_bytes(relation)
+    canonical_bytes(relation)
 
 
 def validate_literature_batch(batch: Mapping[str, Any]) -> None:
@@ -618,7 +568,7 @@ def validate_literature_batch(batch: Mapping[str, Any]) -> None:
     _strings(batch.get("warnings"), "batch.warnings", maximum_items=1_000, maximum_text=10_000)
     if tuple(batch.get("non_claims", ())) != LITERATURE_NON_CLAIMS:
         raise ValueError("literature batch non_claims are invalid")
-    _canonical_bytes(batch)
+    canonical_bytes(batch)
 
 
 def validate_literature_failure(failure: Mapping[str, Any]) -> None:
@@ -640,7 +590,7 @@ def validate_literature_failure(failure: Mapping[str, Any]) -> None:
     _exact_keys(error, {"code", "detail"}, "literature failure error")
     _text(error.get("code"), "error.code", maximum=128, required=True)
     _text(error.get("detail"), "error.detail", maximum=2_000, required=True)
-    _canonical_bytes(failure)
+    canonical_bytes(failure)
 
 
 __all__ = [

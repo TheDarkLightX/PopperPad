@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 import urllib.error
 import urllib.parse
@@ -16,6 +14,7 @@ from ..schemas import (
     SCHEMA_DISCOVERY_CANDIDATE_V1,
     SCHEMA_DISCOVERY_FAILURE_V1,
 )
+from .strict_json import canonical_bytes, parse_strict_json, sha256_ref
 
 DISCOVERY_CANDIDATE_SCHEMA_V1 = SCHEMA_DISCOVERY_CANDIDATE_V1
 DISCOVERY_BATCH_SCHEMA_V1 = SCHEMA_DISCOVERY_BATCH_V1
@@ -79,59 +78,8 @@ class KurateBatch:
     snapshot_ref: str
 
 
-def _sha256_ref(data: bytes) -> str:
-    return "sha256:" + hashlib.sha256(data).hexdigest()
-
-
-def _canonical_value(value: Any) -> Any:
-    if isinstance(value, Decimal):
-        return {"$decimal": format(value, "f")}
-    if isinstance(value, Mapping):
-        return {str(key): _canonical_value(child) for key, child in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_canonical_value(child) for child in value]
-    return value
-
-
-def _canonical_bytes(value: Any) -> bytes:
-    return json.dumps(
-        _canonical_value(value),
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        allow_nan=False,
-    ).encode("utf-8")
-
-
-def _reject_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in out:
-            raise KurateAdapterError("MALFORMED_RESPONSE", f"duplicate JSON key: {key}")
-        out[key] = value
-    return out
-
-
-def _reject_constant(value: str) -> None:
-    raise KurateAdapterError("MALFORMED_RESPONSE", f"non-finite JSON number: {value}")
-
-
 def _parse_json(raw: bytes) -> Mapping[str, Any]:
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise KurateAdapterError("MALFORMED_RESPONSE", "response is not UTF-8") from exc
-    try:
-        value = json.loads(
-            text,
-            object_pairs_hook=_reject_duplicate_pairs,
-            parse_float=Decimal,
-            parse_constant=_reject_constant,
-        )
-    except KurateAdapterError:
-        raise
-    except (json.JSONDecodeError, InvalidOperation, ValueError) as exc:
-        raise KurateAdapterError("MALFORMED_RESPONSE", "response is not strict JSON") from exc
+    value = parse_strict_json(raw, noun="response", malformed=lambda detail: KurateAdapterError("MALFORMED_RESPONSE", detail))
     if not isinstance(value, Mapping):
         raise KurateAdapterError("SCHEMA_DRIFT", "top-level response must be an object")
     return value
@@ -386,7 +334,7 @@ def normalize_kurate_response(
         raise KurateAdapterError("SCHEMA_DRIFT", "response contains more rows than requested")
     semantic_snapshot = {"dataset": payload.get("dataset"), "total": payload.get("total"), "rows": rows}
     try:
-        snapshot_ref = _sha256_ref(_canonical_bytes(semantic_snapshot))
+        snapshot_ref = sha256_ref(canonical_bytes(semantic_snapshot))
     except (TypeError, ValueError) as exc:
         raise KurateAdapterError("MALFORMED_RESPONSE", "response contains non-canonical values") from exc
     candidates = tuple(
@@ -409,7 +357,7 @@ def normalize_kurate_response(
         query=dict(query),
         candidates=candidates,
         raw_response=bytes(raw),
-        raw_response_ref=_sha256_ref(raw),
+        raw_response_ref=sha256_ref(raw),
         snapshot_ref=snapshot_ref,
     )
 
@@ -576,7 +524,7 @@ def validate_discovery_candidate(candidate: Mapping[str, Any]) -> None:
     position = selection.get("position")
     if isinstance(position, bool) or not isinstance(position, int) or not 0 <= position <= 1_000_040:
         raise ValueError("discovery candidate position is invalid")
-    _canonical_bytes(candidate)
+    canonical_bytes(candidate)
 
 
 def validate_discovery_batch(batch: Mapping[str, Any]) -> None:
@@ -637,7 +585,7 @@ def validate_discovery_batch(batch: Mapping[str, Any]) -> None:
         raise ValueError("discovery batch has more candidates than requested")
     if tuple(batch.get("non_claims", ())) != DISCOVERY_NON_CLAIMS:
         raise ValueError("discovery batch non_claims are invalid")
-    _canonical_bytes(batch)
+    canonical_bytes(batch)
 
 
 def validate_discovery_failure(failure: Mapping[str, Any]) -> None:
@@ -683,7 +631,7 @@ def validate_discovery_failure(failure: Mapping[str, Any]) -> None:
     _bounded_text(failure["error"].get("detail"), "error.detail", maximum=1024)
     if failure.get("non_claim") != DISCOVERY_FAILURE_NON_CLAIM:
         raise ValueError("discovery failure non_claim is invalid")
-    _canonical_bytes(failure)
+    canonical_bytes(failure)
 
 
 __all__ = [
