@@ -37,8 +37,10 @@ class Doctor:
     def __init__(self, *, cas: Any, log: Any) -> None:
         self._cas = cas
         self._log = log
+        self._blob_errors: dict[str, str | None] = {}
 
     def check(self, *, strict: bool = True) -> DoctorReport:
+        self._blob_errors = {}
         issues: list[dict[str, Any]] = []
         self._verify_log(issues)
         loaded = self._load_objects(issues)
@@ -115,10 +117,19 @@ class Doctor:
         media_type = record.get("media_type")
         if media_type is not None and not isinstance(media_type, str):
             issues.append({"kind": "record", "line": i + 1, "error": "invalid media_type"})
-        try:
-            self._cas.get_bytes(str(blob_ref))
-        except Exception as e:
-            issues.append({"kind": "blob", "ref": str(blob_ref), "error": f"{type(e).__name__}: {e}"})
+        error = self._blob_error(str(blob_ref))
+        if error is not None:
+            issues.append({"kind": "blob", "ref": str(blob_ref), "error": error})
+
+    def _blob_error(self, ref: str) -> str | None:
+        """Why a blob cannot be read, or None. Each blob is read and hashed once per check, however many use it."""
+        if ref not in self._blob_errors:
+            try:
+                self._cas.get_bytes(ref)
+                self._blob_errors[ref] = None
+            except Exception as e:
+                self._blob_errors[ref] = f"{type(e).__name__}: {e}"
+        return self._blob_errors[ref]
 
     def _check_references(self, issues: list[dict[str, Any]], loaded: _LoadedObjects) -> None:
         for ref, obj in loaded.obj_by_ref.items():
@@ -309,10 +320,9 @@ class Doctor:
         if not is_ref(ref):
             issues.append({"kind": "blob_ref", "where": where, "error": "invalid sha256 ref", "ref": str(ref)})
             return
-        try:
-            self._cas.get_bytes(str(ref))
-        except Exception as e:
-            issues.append({"kind": "blob_ref", "where": where, "error": f"{type(e).__name__}: {e}", "ref": str(ref)})
+        error = self._blob_error(str(ref))
+        if error is not None:
+            issues.append({"kind": "blob_ref", "where": where, "error": error, "ref": str(ref)})
 
     def _check_supersedes_cycles(self, issues: list[dict[str, Any]], obj_by_ref: dict[str, Mapping[str, Any]]) -> None:
         graph = self._supersedes_graph(obj_by_ref)
