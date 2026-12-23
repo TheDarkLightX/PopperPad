@@ -68,7 +68,17 @@ refute checks fail. Where it does not hold, the reverse happens. No world is ass
 likely than another, and outcomes are never assumed independent.
 
 The plan is a finite chart. A cell is the set of checks already run in a fixed order. Each
-step either runs one more check or stops. The planner answers over every world at once:
+step either runs one more check or stops.
+
+The planner does not have to solve that chart. In each world, the extra cost of having run a
+set of checks, in any order, is their total cost minus one saving for each hypothesis they
+settle there. The saving is `pending_cost` or the cheapest check with the passing verdict,
+whichever is smaller. The worst world therefore saves the smaller of a hypothesis's two
+sides, and nothing while one side has not run. `within_budget` is the largest set whose
+worst extra cost fits the budget; ties go to the set that comes first in request order.
+`plan_from_chart` still solves the full chart, and the tests require equal answers.
+
+The planner answers over every world at once:
 
 | Field | Meaning |
 |---|---|
