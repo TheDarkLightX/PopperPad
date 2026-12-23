@@ -6,27 +6,13 @@ from typing import TypeAlias
 from .codec import canonical_hash, canonical_json_bytes, domain_frame
 from .result import Accept, Reject
 from .values import ClosedStrEnum, DeeplyImmutable, FrozenDict, JsonValue, freeze_json
-from .verifier_receipts import TrustedVerifierV1
+from .verifier_receipts import TrustedVerifierV1, _details, _require_ref, _valid_ref
 
 
 _BUNDLE_SIGNATURE_DOMAIN = "bundle-import-signature/v1"
 _BUNDLE_SIGNER_KEY_DOMAIN = "bundle-import-signer-key/v1"
 _BUNDLE_IMPORT_POLICY_DOMAIN = "bundle-import-policy/v1"
 _SIGNATURE_STATEMENT_SCHEMA = "popperpad/bundle-signature-statement/v1"
-
-
-def _valid_ref(value: object) -> bool:
-    if type(value) is not str or not value.startswith("sha256:"):
-        return False
-    suffix = value[7:]
-    return len(suffix) == 64 and suffix == suffix.lower() and all(
-        character in "0123456789abcdef" for character in suffix
-    )
-
-
-def _require_ref(field_name: str, value: object) -> None:
-    if not _valid_ref(value):
-        raise ValueError(f"{field_name} must be a lowercase sha256 ref")
 
 
 def _require_sorted_unique_strings(
@@ -39,12 +25,6 @@ def _require_sorted_unique_strings(
         raise TypeError(f"{field_name} must be a tuple of non-empty strings")
     if values != tuple(sorted(set(values))):
         raise ValueError(f"{field_name} must be sorted and unique")
-
-
-def _details(**values: JsonValue) -> FrozenDict[JsonValue]:
-    frozen = freeze_json(values)
-    assert isinstance(frozen, FrozenDict)
-    return frozen
 
 
 class SignatureAlgorithm(ClosedStrEnum):

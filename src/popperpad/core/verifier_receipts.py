@@ -5,7 +5,15 @@ from typing import Any, Mapping, TypeAlias
 
 from .codec import canonical_hash, canonical_json_bytes, domain_frame
 from .result import Accept, Reject
-from .values import ClosedStrEnum, DeeplyImmutable, FrozenDict, JsonValue, freeze_json, thaw_json
+from .values import (
+    SHA256_REF_RE,
+    ClosedStrEnum,
+    DeeplyImmutable,
+    FrozenDict,
+    JsonValue,
+    freeze_json,
+    thaw_json,
+)
 
 
 _STATEMENT_SCHEMA = "popperpad/verifier-statement/v1"
@@ -43,12 +51,7 @@ _RECEIPT_FIELDS = frozenset(
 
 
 def _valid_ref(value: object) -> bool:
-    if type(value) is not str or not value.startswith("sha256:"):
-        return False
-    suffix = value[7:]
-    return len(suffix) == 64 and suffix == suffix.lower() and all(
-        character in "0123456789abcdef" for character in suffix
-    )
+    return type(value) is str and bool(SHA256_REF_RE.fullmatch(value))
 
 
 def _require_ref(field_name: str, value: object) -> None:
