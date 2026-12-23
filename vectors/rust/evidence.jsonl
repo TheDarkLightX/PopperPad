@@ -18,7 +18,7 @@
 {"call":["evidence.decide_check_summary","refute",["pass","pass"]],"answer":{"value":"PASS"}}
 {"call":["evidence.decide_check_summary","prove",["pass","fail"]],"answer":{"value":"FAIL"}}
 {"call":["evidence.decide_check_summary","refute",["pass","fail"]],"answer":{"value":"PASS"}}
-{"call":["evidence.decide_check_summary","prove",["pass","inconclusive"]],"answer":{"value":"PASS"}}
+{"call":["evidence.decide_check_summary","prove",["pass","inconclusive"]],"answer":{"value":"INCONCLUSIVE"}}
 {"call":["evidence.decide_check_summary","refute",["pass","inconclusive"]],"answer":{"value":"PASS"}}
 {"call":["evidence.decide_check_summary","prove",["fail","pass"]],"answer":{"value":"FAIL"}}
 {"call":["evidence.decide_check_summary","refute",["fail","pass"]],"answer":{"value":"PASS"}}
@@ -26,7 +26,7 @@
 {"call":["evidence.decide_check_summary","refute",["fail","fail"]],"answer":{"value":"FAIL"}}
 {"call":["evidence.decide_check_summary","prove",["fail","inconclusive"]],"answer":{"value":"FAIL"}}
 {"call":["evidence.decide_check_summary","refute",["fail","inconclusive"]],"answer":{"value":"INCONCLUSIVE"}}
-{"call":["evidence.decide_check_summary","prove",["inconclusive","pass"]],"answer":{"value":"PASS"}}
+{"call":["evidence.decide_check_summary","prove",["inconclusive","pass"]],"answer":{"value":"INCONCLUSIVE"}}
 {"call":["evidence.decide_check_summary","refute",["inconclusive","pass"]],"answer":{"value":"PASS"}}
 {"call":["evidence.decide_check_summary","prove",["inconclusive","fail"]],"answer":{"value":"FAIL"}}
 {"call":["evidence.decide_check_summary","refute",["inconclusive","fail"]],"answer":{"value":"INCONCLUSIVE"}}
@@ -36,7 +36,7 @@
 {"call":["evidence.decide_check_summary","refute",["pass","pass","pass"]],"answer":{"value":"PASS"}}
 {"call":["evidence.decide_check_summary","prove",["pass","pass","fail"]],"answer":{"value":"FAIL"}}
 {"call":["evidence.decide_check_summary","refute",["pass","pass","fail"]],"answer":{"value":"PASS"}}
-{"call":["evidence.decide_check_summary","prove",["pass","pass","inconclusive"]],"answer":{"value":"PASS"}}
+{"call":["evidence.decide_check_summary","prove",["pass","pass","inconclusive"]],"answer":{"value":"INCONCLUSIVE"}}
 {"call":["evidence.decide_check_summary","refute",["pass","pass","inconclusive"]],"answer":{"value":"PASS"}}
 {"call":["evidence.decide_check_summary","prove",["pass","fail","pass"]],"answer":{"value":"FAIL"}}
 {"call":["evidence.decide_check_summary","refute",["pass","fail","pass"]],"answer":{"value":"PASS"}}
@@ -44,11 +44,11 @@
 {"call":["evidence.decide_check_summary","refute",["pass","fail","fail"]],"answer":{"value":"PASS"}}
 {"call":["evidence.decide_check_summary","prove",["pass","fail","inconclusive"]],"answer":{"value":"FAIL"}}
 {"call":["evidence.decide_check_summary","refute",["pass","fail","inconclusive"]],"answer":{"value":"PASS"}}
-{"call":["evidence.decide_check_summary","prove",["pass","inconclusive","pass"]],"answer":{"value":"PASS"}}
+{"call":["evidence.decide_check_summary","prove",["pass","inconclusive","pass"]],"answer":{"value":"INCONCLUSIVE"}}
 {"call":["evidence.decide_check_summary","refute",["pass","inconclusive","pass"]],"answer":{"value":"PASS"}}
 {"call":["evidence.decide_check_summary","prove",["pass","inconclusive","fail"]],"answer":{"value":"FAIL"}}
 {"call":["evidence.decide_check_summary","refute",["pass","inconclusive","fail"]],"answer":{"value":"PASS"}}
-{"call":["evidence.decide_check_summary","prove",["pass","inconclusive","inconclusive"]],"answer":{"value":"PASS"}}
+{"call":["evidence.decide_check_summary","prove",["pass","inconclusive","inconclusive"]],"answer":{"value":"INCONCLUSIVE"}}
 {"call":["evidence.decide_check_summary","refute",["pass","inconclusive","inconclusive"]],"answer":{"value":"PASS"}}
 {"call":["evidence.decide_check_summary","prove",["fail","pass","pass"]],"answer":{"value":"FAIL"}}
 {"call":["evidence.decide_check_summary","refute",["fail","pass","pass"]],"answer":{"value":"PASS"}}
@@ -68,11 +68,11 @@
 {"call":["evidence.decide_check_summary","refute",["fail","inconclusive","fail"]],"answer":{"value":"INCONCLUSIVE"}}
 {"call":["evidence.decide_check_summary","prove",["fail","inconclusive","inconclusive"]],"answer":{"value":"FAIL"}}
 {"call":["evidence.decide_check_summary","refute",["fail","inconclusive","inconclusive"]],"answer":{"value":"INCONCLUSIVE"}}
-{"call":["evidence.decide_check_summary","prove",["inconclusive","pass","pass"]],"answer":{"value":"PASS"}}
+{"call":["evidence.decide_check_summary","prove",["inconclusive","pass","pass"]],"answer":{"value":"INCONCLUSIVE"}}
 {"call":["evidence.decide_check_summary","refute",["inconclusive","pass","pass"]],"answer":{"value":"PASS"}}
 {"call":["evidence.decide_check_summary","prove",["inconclusive","pass","fail"]],"answer":{"value":"FAIL"}}
 {"call":["evidence.decide_check_summary","refute",["inconclusive","pass","fail"]],"answer":{"value":"PASS"}}
-{"call":["evidence.decide_check_summary","prove",["inconclusive","pass","inconclusive"]],"answer":{"value":"PASS"}}
+{"call":["evidence.decide_check_summary","prove",["inconclusive","pass","inconclusive"]],"answer":{"value":"INCONCLUSIVE"}}
 {"call":["evidence.decide_check_summary","refute",["inconclusive","pass","inconclusive"]],"answer":{"value":"PASS"}}
 {"call":["evidence.decide_check_summary","prove",["inconclusive","fail","pass"]],"answer":{"value":"FAIL"}}
 {"call":["evidence.decide_check_summary","refute",["inconclusive","fail","pass"]],"answer":{"value":"PASS"}}
@@ -80,7 +80,7 @@
 {"call":["evidence.decide_check_summary","refute",["inconclusive","fail","fail"]],"answer":{"value":"INCONCLUSIVE"}}
 {"call":["evidence.decide_check_summary","prove",["inconclusive","fail","inconclusive"]],"answer":{"value":"FAIL"}}
 {"call":["evidence.decide_check_summary","refute",["inconclusive","fail","inconclusive"]],"answer":{"value":"INCONCLUSIVE"}}
-{"call":["evidence.decide_check_summary","prove",["inconclusive","inconclusive","pass"]],"answer":{"value":"PASS"}}
+{"call":["evidence.decide_check_summary","prove",["inconclusive","inconclusive","pass"]],"answer":{"value":"INCONCLUSIVE"}}
 {"call":["evidence.decide_check_summary","refute",["inconclusive","inconclusive","pass"]],"answer":{"value":"PASS"}}
 {"call":["evidence.decide_check_summary","prove",["inconclusive","inconclusive","fail"]],"answer":{"value":"FAIL"}}
 {"call":["evidence.decide_check_summary","refute",["inconclusive","inconclusive","fail"]],"answer":{"value":"INCONCLUSIVE"}}

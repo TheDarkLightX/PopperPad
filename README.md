@@ -155,6 +155,10 @@ popperpad prove  --pad ./pad <hypothesis_ref> --context <context_ref>
 popperpad refute --pad ./pad <hypothesis_ref> --context <context_ref>
 ```
 
+`prove` passes only if every support recipe passes. If one was skipped, timed out or
+broke, and none failed, the verdict is `INCONCLUSIVE`. `refute` passes as soon as one recipe refutes.
+Both exit with 0 only for `PASS`.
+
 Inspect:
 
 ```bash
