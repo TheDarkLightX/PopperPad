@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import tempfile
@@ -196,9 +197,11 @@ class AppendOnlyLog:
     def _append_line_atomically_unlocked(self, obj: Mapping[str, Any]) -> None:
         existing = self.path.read_bytes() if self.path.exists() else b""
         require(not existing or existing.endswith(b"\n"), "log corruption: final record is incomplete")
+        # Same line rule as iter_raw_records. str.splitlines() would also break a record at a
+        # U+0085, U+2028 or U+2029 inside its text, which canonical JSON leaves unescaped.
         existing_records = (
             json.loads(line)
-            for line in existing.decode("utf-8").splitlines()
+            for line in io.StringIO(existing.decode("utf-8"), newline=None)
             if line.strip()
         )
         self._verify_records(existing_records)
