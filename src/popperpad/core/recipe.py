@@ -112,10 +112,14 @@ class RecipePlan(DeeplyImmutable):
 
 @dataclass(frozen=True, slots=True)
 class ProcessObservation(DeeplyImmutable):
+    """What a finished process left behind. A text that was cut holds only the first part of the output."""
+
     exit_code: int
     stdout_text: str
     stderr_text: str
     existing_paths: frozenset[str]
+    stdout_cut: bool
+    stderr_cut: bool
 
     def __post_init__(self) -> None:
         if type(self.exit_code) is not int:
@@ -126,17 +130,19 @@ class ProcessObservation(DeeplyImmutable):
             type(path) is str for path in self.existing_paths
         ):
             raise TypeError("existing_paths must be a frozenset of strings")
+        if type(self.stdout_cut) is not bool or type(self.stderr_cut) is not bool:
+            raise TypeError("stdout_cut and stderr_cut must be booleans")
         DeeplyImmutable.__post_init__(self)
 
 
 @dataclass(frozen=True, slots=True)
 class RecipeEvaluation(DeeplyImmutable):
-    status: str  # PASS|FAIL
+    status: str  # PASS|FAIL|ERROR
     reason: str
 
     def __post_init__(self) -> None:
-        if type(self.status) is not str or self.status not in {"PASS", "FAIL"}:
-            raise ValueError("status must be PASS or FAIL")
+        if type(self.status) is not str or self.status not in {"PASS", "FAIL", "ERROR"}:
+            raise ValueError("status must be PASS, FAIL or ERROR")
         _require_exact_string("reason", self.reason, non_empty=False)
         DeeplyImmutable.__post_init__(self)
 
@@ -385,22 +391,34 @@ def plan_recipe(recipe: Mapping[str, Any]) -> RecipePlan | Reject:
 
 
 def evaluate_observation(plan: RecipePlan, observation: ProcessObservation) -> RecipeEvaluation:
-    """Purely classify one captured process observation against the plan."""
+    """Purely classify one captured process observation against the plan.
+
+    PASS and FAIL hold whatever followed the part of the output that was kept. Otherwise the answer is ERROR.
+    """
 
     expected = plan.expectations
     if observation.exit_code != expected.exit_code:
         return RecipeEvaluation("FAIL", f"exit_code {observation.exit_code} != {expected.exit_code}")
 
+    undecided = ""
     for ok, reason in _checks(expected, observation):
-        if not ok:
+        if ok is False:
             return RecipeEvaluation("FAIL", reason)
+        if ok is None:
+            undecided = undecided or reason
+    if undecided:
+        return RecipeEvaluation("ERROR", f"{undecided} undecided: output was cut after {plan.max_output_bytes} bytes (max_output_bytes)")
     return RecipeEvaluation("PASS", "pass")
 
 
-def _checks(expected: Expectations, observation: ProcessObservation) -> Iterator[tuple[bool, str]]:
-    """One check at a time, so nothing after the first failure runs, in particular no slow pattern."""
+def _checks(expected: Expectations, observation: ProcessObservation) -> Iterator[tuple[bool | None, str]]:
+    """One check at a time, so nothing after the first failure runs, in particular no slow pattern.
 
-    stdout, stderr = observation.stdout_text, observation.stderr_text
+    None means that the part that was cut off decides.
+    """
+
+    stdout = (observation.stdout_text, observation.stdout_cut)
+    stderr = (observation.stderr_text, observation.stderr_cut)
     yield _contains(stdout, expected.stdout_contains, True, "stdout_contains")
     yield _contains(stderr, expected.stderr_contains, True, "stderr_contains")
     yield _contains(stdout, expected.stdout_not_contains, False, "stdout_not_contains")
@@ -411,17 +429,26 @@ def _checks(expected: Expectations, observation: ProcessObservation) -> Iterator
     yield _paths(observation.existing_paths, expected.files_not_exist, False, "files_not_exist")
 
 
-def _contains(text: str, needle: str | None, should_contain: bool, label: str) -> tuple[bool, str]:
+def _contains(
+    output: tuple[str, bool], needle: str | None, should_contain: bool, label: str
+) -> tuple[bool | None, str]:
     if needle is None:
         return True, ""
+    text, cut = output
     present = needle in text
+    if cut and not present:
+        return None, label
     ok = present if should_contain else not present
     return ok, "" if ok else f"{label} mismatch"
 
 
-def _regex(text: str, pattern: str | None, label: str) -> tuple[bool, str]:
+def _regex(output: tuple[str, bool], pattern: str | None, label: str) -> tuple[bool | None, str]:
     if pattern is None:
         return True, ""
+    text, cut = output
+    if cut:
+        # "$", "\b" and lookahead can change their mind when more text follows, so even a match decides nothing.
+        return None, label
     ok = re.search(pattern, text) is not None
     return ok, "" if ok else f"{label} mismatch"
 

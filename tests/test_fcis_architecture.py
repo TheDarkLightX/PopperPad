@@ -158,6 +158,8 @@ def test_recipe_observation_classification_is_pure() -> None:
         stdout_text="counterexample found",
         stderr_text="",
         existing_paths=frozenset({"witness.json"}),
+        stdout_cut=False,
+        stderr_cut=False,
     )
     assert evaluate_observation(planned, observation).status == "PASS"
     assert evaluate_observation(planned, observation) == evaluate_observation(planned, observation)

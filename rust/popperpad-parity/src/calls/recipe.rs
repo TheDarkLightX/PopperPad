@@ -58,6 +58,8 @@ fn evaluate(recipe: &Json, observed: &Json, engine: &Json) -> Answer {
         stdout_text: text(part("stdout_text")).to_owned(),
         stderr_text: text(part("stderr_text")).to_owned(),
         existing_paths: texts(part("existing_paths")),
+        stdout_cut: *part("stdout_cut") == Json::Bool(true),
+        stderr_cut: *part("stderr_cut") == Json::Bool(true),
     };
     let mut asked: Vec<Json> = Vec::new();
     let mut found = Vec::new();

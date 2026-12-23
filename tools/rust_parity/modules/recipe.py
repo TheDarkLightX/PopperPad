@@ -47,7 +47,8 @@ def _evaluate(recipe: Any, observed: dict[str, Any], _engine: Any) -> Any:
     plan = reference.plan_recipe(recipe)
     assert isinstance(plan, RecipePlan)
     observation = ProcessObservation(
-        observed["exit_code"], observed["stdout_text"], observed["stderr_text"], frozenset(observed["existing_paths"])
+        observed["exit_code"], observed["stdout_text"], observed["stderr_text"], frozenset(observed["existing_paths"]),
+        observed["stdout_cut"], observed["stderr_cut"],
     )
     return _with_patterns(lambda: reference.evaluate_observation(plan, observation))
 
@@ -143,7 +144,10 @@ BROKEN: tuple[Change, ...] = (
     ("exit_code", 2), ("stdout_contains", "YES"), ("stderr_contains", "yes"), ("stdout_not_contains", "e"), ("stderr_not_contains", "warn"),
     ("stdout_regex", "^es"), ("stderr_regex", "s$"), ("files_exist.1", "c"), ("files_not_exist.0", "b"),
 )
-OBSERVED = {"exit_code": 0, "stdout_text": "yes", "stderr_text": "warn", "existing_paths": ["a", "b"]}
+OBSERVED = {
+    "exit_code": 0, "stdout_text": "yes", "stderr_text": "warn", "existing_paths": ["a", "b"], "stdout_cut": False, "stderr_cut": False,
+}
+CUT = ({"stdout_cut": True}, {"stderr_cut": True}, {"stdout_cut": True, "stderr_cut": True})
 
 
 def cases() -> Iterator[list[Any]]:
@@ -154,7 +158,10 @@ def cases() -> Iterator[list[Any]]:
     broken = [*singles(HOLDS, BROKEN), *pairs(HOLDS, BROKEN), *singles(HOLDS, [(key, MISSING) for key in HOLDS])]
     for expect in (HOLDS, {}, *broken, changed(HOLDS, "files_exist", ["c", "d"]), changed(HOLDS, "files_not_exist", ["b", "a"])):
         yield _evaluate_call({"argv": ["a"], "expect": expect}, OBSERVED)
-    for observed in ({**OBSERVED, "exit_code": -9}, {"exit_code": 0, "stdout_text": "", "stderr_text": "", "existing_paths": []}):
+    for cut in CUT:
+        for expect in (HOLDS, {}, *singles(HOLDS, BROKEN), *({key: value} for key, value in HOLDS.items())):
+            yield _evaluate_call({"argv": ["a"], "max_output_bytes": 5, "expect": expect}, {**OBSERVED, **cut})
+    for observed in ({**OBSERVED, "exit_code": -9}, {**OBSERVED, "stdout_text": "", "stderr_text": "", "existing_paths": []}):
         yield _evaluate_call({"argv": ["a"], "expect": HOLDS}, observed)
 
 
@@ -225,7 +232,10 @@ def _places(value: Any, prefix: str = "") -> Iterator[str]:
 def _random_observation(rng: random.Random) -> dict[str, Any]:
     texts = [rng.choice(WORDS) + rng.choice(WORDS) for _ in range(2)]
     paths = sorted({_path(rng) for _ in range(rng.randrange(4))} - {""})
-    return {"exit_code": rng.choice((0, 0, 0, 1)), "stdout_text": texts[0], "stderr_text": texts[1], "existing_paths": paths}
+    return {
+        "exit_code": rng.choice((0, 0, 0, 1)), "stdout_text": texts[0], "stderr_text": texts[1], "existing_paths": paths,
+        "stdout_cut": rng.random() < 0.2, "stderr_cut": rng.random() < 0.2,
+    }
 
 
 def _kept_expect(rng: random.Random, observed: dict[str, Any]) -> dict[str, Any]:

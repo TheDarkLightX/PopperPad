@@ -323,7 +323,7 @@ fn artifact(value: &Json, field: &str) -> Checked<ArtifactPlan> {
     })
 }
 
-/// What a finished process left behind.
+/// What a finished process left behind. A text that was cut holds only the first part of the output.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessObservation {
     pub exit_code: i64,
@@ -331,9 +331,12 @@ pub struct ProcessObservation {
     pub stderr_text: String,
     /// Those of the expected paths that exist.
     pub existing_paths: BTreeSet<String>,
+    pub stdout_cut: bool,
+    pub stderr_cut: bool,
 }
 
-/// [`CheckStatus::Pass`] or [`CheckStatus::Fail`], and the first expectation that does not hold.
+/// [`CheckStatus::Pass`] or [`CheckStatus::Fail`], with the first expectation that does not hold, whatever followed the
+/// part of the output that was kept. Otherwise [`CheckStatus::Error`], with the first that only the rest can decide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecipeEvaluation {
     pub status: CheckStatus,
@@ -360,7 +363,9 @@ pub fn evaluate_observation<'a>(
     let done = |status, reason| Evaluation::Done(RecipeEvaluation { status, reason });
     let fail = |reason| done(CheckStatus::Fail, reason);
     let expected = &plan.expectations;
-    let (stdout, stderr) = (&observation.stdout_text, &observation.stderr_text);
+    let stdout = (&observation.stdout_text, observation.stdout_cut);
+    let stderr = (&observation.stderr_text, observation.stderr_cut);
+    let mut undecided = None;
 
     if expected.exit_code != BigInt::from(observation.exit_code) {
         return fail(format!(
@@ -368,7 +373,7 @@ pub fn evaluate_observation<'a>(
             observation.exit_code, expected.exit_code
         ));
     }
-    for (needle, text, wanted, label) in [
+    for (needle, (text, cut), wanted, label) in [
         (&expected.stdout_contains, stdout, true, "stdout_contains"),
         (&expected.stderr_contains, stderr, true, "stderr_contains"),
         (
@@ -384,19 +389,25 @@ pub fn evaluate_observation<'a>(
             "stderr_not_contains",
         ),
     ] {
-        if needle
-            .as_ref()
-            .is_some_and(|needle| text.contains(needle) != wanted)
-        {
+        let Some(needle) = needle else { continue };
+        let present = text.contains(needle);
+        if cut && !present {
+            undecided.get_or_insert(label);
+        } else if present != wanted {
             return fail(format!("{label} mismatch"));
         }
     }
     let mut found = found.iter();
-    for (pattern, text, label) in [
+    for (pattern, (text, cut), label) in [
         (&expected.stdout_regex, stdout, "stdout_regex"),
         (&expected.stderr_regex, stderr, "stderr_regex"),
     ] {
         let Some(pattern) = pattern else { continue };
+        if cut {
+            // `$`, `\b` and lookahead can change their mind when more text follows, so even a match decides nothing.
+            undecided.get_or_insert(label);
+            continue;
+        }
         match found.next() {
             None => return Evaluation::Search { pattern, text },
             Some(true) => {}
@@ -412,5 +423,14 @@ pub fn evaluate_observation<'a>(
             return fail(format!("{label} mismatch: {path}"));
         }
     }
-    done(CheckStatus::Pass, "pass".to_owned())
+    match undecided {
+        Some(label) => done(
+            CheckStatus::Error,
+            format!(
+                "{label} undecided: output was cut after {} bytes (max_output_bytes)",
+                plan.max_output_bytes
+            ),
+        ),
+        None => done(CheckStatus::Pass, "pass".to_owned()),
+    }
 }
