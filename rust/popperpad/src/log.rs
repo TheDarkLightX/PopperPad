@@ -37,7 +37,9 @@ impl Log {
 
     pub fn init(&self) -> Result<()> {
         files::make_folders(folder_of(&self.path))?;
-        files::touch(&self.path)?;
+        if !files::exists(&self.path)? {
+            files::touch(&self.path)?;
+        }
         files::touch(&self.lock_path)
     }
 
@@ -172,9 +174,19 @@ impl LogText {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::files::tests::steps_of;
+    use crate::files::tests::{changed_by, steps_of};
     use popperpad_core::object;
     use popperpad_core::schemas::LOG_SCHEMA_V1;
+
+    #[test]
+    fn a_log_that_is_there_stays_as_it_is() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let log = Log::new(&folder.path().join("log.jsonl")).expect("a log");
+        let init = || log.init().expect("a log");
+        init();
+        assert!(!changed_by(log.path(), init));
+        assert!(changed_by(&log.lock_path, init));
+    }
 
     #[test]
     fn an_append_is_synced_and_locked() {

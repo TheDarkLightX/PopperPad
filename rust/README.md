@@ -4,8 +4,10 @@ The Python code in `src/popperpad` is the reference. This workspace implements t
 
 - `popperpad-core`: the functional core. It has no files, clocks, processes, environment or threads, and
   `clippy.toml` refuses the types that would bring them in.
-- `popperpad`: the shell around it. So far the object store, the log, the journal of acknowledgements and the pad that
-  joins them. A pad on disk belongs to neither language: both can write it at the same time.
+- `popperpad`: the shell around it. So far the object store, the log, the journal of acknowledgements, the pad that
+  joins them, the market, signing keys and the programs `popperpad` and `popperpad-literature-importer`. A pad on disk
+  belongs to neither language: both can write it at the same time. `popperpad` does not have these commands yet:
+  `prove`, `refute`, `doctor`, `kurate-discover`, `bundle`, `adapter`, `dashboard` and `tui`.
 - `popperpad-parity`: named calls that both implementations answer. For a pad, a call is a list of steps on a new
   folder, and an answer has a digest of every file's name, mode and content after each step. Its test
   replays the reference's recorded answers from `vectors/rust`. See `tools/rust_parity` for how they are recorded, and
@@ -25,11 +27,13 @@ The Python code in `src/popperpad` is the reference. This workspace implements t
 
 ## Known differences
 
-- A JSON escape for half a surrogate pair (`"\ud800"`) is refused when text is read. Python reads it and fails when the
-  value is written as UTF-8. The adapter's request reader gives Python's answer, because that answer is committed.
+- Half a surrogate pair in JSON, as an escape (`"\ud800"`) or in the bytes, is refused when text is read. Python reads
+  it and fails when the value is written as UTF-8. The adapter's request reader gives Python's answer, because that
+  answer is committed.
 - JSON text may nest 1,000 levels. Python's limit depends on its version and on the caller's stack. A debug build needs
   more than the 2 MiB of a Rust thread for that; a release build does not. A committed value nests at most 128 levels
   in both.
+- `utc::seconds_of` accepts the digits 0 to 9. Python's `datetime` accepts those of other scripts as well.
 - Neither reads an integer of more than 4,300 digits, and neither writes one into a log or a journal. Other functions
   in Rust hash one that their caller made; Python raises `ValueError`.
 - `log::append` and `committed_effects` do not limit how deep a value may nest that their caller built. Tens of
@@ -64,3 +68,13 @@ The Python code in `src/popperpad` is the reference. This workspace implements t
   about such a state. Rust returns an error, and no accepted command leads to one.
 - `refinement::profile` takes the contents of the source files that a manifest names. Finding them is left to a shell.
   The manifest and the binding name Python's files and Python's adapter. This crate has no identity of its own yet.
+- The program's help and its errors about arguments are in other words. An argument that begins with `-` and is no
+  number needs `=`, as in `--schema=-x`. `-1e5` and `-1.` are numbers here. A last `--` is accepted. After an unknown
+  option, `--help` does not help.
+- Only paths may be other than UTF-8, and only those that go into no JSON: Python's importer then writes a receipt of a
+  failure. A text on the standard input has to be UTF-8. Python reads others if its locale is `C` or `C.UTF-8`.
+- An error of another class than `ValueError` and `OSError` ends the program with its message, not with a traceback.
+- A standard stream that is closed counts as an empty file. An output that nobody reads ends the program with exit
+  code 1, not 120.
+- A path that begins with two slashes is shown with one.
+- `plan-checks` takes hypothesis refs that an option stands between. Python's parser refuses the later ones.

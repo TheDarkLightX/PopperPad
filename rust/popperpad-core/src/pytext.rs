@@ -1,5 +1,8 @@
 //! Python's Unicode-aware text operations, where Rust's differ.
 
+use crate::json::parse_int;
+use num_bigint::BigInt;
+
 /// Python's `str.isspace`, `str.strip` and `\s` also count the four information separators.
 #[must_use]
 pub fn is_space(character: char) -> bool {
@@ -34,6 +37,27 @@ pub fn casefold(text: &str) -> String {
         }
     }
     folded
+}
+
+/// Python's `int(text)`, or nothing where that is an error.
+#[must_use]
+pub fn int(text: &str) -> Option<BigInt> {
+    // Fewer characters than `strip` takes away: not U+001C to U+001F.
+    let text = text.trim();
+    let (sign, digits) = match text.strip_prefix('-') {
+        Some(digits) => ("-", digits),
+        None => ("", text.strip_prefix('+').unwrap_or(text)),
+    };
+    let mut literal = sign.to_owned();
+    for group in digits.split('_') {
+        if group.is_empty() {
+            return None;
+        }
+        for character in group.chars() {
+            literal.push(digit(character)?);
+        }
+    }
+    parse_int(&literal).ok()
 }
 
 /// The value of a decimal digit of any script, as `int` and `Decimal` read it.

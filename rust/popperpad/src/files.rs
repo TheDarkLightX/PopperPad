@@ -2,11 +2,12 @@
 
 use popperpad_core::pyrepr::repr_str;
 use popperpad_core::{Error, Result};
+use rustix::fs::{utimensat, AtFlags, Timespec, Timestamps, CWD, UTIME_NOW};
 use rustix::io::Errno;
 use std::collections::BTreeSet;
-use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io::{self, ErrorKind, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
+use std::io::{self, ErrorKind, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 /// Python's `OSError` for an operation on a path: `[Errno 2] No such file or directory: 'path'`.
@@ -106,8 +107,23 @@ pub fn exists(path: &Path) -> Result<bool> {
     }
 }
 
+/// Python's `Path.read_bytes()`.
 pub fn read(path: &Path) -> Result<Vec<u8>> {
-    fs::read(path).map_err(|error| os_error(&error, path))
+    let mut file = File::open(path).map_err(|error| os_error(&error, path))?;
+    let mut data = Vec::new();
+    match file.read_to_end(&mut data) {
+        Ok(_) => Ok(data),
+        // Python does not open a folder.
+        Err(error) if error.kind() == ErrorKind::IsADirectory => Err(os_error(&error, path)),
+        Err(error) => Err(os_error_without_path(&error)),
+    }
+}
+
+/// Python's `Path.write_bytes(data)`.
+pub fn write(path: &Path, data: &[u8]) -> Result<()> {
+    let mut file = File::create(path).map_err(|error| os_error(&error, path))?;
+    let written = file.write_all(data);
+    written.map_err(|error| os_error_without_path(&error))
 }
 
 /// A file's bytes, or none if there is no such file.
@@ -121,15 +137,37 @@ pub fn read_if_exists(path: &Path) -> Result<Vec<u8>> {
 
 /// Python's `Path.mkdir(parents=True, exist_ok=True)`.
 pub fn make_folders(path: &Path) -> Result<()> {
-    let made = DirBuilder::new().recursive(true).mode(0o777).create(path);
-    made.map_err(|error| os_error(&error, path))
+    let make = || DirBuilder::new().mode(0o777).create(path);
+    let made = match (make(), path.parent()) {
+        (Err(error), Some(parent)) if error.kind() == ErrorKind::NotFound => {
+            make_folders(parent)?;
+            make()
+        }
+        (made, _) => made,
+    };
+    match made {
+        Err(error) if !path.is_dir() => Err(os_error(&error, path)),
+        _ => Ok(()),
+    }
 }
 
-/// Make sure that a file exists. A new one can only be read by its owner.
+/// Python's `Path.touch(mode=0o600)`: one that exists gets a new time, and need not be writable for that.
 pub fn touch(path: &Path) -> Result<()> {
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: UTIME_NOW,
+    };
+    let times = Timestamps {
+        last_access: now,
+        last_modification: now,
+    };
+    if utimensat(CWD, path, &times, AtFlags::empty()).is_ok() {
+        return Ok(());
+    }
     let opened = OpenOptions::new()
-        .append(true)
+        .write(true)
         .create(true)
+        .truncate(false)
         .mode(0o600)
         .open(path);
     opened.map(drop).map_err(|error| os_error(&error, path))
@@ -141,30 +179,28 @@ pub fn replace(path: &Path, content: &[&[u8]]) -> Result<()> {
     let folder = path.parent().unwrap_or(path);
     let mut prefix = path.file_name().unwrap_or_default().to_owned();
     prefix.push(".");
+    let mut tried = PathBuf::new();
     // Until it has its name, dropping the file removes it.
-    let mut file = tempfile::Builder::new()
+    let file = tempfile::Builder::new()
         .prefix(&prefix)
         .suffix(".tmp")
-        .tempfile_in(folder)
-        .map_err(|error| os_error(innermost(&error), folder))?;
-    let written = content
-        .iter()
-        .try_for_each(|part| file.write_all(part))
-        .and_then(|()| file.as_file().sync_all());
+        .make_in(folder, |path| {
+            path.clone_into(&mut tried);
+            let mut new = OpenOptions::new();
+            new.write(true).create_new(true).mode(0o600).open(path)
+        })
+        .map_err(|error| os_error(&error, &tried))?;
+    let mut open = file.as_file();
+    let written = open
+        .set_permissions(Permissions::from_mode(0o600))
+        .and_then(|()| content.iter().try_for_each(|part| open.write_all(part)))
+        .and_then(|()| open.sync_all());
     written.map_err(|error| os_error_without_path(&error))?;
     note("write", path);
     let renamed = file.persist(path);
     renamed
         .map(drop)
         .map_err(|failed| os_error(&failed.error, path))
-}
-
-/// The error of the operating system that a library wrapped.
-fn innermost(error: &io::Error) -> &io::Error {
-    let source = error.get_ref().and_then(|inner| inner.source());
-    source
-        .and_then(|source| source.downcast_ref())
-        .unwrap_or(error)
 }
 
 /// Make the names in a folder survive a power cut. Returns whether that worked: some file systems do not support it.
@@ -211,6 +247,36 @@ pub mod tests {
     pub fn steps_of(work: impl FnOnce()) -> Vec<String> {
         work();
         STEPS.take()
+    }
+
+    /// Whether `work` changes the file or its time.
+    pub fn changed_by(path: &Path, work: impl FnOnce()) -> bool {
+        let long_ago = std::time::SystemTime::UNIX_EPOCH;
+        let file = File::options().write(true).open(path).expect("a file");
+        file.set_modified(long_ago).expect("another time");
+        work();
+        let time = fs::metadata(path).expect("a file").modified();
+        time.expect("a time") != long_ago
+    }
+
+    #[test]
+    fn a_touched_file_gets_a_new_time() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("file");
+        touch(&path).expect("a new file");
+        assert!(changed_by(&path, || touch(&path).expect("the same file")));
+    }
+
+    #[test]
+    fn a_new_file_that_cannot_be_made_is_named() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let error = replace(&folder.path().join("none/log"), &[b"x"]).expect_err("no such folder");
+        let start = format!(
+            "[Errno 2] No such file or directory: '{}/none/log.",
+            folder.path().display()
+        );
+        assert!(error.message.starts_with(&start), "{error}");
+        assert!(error.message.ends_with(".tmp'"), "{error}");
     }
 
     #[test]

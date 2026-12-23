@@ -53,6 +53,27 @@ impl Error {
                 | "LiteratureAdapterError"
         )
     }
+
+    /// Whether Python code that catches `OSError` would catch this error.
+    #[must_use]
+    pub fn is_os_error(&self) -> bool {
+        matches!(
+            self.class,
+            "OSError"
+                | "FileNotFoundError"
+                | "PermissionError"
+                | "FileExistsError"
+                | "IsADirectoryError"
+                | "NotADirectoryError"
+                | "BrokenPipeError"
+                | "ConnectionRefusedError"
+                | "ConnectionResetError"
+                | "ConnectionAbortedError"
+                | "InterruptedError"
+                | "TimeoutError"
+                | "BlockingIOError"
+        )
+    }
 }
 
 impl Display for Error {

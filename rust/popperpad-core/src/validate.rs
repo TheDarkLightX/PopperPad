@@ -4,7 +4,6 @@ use crate::discovery::{kurate, literature};
 use crate::error::{require, Error, Result};
 use crate::json::{Json, Map};
 use crate::market_events::{parse_bounty, parse_market_event};
-use crate::pyrepr::to_str;
 use crate::refs::{require_list, require_ref, require_str};
 use crate::result::Reject;
 use crate::schemas::{
@@ -133,11 +132,9 @@ pub fn validate_object(value: &Json) -> Result<()> {
 
 /// What a parser of the market refuses, with its reason, is a validation error here.
 fn parsed<T>(result: Result<T, Reject>) -> Result<()> {
-    let refused = |reject: Reject| {
-        let reason = to_str(&reject.details["reason"]);
-        Error::validation(format!("{}: {reason}", reject.code))
-    };
-    result.map(drop).map_err(refused)
+    result
+        .map(drop)
+        .map_err(|reject| Error::validation(reject.reason()))
 }
 
 /// What an adapter finds wrong with its own objects is a validation error here.

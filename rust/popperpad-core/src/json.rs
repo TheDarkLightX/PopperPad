@@ -8,6 +8,7 @@ use indexmap::IndexMap;
 use num_bigint::BigInt;
 use num_traits::{ToPrimitive, Zero};
 use std::fmt::Write as _;
+use std::ops::Range;
 
 /// Containers may be nested this deep. Python's own limit depends on its version and on the caller's stack.
 pub const MAX_DEPTH: usize = 1_000;
@@ -312,42 +313,83 @@ pub fn loads_utf8(data: &[u8]) -> Result<Json> {
     loads(decode_utf8(data)?)
 }
 
+/// Python's `json.loads(data)`: the bytes may be UTF-8, UTF-16 or UTF-32, with a byte order mark or without.
+pub fn loads_bytes(data: &[u8]) -> Result<Json> {
+    match *data {
+        [0, 0, 0xfe, 0xff, ..] => loads_wide(data, 4, "utf-32-be"),
+        [0xff, 0xfe, 0, 0, ..] => loads_wide(data, 4, "utf-32-le"),
+        [0xfe, 0xff, ..] => loads_wide(data, 2, "utf-16-be"),
+        [0xff, 0xfe, ..] => loads_wide(data, 2, "utf-16-le"),
+        [0xef, 0xbb, 0xbf, ..] => read(decode_utf8(&data[3..])?, &mut Plain),
+        // JSON text begins with two ASCII characters, so the zeros show how wide a unit is.
+        [0, 0, _, _, ..] => loads_wide(data, 0, "utf-32-be"),
+        [_, 0, 0, 0, ..] => loads_wide(data, 0, "utf-32-le"),
+        [0, _, _, _, ..] | [0, _] => loads_wide(data, 0, "utf-16-be"),
+        [_, 0, _, _, ..] | [_, 0] => loads_wide(data, 0, "utf-16-le"),
+        _ => loads_utf8(data),
+    }
+}
+
+/// `start` is where the text begins.
+fn loads_wide(data: &[u8], start: usize, encoding: &str) -> Result<Json> {
+    let width = if encoding.starts_with("utf-32") { 4 } else { 2 };
+    let units = data[start..].chunks_exact(width);
+    let cut_off = data.len() - units.remainder().len();
+    let number = |unit: &[u8]| {
+        let digits = |number, byte: &u8| number << 8 | u32::from(*byte);
+        if encoding.ends_with("be") {
+            unit.iter().fold(0, digits)
+        } else {
+            unit.iter().rev().fold(0, digits)
+        }
+    };
+    let units: Vec<u32> = units.map(number).collect();
+    if let Some(at) = units.iter().position(|unit| *unit > 0x0010_ffff) {
+        let at = start + at * width;
+        let reason = "code point not in range(0x110000)";
+        return Err(cannot_decode(encoding, data, at..at + width, reason));
+    }
+    if cut_off < data.len() {
+        let rest = cut_off..data.len();
+        return Err(cannot_decode(encoding, data, rest, "truncated data"));
+    }
+    let text = if width == 4 {
+        units.into_iter().map(char::from_u32).collect()
+    } else {
+        let units: Vec<u16> = units.into_iter().map(|unit| unit as u16).collect();
+        String::from_utf16(&units).ok()
+    };
+    read(&text.ok_or_else(half_a_pair)?, &mut Plain)
+}
+
 /// Python's `data.decode("utf-8")`, with its error text.
 pub fn decode_utf8(data: &[u8]) -> Result<&str> {
     std::str::from_utf8(data).map_err(|error| {
         let start = error.valid_up_to();
-        let first = data[start];
-        let shown = match error.error_len() {
-            // A sequence that is cut off by the end of the data.
-            None => {
-                let end = data.len();
-                if end - start == 1 {
-                    format!("byte 0x{first:02x} in position {start}: unexpected end of data")
-                } else {
-                    format!(
-                        "bytes in position {start}-{}: unexpected end of data",
-                        end - 1
-                    )
-                }
-            }
-            Some(length) => {
-                let reason = if (0xc2..=0xf4).contains(&first) {
-                    "invalid continuation byte"
-                } else {
-                    "invalid start byte"
-                };
-                if length == 1 {
-                    format!("byte 0x{first:02x} in position {start}: {reason}")
-                } else {
-                    format!("bytes in position {start}-{}: {reason}", start + length - 1)
-                }
-            }
+        // A sequence can be cut off by the end of the data.
+        let end = error
+            .error_len()
+            .map_or(data.len(), |length| start + length);
+        let reason = match (error.error_len(), data[start]) {
+            (None, _) => "unexpected end of data",
+            (_, 0xc2..=0xf4) => "invalid continuation byte",
+            _ => "invalid start byte",
         };
-        Error::new(
-            "UnicodeDecodeError",
-            format!("'utf-8' codec can't decode {shown}"),
-        )
+        cannot_decode("utf-8", data, start..end, reason)
     })
+}
+
+fn cannot_decode(encoding: &str, data: &[u8], part: Range<usize>, reason: &str) -> Error {
+    let Range { start, end } = part;
+    let shown = if end - start == 1 {
+        format!("byte 0x{:02x} in position {start}", data[start])
+    } else {
+        format!("bytes in position {start}-{}", end - 1)
+    };
+    Error::new(
+        "UnicodeDecodeError",
+        format!("'{encoding}' codec can't decode {shown}: {reason}"),
+    )
 }
 
 pub fn loads_with<B: Build>(text: &str, build: &mut B) -> Result<B::Value> {
@@ -358,6 +400,10 @@ pub fn loads_with<B: Build>(text: &str, build: &mut B) -> Result<B::Value> {
             "Unexpected UTF-8 BOM (decode using utf-8-sig)",
         ));
     }
+    read(text, build)
+}
+
+fn read<B: Build>(text: &str, build: &mut B) -> Result<B::Value> {
     let mut parser = Parser::new(text, build);
     parser.skip_space();
     let value = parser.value()?;
@@ -366,12 +412,16 @@ pub fn loads_with<B: Build>(text: &str, build: &mut B) -> Result<B::Value> {
         return Err(parser.error(parser.at, "Extra data"));
     }
     if parser.half_pair {
-        return Err(Error::new(
-            "UnicodeEncodeError",
-            "JSON text escapes half a surrogate pair: surrogates not allowed",
-        ));
+        return Err(half_a_pair());
     }
     Ok(value)
+}
+
+pub(crate) fn half_a_pair() -> Error {
+    Error::new(
+        "UnicodeEncodeError",
+        "JSON text escapes half a surrogate pair: surrogates not allowed",
+    )
 }
 
 /// Python's `JSONDecoder().raw_decode(text)`: the value at the very start of the text, and the place where it ends.

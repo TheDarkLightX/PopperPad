@@ -6,11 +6,14 @@ A step is ``[name, argument, ...]``, for a method of ``Session``.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import random
 import shutil
+import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import redirect_stderr, redirect_stdout, suppress
 from itertools import product
 from pathlib import Path
 from typing import Any
@@ -21,6 +24,7 @@ from modules.graph import shown_provenance
 from one_change import MISSING, changed
 from parity import line
 from plain import plain
+from popperpad import cli, literature_importer
 from popperpad.canonical import canonical_json_bytes, stable_sha256
 from popperpad.core.codec import sha256_bytes
 from popperpad.outbox import Outbox, RegisteredHandler
@@ -32,12 +36,17 @@ class Session:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.ticks = 0
+        self.visit = b""
         self.files = ""
         self.open()
 
     def now(self) -> str:
         """A second passes every time that someone asks, so that the answers show who asks and how often."""
         self.ticks += 1
+        visit, self.visit = self.visit, b""
+        if visit:
+            with suppress(Exception):  # The pad can be damaged.
+                PopperPad(root=self.root / "pad").put_blob(visit)
         return f"2026-01-01T00:{self.ticks // 60:02}:{self.ticks % 60:02}Z"
 
     def step(self, name: str, *arguments: Any) -> dict[str, Any]:
@@ -69,6 +78,10 @@ class Session:
         """Go on with a new pad object, which remembers nothing."""
         self.pad = PopperPad(root=self.root / "pad")
         self.outbox = Outbox(log=self.pad.log, journal_path=self.root / "acks" / "acks.jsonl")
+
+    def visitor(self, data: str) -> None:
+        """Someone else stores a blob in this pad when the time is asked next."""
+        self.visit = bytes.fromhex(data)
 
     def init(self) -> None:
         self.pad.init()
@@ -174,13 +187,45 @@ class Session:
         (self.root / name).parent.mkdir(parents=True, exist_ok=True)
         (self.root / name).symlink_to(self.root / target)
 
+    def importer(self, arguments: list[str]) -> Any:
+        return self.command(arguments, "", literature_importer.run)
+
+    def command(self, arguments: list[str], given: str, program: Callable[[list[str]], int] = cli.main) -> Any:
+        """What a program does with these arguments and this input. Every command starts at a new minute."""
+        self.ticks = (self.ticks // 60 + 1) * 60
+        output, errors = (io.TextIOWrapper(io.BytesIO(), encoding="utf-8") for _ in range(2))
+        usual, sys.stdin = sys.stdin, io.TextIOWrapper(io.BytesIO(bytes.fromhex(given)), encoding="utf-8")
+        try:
+            with redirect_stdout(output), redirect_stderr(errors):
+                code = program([argument.replace("PAD", str(self.root)) for argument in arguments])
+        except SystemExit as end:
+            if not isinstance(end.code, str):  # The two programs explain usage in their own words.
+                return end.code
+            code = 1
+            errors.write(f"{end.code}\n")
+        finally:
+            sys.stdin = usual
+        return [code, *map(_written, (output, errors))]
+
+    def append(self, record: dict[str, Any]) -> str:
+        return self.pad.log.append(record).record_hash
+
     def nested_blob(self, levels: int) -> str:
         return self.pad.put_blob(b"[" * levels + b"]" * levels).obj_ref
 
 
-def run(steps: list[list[Any]]) -> list[dict[str, Any]]:
+def _written(stream: io.TextIOWrapper) -> Any:
+    stream.flush()
+    data = stream.buffer.getvalue()
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return {"hex": data.hex()}
+
+
+def run(steps: list[list[Any]], kind: type[Session] = Session) -> list[dict[str, Any]]:
     with tempfile.TemporaryDirectory(prefix="popperpad-parity-") as folder:
-        session = Session(Path(folder).resolve())
+        session = kind(Path(folder).resolve())
         usual, popperpad.pad.utc_now_iso = popperpad.pad.utc_now_iso, session.now
         try:
             return [session.step(*step) for step in steps]
@@ -331,6 +376,8 @@ def _commits() -> Iterator[list[Any]]:
         ("evidence_root", "x"), ("policy_version", ""), ("core_version", ""), ("expected_head", "x"), ("outbox", [["", {}]]),
         ("outbox", [["note", {"n": 0.5}]]), ("blobs", [["00", ""]]),
     )]
+    for step in (["put_object", CONTEXT], ["put_object", FLOATS], ["put_blob", "00", "a/b"], ["checkpoint"], _commit(expected_head="")):
+        yield [_commit(DOMAIN), ["visitor", "00"], step, step, ["records"]]
     exact = ["commit_prevalidated", {"prevalidated": [_exact(DOMAIN), _exact(FLOATS)], "blobs": [["00", "a/b"]]}]
     yield [exact, exact, ["records"], ["by_schema", DOMAIN["schema"]]]
     for payload, schema in (
@@ -360,7 +407,7 @@ def _damages() -> Iterator[list[Any]]:
     for data in ("", "0a", "0a0a20", "7b", "7b7d0a", "ff0a", "6e756c6c0a"):
         yield [["write", "pad/log.jsonl", data], ["head"], ["stats"], ["verify"], ["records"], ["put_object", DOMAIN], ["checkpoint"], ["status", H[0], None]]
     for name in ("pad/log.jsonl", "pad/log.jsonl.lock", "pad/cas", "acks/acks.jsonl"):
-        yield [_commit(DOMAIN, outbox=[["note", {}]]), ["remove", name], ["make_folder", name], ["put_object", CONTEXT], ["head"], ["deliver", HANDLERS]]
+        yield [_commit(DOMAIN, outbox=[["note", {}]]), ["remove", name], ["make_folder", name], ["init"], ["put_object", CONTEXT], ["head"], ["deliver", HANDLERS]]
         yield [["write", name, "78"], ["init"], _commit(DOMAIN, outbox=[["note", {}]]), ["head"], ["deliver", HANDLERS], ["pending"]]
     yield [["write", "pad", ""], ["init"], ["put_object", DOMAIN], ["head"], ["stats"], ["get_object", H[0]]]
     yield [["write", "acks", ""], _commit(DOMAIN, outbox=[["note", {}]]), ["pending"], ["deliver", HANDLERS]]
@@ -414,7 +461,7 @@ def _random_step(rng: random.Random) -> list[Any]:
     if kind < 0.7:
         return ["deliver", {name: given for name, given in HANDLERS.items() if rng.random() < 0.8}]
     if kind < 0.75:
-        return rng.choice((["checkpoint"], ["init"], ["put_blob", rng.randbytes(2).hex(), "a/b"], ["store", _random_object(rng)]))
+        return rng.choice((["checkpoint"], ["init"], ["put_blob", rng.randbytes(2).hex(), "a/b"], ["store", _random_object(rng)], ["visitor", rng.randbytes(1).hex()]))
     if kind < 0.8:
         return _raw(rng.choice((_names(rng.choice(REFS)), _names(rng.choice(REFS), rng.choice(graph.VALUES[1:])), {}, None)))
     if kind < 0.9:

@@ -2,16 +2,20 @@
 
 use super::experiment_plan::show_plan;
 use super::graph::{show_provenance, show_status};
+use super::market_book;
 use crate::arguments::{flag, integer, list, map, optional_text, texts};
 use crate::{bytes, rejected, text, Answer};
+use popperpad::cli;
+use popperpad::cli::importer::{self, Import};
 use popperpad::outbox::{Handler, Outbox};
 use popperpad::pad::{Added, Commit, Pad, Published};
 use popperpad_core::commit::{CommitHeader, Payload};
 use popperpad_core::json::{dumps, loads, Layout};
 use popperpad_core::outbox::{CommittedEffect, DeliveryAttempt};
 use popperpad_core::{codec, object, Error, Json, Result};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -20,45 +24,62 @@ use std::rc::Rc;
 
 pub fn run(call: &str, arguments: &[Json]) -> Answer {
     assert_eq!(call, "run", "no such call: pad.{call}");
+    Ok(run_steps(&arguments[0]))
+}
+
+pub(super) fn run_steps(steps: &Json) -> Json {
     let folder = tempfile::Builder::new()
         .prefix("popperpad-parity-")
         .tempdir()
         .expect("a temporary folder");
     let root = fs::canonicalize(folder.path()).expect("the folder");
     let mut session = Session::new(root);
-    let steps = list(&arguments[0]).iter().map(|step| {
+    let steps = list(steps).iter().map(|step| {
         let step = list(step);
         session.shown_step(text(&step[0]), &step[1..])
     });
-    Ok(steps.collect::<Vec<_>>().into())
+    steps.collect::<Vec<_>>().into()
 }
 
 struct Session {
     root: PathBuf,
-    ticks: Rc<Cell<u64>>,
+    time: Rc<Time>,
     files: String,
     pad: Pad,
 }
 
 /// A second passes every time that someone asks, so that the answers show who asks and how often.
-fn tick(ticks: &Cell<u64>) -> String {
-    ticks.set(ticks.get() + 1);
-    let (minutes, seconds) = (ticks.get() / 60, ticks.get() % 60);
+#[derive(Default)]
+struct Time {
+    ticks: Cell<u64>,
+    /// What someone else stores in the pad when the time is asked next.
+    visit: RefCell<Vec<u8>>,
+}
+
+fn tick(time: &Rc<Time>, root: &Path) -> String {
+    time.ticks.set(time.ticks.get() + 1);
+    let visit = time.visit.take();
+    if !visit.is_empty() {
+        // The pad can be damaged.
+        let _ = open(root, time).put_blob(visit, "application/octet-stream");
+    }
+    let (minutes, seconds) = (time.ticks.get() / 60, time.ticks.get() % 60);
     format!("2026-01-01T00:{minutes:02}:{seconds:02}Z")
 }
 
-fn open(root: &Path, ticks: &Rc<Cell<u64>>) -> Pad {
-    let ticks = Rc::clone(ticks);
-    Pad::with_clock(&root.join("pad"), Box::new(move || tick(&ticks))).expect("a pad")
+fn open(root: &Path, time: &Rc<Time>) -> Pad {
+    let (time, folder) = (Rc::clone(time), root.to_owned());
+    let clock = move || tick(&time, &folder);
+    Pad::with_clock(&root.join("pad"), Box::new(clock)).expect("a pad")
 }
 
 impl Session {
     fn new(root: PathBuf) -> Self {
-        let ticks = Rc::default();
+        let time = Rc::default();
         Self {
-            pad: open(&root, &ticks),
+            pad: open(&root, &time),
             files: String::new(),
-            ticks,
+            time,
             root,
         }
     }
@@ -108,7 +129,7 @@ impl Session {
         let path = |given: &Json| self.root.join(text(given));
         Ok(match name {
             "open" => {
-                *pad = open(&self.root, &self.ticks);
+                *pad = open(&self.root, &self.time);
                 Json::Null
             }
             "init" => pad.init().map(|()| Json::Null)?,
@@ -202,8 +223,49 @@ impl Session {
                 popperpad::files::make_folders(&path(&given[0]))?;
                 Json::Null
             }
-            _ => panic!("no such step: {name}"),
+            "visitor" => {
+                self.time.visit.replace(bytes(&given[0]));
+                Json::Null
+            }
+            "append" => pad.log.append(map(&given[0]))?.into(),
+            "command" => self.command("popperpad", texts(&given[0]), &bytes(&given[1]))?,
+            "importer" => self.command("popperpad-literature-importer", texts(&given[0]), &[])?,
+            _ => market_book::step(pad, name, given)?,
         })
+    }
+
+    /// What a program does with these arguments and this input. Every command starts at a new minute.
+    fn command(&self, program: &str, arguments: Vec<String>, mut input: &[u8]) -> Answer {
+        self.time.ticks.set((self.time.ticks.get() / 60 + 1) * 60);
+        let root = self.root.to_str().expect("a plain path");
+        let arguments = arguments
+            .into_iter()
+            .map(|given| given.replace("PAD", root));
+        let arguments = std::iter::once(program.to_owned()).chain(arguments);
+        let mut arguments = arguments.map(OsString::from);
+        let (mut output, mut errors) = (Vec::new(), Vec::new());
+        let (time, root) = (Rc::clone(&self.time), self.root.clone());
+        let mut shell = cli::Shell {
+            input: &mut input,
+            output: &mut output,
+            errors: &mut errors,
+            clock: Rc::new(move || tick(&time, &root)),
+        };
+        let read = if program == "popperpad" {
+            cli::Arguments::read(&mut arguments).map(|given| cli::run(given, &mut shell))
+        } else {
+            Import::read(&mut arguments).map(|given| importer::run(given, &mut shell))
+        };
+        let code = match read {
+            Ok(code) => code?,
+            Err(error) => return Ok(error.exit_code().into()),
+        };
+        let shown = [output, errors].map(|data| match String::from_utf8(data) {
+            Ok(text) => Json::from(text),
+            Err(error) => object! {"hex" => hex::encode(error.into_bytes())},
+        });
+        let [output, errors] = shown;
+        Ok(vec![Json::from(u64::from(code)), output, errors].into())
     }
 
     fn outbox(&self) -> Result<Outbox<'_>> {
@@ -231,7 +293,7 @@ impl Session {
             (kind.clone(), handler)
         });
         let mut handlers: BTreeMap<String, Handler<'_>> = handlers.collect();
-        let now = || tick(&self.ticks);
+        let now = || tick(&self.time, &self.root);
         let attempts = self.outbox()?.deliver_pending(&mut handlers, &now)?;
         Ok(attempts.iter().map(show_attempt).collect::<Vec<_>>().into())
     }

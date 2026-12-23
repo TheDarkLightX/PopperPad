@@ -73,7 +73,7 @@ fn replay(bounty: &Json, events: &[(String, MarketEvent)], log: &Json) -> Bounty
 }
 
 /// How many events count, the codes of the refusals, and a hash of the complete history.
-fn outcome(history: &BountyHistory) -> Json {
+pub(super) fn outcome(history: &BountyHistory) -> Json {
     let codes: Vec<_> = history
         .refused
         .iter()

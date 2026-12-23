@@ -45,6 +45,10 @@ def _show_history(history: Any) -> Any:
     }
 
 
+def outcome(history: Any) -> Any:
+    return [len(history.applied), [refused.reason.code for refused in history.refused], ref_of(_show_history(history))]
+
+
 def ref_of(raw: Any) -> str:
     """The ref under which a pad stores an object."""
     return sha256_bytes(canonical_json_bytes(raw))
@@ -109,11 +113,7 @@ def _replay(bounty: Any, signed: Any, log: Any) -> Any:
 def _replays(bounty: Any, raws: Any, logs: Any) -> Any:
     """How many events of each log count, the codes of the refusals, and a hash of the complete history."""
     signed = _read_events(raws)
-    histories = [_replay(bounty, signed, log) for log in logs]
-    return [
-        [len(history.applied), [refused.reason.code for refused in history.refused], ref_of(_show_history(history))]
-        for history in histories
-    ]
+    return [outcome(_replay(bounty, signed, log)) for log in logs]
 
 
 def _made(book: Any, move: Raw, signature: str | None) -> Any:

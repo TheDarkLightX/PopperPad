@@ -5,8 +5,11 @@
 //! the class and the text of the Python exception.
 
 pub mod cas;
+pub mod cli;
 pub mod clock;
 pub mod files;
+pub mod keys;
 pub mod log;
+pub mod market_book;
 pub mod outbox;
 pub mod pad;

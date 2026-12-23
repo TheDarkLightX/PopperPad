@@ -9,7 +9,13 @@ publish.workspace = true
 
 [dependencies]
 popperpad-core = { path = "../popperpad-core" }
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["fast"] }
+getrandom = "0.4"
+hex = "0.4"
 indexmap = "2"
+num-bigint = "0.4"
+num-traits = "0.2"
 rustix = { version = "1", features = ["fs"] }
 tempfile = "3"
 
