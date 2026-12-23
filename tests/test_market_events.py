@@ -643,6 +643,10 @@ def test_a_blob_with_the_same_bytes_hides_nothing(pad, stored):
         pad.put_blob(canonical_json_bytes(twin), media_type="application/json")
     assert market.history(book.bounty_ref).applied[1:] == (ref_of(event),)
     assert market.post(book.bounty_ref, pad_submit(stored, "s2"), BOB, now=6).history.refused == ()
+    evidence = {**pad.get_object(stored["evidence"]), "created_at": "2026-01-02T00:00:00Z"}
+    pad.put_blob(canonical_json_bytes(evidence), media_type="application/json")
+    later = {**pad_submit(stored, "s3"), "evidence_refs": [pad.put_object(evidence).obj_ref]}
+    assert market.post(book.bounty_ref, later, BOB, now=7).history.refused == ()
 
 
 def test_an_unsigned_copy_of_the_terms_does_not_stop_the_sponsor(pad, stored):
@@ -652,6 +656,7 @@ def test_an_unsigned_copy_of_the_terms_does_not_stop_the_sponsor(pad, stored):
     assert Market(pad).open(raw, SPONSOR, now=1).history.book.state.phase is BountyPhase.OPEN
     with pytest.raises(ValidationError, match="already open"):
         Market(pad).open(raw, SPONSOR, now=1)
+    assert [record.get("obj_ref") for record in pad.log.iter_records()].count(ref_of(raw)) == 1
     assert pad.doctor(strict=True).ok
 
 
@@ -663,6 +668,7 @@ def test_nothing_is_posted_at_a_time_the_pad_has_not_reached(pad, stored, monkey
     market = Market(pad)
     posted = market.open(bounty(stored["claim"], stored["recipe"]), SPONSOR)
     assert market.history(posted.history.book.bounty_ref) == posted.history
+    assert [*pad.log.iter_records()][-1]["created_at"] == "1970-01-01T00:00:10Z"
     before = pad.log.path.read_bytes()
     with pytest.raises(ValidationError, match="NOT_YET_HAPPENED"):
         market.post(posted.history.book.bounty_ref, pad_submit(stored, "s1"), ALICE, now=100)
