@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
+from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 from rich.console import Console
 from rich.panel import Panel
@@ -10,7 +13,6 @@ from rich.tree import Tree
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, Horizontal, Vertical
-from textual.reactive import reactive
 from textual.widgets import Footer, Header, Label, ListItem, ListView, Static
 
 from .pad import PopperPad
@@ -27,14 +29,6 @@ Screen {
     padding: 0 1;
 }
 
-.dashboard {
-    height: auto;
-    padding: 0 1;
-    border: solid $primary;
-    background: $panel;
-    margin-bottom: 1;
-}
-
 .browser {
     height: 1fr;
     border: solid $accent;
@@ -47,24 +41,6 @@ Screen {
     padding: 0 1;
 }
 
-.stat-label {
-    color: $text-muted;
-}
-
-.stat-value {
-    color: $text-bold;
-    text-style: bold;
-}
-
-.status-badge {
-    text-style: bold;
-}
-
-.status-supported { color: green; }
-.status-falsified { color: red; }
-.status-disputed  { color: yellow; }
-.status-unknown   { color: $text-muted; }
-
 ListView {
     height: 1fr;
 }
@@ -76,13 +52,6 @@ ListItem {
 ListItem:hover {
     background: $primary 20%;
 }
-
-.action-bar {
-    height: 3;
-    dock: bottom;
-    padding: 0 1;
-    background: $boost;
-}
 """
 
 STATUS_COLORS = {
@@ -93,14 +62,26 @@ STATUS_COLORS = {
 }
 
 
+# What a pad holds is shown as ``Text``. In a plain string, "[...]" would be read as markup.
+
+
 class DashboardWidget(Static):
-    """Live pad statistics: object count, log head, schema distribution."""
+    """Pad statistics: object count, log head, schema distribution. A message can take their place."""
 
     def __init__(self, pad: PopperPad) -> None:
         super().__init__("")
         self._pad = pad
 
-    def render(self) -> Panel:
+    def on_mount(self) -> None:
+        self.show_stats()
+
+    def show_stats(self) -> None:
+        try:
+            self.update(self._stats())
+        except (OSError, ValueError) as error:
+            self.update(Text(f"Error: {error}", style="red"))
+
+    def _stats(self) -> Panel:
         stats = self._pad.log.stats()
         doctor = self._pad.doctor(strict=False)
         table = Table(show_header=False, box=None, padding=(0, 1))
@@ -113,14 +94,12 @@ class DashboardWidget(Static):
         table.add_row("integrity", "OK" if doctor.ok else f"{len(doctor.issues)} issues")
         schemas = doctor.stats.get("schemas", {})
         schema_str = ", ".join(f"{k}: {v}" for k, v in sorted(schemas.items()))
-        table.add_row("schemas", schema_str or "(none)")
+        table.add_row("schemas", Text(schema_str or "(none)"))
         return Panel(table, title="[bold]Pad Dashboard[/]", border_style="blue")
 
 
 class ObjectListWidget(ListView):
     """Browseable list of all objects in the pad."""
-
-    objects: reactive[list[tuple[str, str]]] = reactive([])
 
     def __init__(self, pad: PopperPad) -> None:
         super().__init__()
@@ -131,17 +110,15 @@ class ObjectListWidget(ListView):
 
     def refresh_objects(self) -> None:
         self.clear()
-        items: list[ListItem] = []
-        for record in self._pad.log.iter_records():
-            if record.get("op") != "add_object":
-                continue
-            ref = str(record.get("obj_ref", ""))
-            schema = str(record.get("obj_schema", ""))
-            label = Text(f"{schema.split('/')[-1] if '/' in schema else schema}  ", style="cyan")
-            label.append(ref[:20], style="dim")
-            items.append(ListItem(Label(label), name=ref))
-        for item in items:
-            self.append(item)
+        with suppress(OSError, ValueError):  # The dashboard says what is wrong with the log.
+            for record in self._pad.log.iter_records():
+                if record.get("op") != "add_object":
+                    continue
+                ref = str(record.get("obj_ref", ""))
+                schema = str(record.get("obj_schema", ""))
+                label = Text(f"{schema.split('/')[-1]}  ", style="cyan")
+                label.append(ref[:20], style="dim")
+                self.append(ListItem(Label(label), name=ref))
 
 
 class DetailWidget(Static):
@@ -150,47 +127,45 @@ class DetailWidget(Static):
     def __init__(self, pad: PopperPad) -> None:
         super().__init__("[dim]Select an object to view details.[/]")
         self._pad = pad
-        self._current_ref: str | None = None
+        self.current_ref: str | None = None
 
     def show_object(self, ref: str) -> None:
-        self._current_ref = ref
+        self.current_ref = ref
         try:
             obj = self._pad.get_object(ref)
         except Exception as e:
-            self.update(f"[red]Error: {e}[/]")
+            self.update(Text(f"Error: {e}", style="red"))
             return
         if not isinstance(obj, dict):
-            self.update(f"[dim]{obj}[/]")
+            self.update(Text(str(obj), style="dim"))
             return
-        tree = Tree(f"[bold cyan]{obj.get('schema', 'unknown')}[/]")
-        self._render_dict(tree, obj, depth=0)
-        from rich.console import Group
-        self.update(Group(tree))
+        tree = Tree(Text(str(obj.get("schema", "unknown")), style="bold cyan"))
+        _add_fields(tree, obj, depth=0)
+        self.update(tree)
 
-    def _render_dict(self, tree: Tree, data: dict, depth: int) -> None:
-        if depth > 4:
-            tree.add("[dim]...[/]")
-            return
-        for key in sorted(data.keys()):
-            value = data[key]
-            if isinstance(value, dict) and depth < 3:
-                branch = tree.add(f"[yellow]{key}[/]")
-                self._render_dict(branch, value, depth + 1)
-            elif isinstance(value, list):
-                branch = tree.add(f"[yellow]{key}[/] ({len(value)} items)")
-                for i, item in enumerate(value[:5]):
-                    if isinstance(item, dict):
-                        sub = branch.add(f"[dim][{i}][/]")
-                        self._render_dict(sub, item, depth + 1)
-                    else:
-                        branch.add(f"[dim][{i}][/ {item}")
-                if len(value) > 5:
-                    branch.add(f"[dim]... {len(value) - 5} more[/]")
-            else:
-                val_str = str(value)
-                if len(val_str) > 60:
-                    val_str = val_str[:57] + "..."
-                tree.add(f"[yellow]{key}[/]: [white]{val_str}[/]")
+
+def _add_fields(tree: Tree, data: dict[str, Any], depth: int) -> None:
+    if depth > 4:
+        tree.add("[dim]...[/]")
+        return
+    for key in sorted(data):
+        value = data[key]
+        if isinstance(value, dict) and depth < 3:
+            _add_fields(tree.add(Text(key, style="yellow")), value, depth + 1)
+        elif isinstance(value, list):
+            branch = tree.add(Text.assemble((key, "yellow"), f" ({len(value)} items)"))
+            for i, item in enumerate(value[:5]):
+                if isinstance(item, dict):
+                    _add_fields(branch.add(Text(f"[{i}]", style="dim")), item, depth + 1)
+                else:
+                    branch.add(Text.assemble((f"[{i}]", "dim"), f" {item}"))
+            if len(value) > 5:
+                branch.add(f"[dim]... {len(value) - 5} more[/]")
+        else:
+            shown = str(value)
+            if len(shown) > 60:
+                shown = shown[:57] + "..."
+            tree.add(Text.assemble((key, "yellow"), ": ", (shown, "white")))
 
 
 class PopperPadTUI(App):
@@ -229,26 +204,33 @@ class PopperPadTUI(App):
             self.query_one(DetailWidget).show_object(ref)
 
     def action_refresh(self) -> None:
-        self.query_one(DashboardWidget).refresh()
+        self.query_one(DashboardWidget).show_stats()
         self.query_one(ObjectListWidget).refresh_objects()
 
     def action_doctor(self) -> None:
         report = self.pad.doctor(strict=False)
         if report.ok:
             self.bell()
-            self.query_one(DashboardWidget).update(
-                f"[bold green]Doctor: all checks pass ({report.stats.get('objects', 0)} objects)[/]"
-            )
+            message = Text(f"Doctor: all checks pass ({report.stats.get('objects', 0)} objects)", style="bold green")
         else:
-            lines = [f"[bold red]Doctor: {len(report.issues)} issues found[/]"]
+            message = Text(f"Doctor: {len(report.issues)} issues found", style="bold red")
             for issue in report.issues[:5]:
-                lines.append(f"  [yellow]{issue.get('kind', '?')}[/]: {issue.get('error', '')}")
-            self.query_one(DashboardWidget).update("\n".join(lines))
+                message = Text("\n  ").join([message, _issue(issue)])
+        self.query_one(DashboardWidget).update(message)
 
     def action_status(self) -> None:
-        self.query_one(DashboardWidget).update(
-            "[dim]Select a hypothesis object, then press 's' to check its status.[/]"
-        )
+        ref = self.query_one(DetailWidget).current_ref
+        try:
+            state = self.pad.status(ref or "", context_ref=None).state
+        except (OSError, ValueError):
+            message = Text("Select a hypothesis object, then press 's' to check its status.", style="dim")
+        else:
+            message = Text.assemble("Status: ", (state, STATUS_COLORS[state]), (f"  {ref}", "dim"))
+        self.query_one(DashboardWidget).update(message)
+
+
+def _issue(issue: Mapping[str, Any]) -> Text:
+    return Text.assemble((str(issue.get("kind", "?")), "yellow"), f": {issue.get('error', '')}")
 
 
 def run_tui(pad_root: str) -> None:
@@ -274,9 +256,9 @@ def print_dashboard(pad_root: str) -> None:
     table.add_row("Integrity", "[green]OK[/]" if doctor.ok else f"[red]{len(doctor.issues)} issues[/]")
     schemas = doctor.stats.get("schemas", {})
     for schema, count in sorted(schemas.items()):
-        table.add_row(f"  {schema}", str(count))
+        table.add_row(Text(f"  {schema}"), str(count))
     console.print(table)
     if doctor.issues:
         console.print("[bold red]Issues:[/]")
         for issue in doctor.issues[:10]:
-            console.print(f"  [yellow]{issue.get('kind', '?')}[/]: {issue.get('error', '')}")
+            console.print(Text("  ").append_text(_issue(issue)))
