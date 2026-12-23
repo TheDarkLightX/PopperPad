@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import re
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -234,6 +232,9 @@ def _fetch_bytes(
 ) -> bytes:
     if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int) or not 1 <= timeout_seconds <= 60:
         raise KurateAdapterError("INVALID_REQUEST", "timeout_seconds must be between 1 and 60")
+    import urllib.error  # only a real request needs the network stack
+    import urllib.request
+
     request = urllib.request.Request(
         request_uri,
         headers={"Accept": "application/json", "User-Agent": user_agent},
