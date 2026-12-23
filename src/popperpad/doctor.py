@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import Any, Iterable, Iterator, Mapping
 
 from .refs import is_ref
 from .schemas import (
@@ -44,6 +44,7 @@ class Doctor:
         loaded = self._load_objects(issues)
         self._check_references(issues, loaded)
         self._check_supersedes_cycles(issues, loaded.obj_by_ref)
+        log_stats = self._log_stats(issues)
 
         report = DoctorReport(
             ok=len(issues) == 0,
@@ -52,7 +53,7 @@ class Doctor:
                 "objects": loaded.objects,
                 "blobs": loaded.blobs,
                 "schemas": dict(loaded.schema_counts),
-                **self._log.stats(),
+                **log_stats,
             },
         )
         if strict and not report.ok:
@@ -66,9 +67,19 @@ class Doctor:
         except Exception as e:
             issues.append({"kind": "log", "error": f"{type(e).__name__}: {e}"})
 
+    def _log_stats(self, issues: list[dict[str, Any]]) -> dict[str, Any]:
+        """Same as ``log.stats()`` for a readable log; otherwise the part before the damage."""
+        count, head = 0, ""
+        for record in _readable(self._log.iter_raw_records(), issues):
+            if not isinstance(record, Mapping):
+                break
+            count += 1
+            head = str(record.get("record_hash", ""))
+        return {"event_count": count, "head": head}
+
     def _load_objects(self, issues: list[dict[str, Any]]) -> _LoadedObjects:
         loaded = _LoadedObjects()
-        for i, record in enumerate(self._log.iter_records()):
+        for i, record in enumerate(_readable(self._log.iter_records(), issues)):
             op = record.get("op")
             if op == "add_object":
                 loaded.objects += 1
@@ -322,37 +333,41 @@ class Doctor:
         return graph
 
 
+def _readable(records: Iterable[Mapping[str, Any]], issues: list[dict[str, Any]]) -> Iterator[Mapping[str, Any]]:
+    """Yield records until the log cannot be read any further, then report why, once."""
+    iterator = iter(records)
+    while True:
+        try:
+            record = next(iterator)
+        except StopIteration:
+            return
+        except Exception as e:
+            issue = {"kind": "log", "error": f"{type(e).__name__}: {e}"}
+            if issue not in issues:
+                issues.append(issue)
+            return
+        yield record
+
+
 def _find_cycle(graph: dict[str, list[str]]) -> list[str] | None:
+    """Depth-first search with an explicit stack: a supersedes chain may be longer than the recursion limit."""
     visited: set[str] = set()
-    on_stack: set[str] = set()
-    stack: list[str] = []
-
-    def dfs(node: str) -> list[str] | None:
-        visited.add(node)
-        on_stack.add(node)
-        stack.append(node)
-        for nxt in graph.get(node, []):
-            if nxt in on_stack:
-                return _extract_cycle(stack, nxt)
-            if nxt not in visited:
-                found = dfs(nxt)
-                if found is not None:
-                    return found
-        stack.pop()
-        on_stack.remove(node)
-        return None
-
-    for start in list(graph.keys()):
+    for start in graph:
         if start in visited:
             continue
-        cycle = dfs(start)
-        if cycle is not None:
-            return cycle
+        visited.add(start)
+        stack, on_stack = [start], {start}
+        pending = [iter(graph[start])]
+        while stack:
+            target = next(pending[-1], None)
+            if target is None:
+                pending.pop()
+                on_stack.remove(stack.pop())
+            elif target in on_stack:
+                return stack[stack.index(target):] + [target]
+            elif target not in visited:
+                visited.add(target)
+                stack.append(target)
+                on_stack.add(target)
+                pending.append(iter(graph.get(target, ())))
     return None
-
-
-def _extract_cycle(stack: list[str], target: str) -> list[str]:
-    if target in stack:
-        j = stack.index(target)
-        return stack[j:] + [target]
-    return [target, target]
