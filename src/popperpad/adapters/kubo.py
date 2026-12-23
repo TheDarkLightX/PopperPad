@@ -1,16 +1,19 @@
 """A small client for the RPC API of an IPFS (Kubo) node, using only the standard library.
 
-What the node returns is untrusted: it is bounded here and checked by hash by the caller.
+What the node returns is untrusted: its size and its time are bounded here, and the caller checks it by hash.
 """
 from __future__ import annotations
 
 import http.client
+import io
 import json
+import re
 import secrets
-import tarfile
+import socket
+import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
-from pathlib import Path, PurePosixPath
+from contextlib import contextmanager, suppress
+from pathlib import Path
 from typing import IO, Any
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -19,19 +22,27 @@ from .bundle import MAX_MANIFEST_BYTES, MAX_TOTAL_PAYLOAD_BYTES
 
 
 DEFAULT_API = "http://127.0.0.1:5001"
-MAX_REPLY_BYTES = 67_108_864
+DEFAULT_TIMEOUT = 600
+MAX_TIMEOUT = 604_800  # a week
+# The node may be silent for this many seconds.
+_SILENCE = 120
+# One line for each file and folder that was added.
+MAX_REPLY_BYTES = 16_777_216
+_MAX_LINE_BYTES = 65_536
 # Besides its payloads a bundle holds its manifest and an index that repeats the refs in it.
 MAX_RETRIEVED_BYTES = MAX_TOTAL_PAYLOAD_BYTES + 2 * MAX_MANIFEST_BYTES
 # The largest manifest names fewer than 14,200 payloads. Each is one file in at most one folder of its own.
 MAX_RETRIEVED_ENTRIES = 32_768
-MAX_STREAM_BYTES = MAX_RETRIEVED_BYTES + 2_048 * MAX_RETRIEVED_ENTRIES
+# The deepest file in a bundle is objects/sha256/ab/sha256-....json, in the folder named after the content id.
+_ENTRY_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*){0,4}/?", re.ASCII)
 _CHUNK = 1_048_576
+_TAR_BLOCK = 512
 
 
 class KuboClient:
-    """Talks to one node. It follows no redirect and uses no proxy."""
+    """Talks to one node. It follows no redirect, uses no proxy, and spends at most ``timeout`` seconds on a request."""
 
-    def __init__(self, api: str = DEFAULT_API, *, timeout: float = 120.0):
+    def __init__(self, api: str = DEFAULT_API, *, timeout: float = DEFAULT_TIMEOUT):
         problem = f"the IPFS API address must look like {DEFAULT_API}"
         try:
             parts = urlsplit(api)
@@ -40,6 +51,7 @@ class KuboClient:
             raise ValidationError(problem) from exc
         require(parts.scheme in ("http", "https") and bool(parts.hostname), problem)
         require(parts.path in ("", "/") and not (parts.query or parts.fragment or parts.username), problem)
+        require(1 <= timeout <= MAX_TIMEOUT, f"the time limit must be between 1 and {MAX_TIMEOUT} seconds")
         self._https = parts.scheme == "https"
         self._host = str(parts.hostname)
         self._timeout = timeout
@@ -77,8 +89,8 @@ class KuboClient:
             connection.request("POST", _path("get", {"arg": cid}))
             response = connection.getresponse()
             if response.status != 200:
-                raise RuntimeError(f"IPFS get failed: {_error_message(response.read(_CHUNK))}")
-            _extract(_Bounded(response), Path(out_dir))
+                raise RuntimeError(f"IPFS get failed: {_error_message(response.read(_MAX_LINE_BYTES))}")
+            _extract(response, Path(out_dir))
 
     def _call(self, command: str, query: dict[str, str], **request: Any) -> bytes:
         status, reply = self._read(command, query, **request)
@@ -99,27 +111,33 @@ class KuboClient:
     @contextmanager
     def _connection(self, command: str) -> Iterator[http.client.HTTPConnection]:
         kind = http.client.HTTPSConnection if self._https else http.client.HTTPConnection
-        connection = kind(self._host, self._port, timeout=self._timeout)
+        connection = kind(self._host, self._port, timeout=min(self._timeout, _SILENCE))
+        too_late = threading.Event()
         try:
-            yield connection
-        except (http.client.HTTPException, tarfile.TarError) as exc:
-            raise RuntimeError(f"IPFS {command} failed: {type(exc).__name__}: {exc}") from exc
+            connection.connect()
+            # The connection's own limit starts again with every byte, so a slow node would never reach it.
+            timer = threading.Timer(self._timeout, _hang_up, (connection.sock, too_late))
+            timer.daemon = True
+            timer.start()
+            try:
+                yield connection
+            finally:
+                timer.cancel()
+            require(not too_late.is_set(), "the reply may be cut off")
+        except (http.client.HTTPException, OSError, ValueError) as exc:
+            if too_late.is_set():
+                raise RuntimeError(f"IPFS {command} took more than {self._timeout:g} seconds") from exc
+            if isinstance(exc, http.client.HTTPException):
+                raise RuntimeError(f"IPFS {command} failed: {type(exc).__name__}: {exc}") from exc
+            raise
         finally:
             connection.close()
 
 
-class _Bounded:
-    """A reply that may not be longer than any bundle needs."""
-
-    def __init__(self, reply: IO[bytes]):
-        self._reply = reply
-        self._left = MAX_STREAM_BYTES
-
-    def read(self, size: int) -> bytes:
-        data = self._reply.read(min(size, self._left + 1))
-        self._left -= len(data)
-        require(self._left >= 0, "the IPFS node's reply to get is too long")
-        return data
+def _hang_up(connected: socket.socket, too_late: threading.Event) -> None:
+    too_late.set()
+    with suppress(OSError):
+        connected.shutdown(socket.SHUT_RDWR)
 
 
 def _path(command: str, query: dict[str, str]) -> str:
@@ -143,45 +161,77 @@ def _multipart(root: Path, boundary: str) -> Iterator[bytes]:
     yield f"--{boundary}--\r\n".encode("ascii")
 
 
-def _extract(stream: _Bounded, out_dir: Path) -> None:
-    """Unpack a tar stream of plain files and folders that stay below ``out_dir``."""
+def _extract(reply: IO[bytes], out_dir: Path) -> None:
+    """Unpack plain files and folders below ``out_dir``. Each folder needs an entry of its own, before what it holds."""
 
     entries = total = 0
-    with tarfile.open(fileobj=stream, mode="r|") as archive:  # type: ignore[call-overload]
-        for member in archive:
-            entries += 1
-            require(entries <= MAX_RETRIEVED_ENTRIES, "the retrieved directory has too many entries")
-            plain = member.type in (tarfile.REGTYPE, tarfile.DIRTYPE) and not member.issparse()
-            require(plain, f"unexpected kind of entry in the retrieved directory: {member.name}")
-            parts = PurePosixPath(member.name).parts
-            require(bool(parts) and parts[0] != "/" and ".." not in parts, f"unsafe path in the retrieved directory: {member.name}")
-            target = out_dir.joinpath(*parts)
-            if member.isdir():
-                target.mkdir(parents=True, exist_ok=True)
-                continue
-            total += member.size
-            require(total <= MAX_RETRIEVED_BYTES, "the retrieved directory is too large")
-            source = archive.extractfile(member)
-            require(source is not None, f"unreadable entry in the retrieved directory: {member.name}")
-            assert source is not None
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with target.open("xb") as handle:
-                while chunk := source.read(_CHUNK):
-                    handle.write(chunk)
+    while entry := _next_entry(reply):
+        name, size, is_folder = entry
+        entries, total = entries + 1, total + size
+        require(entries <= MAX_RETRIEVED_ENTRIES, "the retrieved directory has too many entries")
+        require(total <= MAX_RETRIEVED_BYTES, "the retrieved directory is too large")
+        target = out_dir / name
+        if is_folder:
+            target.mkdir()
+            continue
+        with target.open("xb") as handle:
+            for start in range(0, size, _CHUNK):
+                handle.write(_exactly(reply, min(_CHUNK, size - start)))
+        _exactly(reply, -size % _TAR_BLOCK)
 
 
-def _json_lines(reply: bytes) -> list[dict[str, Any]]:
-    entries = [json.loads(line) for line in reply.splitlines() if line.strip()]
-    for entry in entries:
+def _next_entry(reply: IO[bytes]) -> tuple[str, int, bool] | None:
+    """The next name, its size and whether it is a folder, or None at the end of the tar stream.
+
+    This reads the one form that a node writes: an extended header with the time and any long name, then the entry.
+    """
+
+    header = _exactly(reply, _TAR_BLOCK)
+    if not any(header):
+        return None
+    kind, size = _kind_and_size(header)
+    long_name = None
+    if kind == b"x":
+        require(size <= _TAR_BLOCK, "an extended header in the retrieved directory is too long")
+        for record in _exactly(reply, _TAR_BLOCK)[:size].splitlines():
+            field = re.fullmatch(rb"[0-9]+ (?:path=(.*)|[acm]time=.*)", record)
+            require(field is not None, "unexpected extended header in the retrieved directory")
+            assert field is not None
+            long_name = field[1] or long_name
+        header = _exactly(reply, _TAR_BLOCK)
+        kind, size = _kind_and_size(header)
+    name = (long_name or header[:100].split(b"\0")[0]).decode("utf-8", "replace")
+    require(kind in (b"0", b"5"), f"unexpected kind of entry in the retrieved directory: {name}")
+    require(_ENTRY_NAME.fullmatch(name) is not None, f"unexpected name in the retrieved directory: {name}")
+    return name, size, kind == b"5"
+
+
+def _kind_and_size(header: bytes) -> tuple[bytes, int]:
+    size = re.fullmatch(rb"([0-7]{11})[ \0]", header[124:136])
+    require(size is not None and header[257:263] == b"ustar\0", "the retrieved directory is not a tar stream")
+    assert size is not None
+    return header[156:157], int(size[1], 8)
+
+
+def _exactly(reply: IO[bytes], size: int) -> bytes:
+    data = reply.read(size)
+    require(len(data) == size, "the retrieved directory was cut off")
+    return data
+
+
+def _json_lines(reply: bytes) -> Iterator[dict[str, Any]]:
+    lines = io.BytesIO(reply)
+    while line := lines.readline(_MAX_LINE_BYTES):
+        entry = json.loads(line)
         require(isinstance(entry, dict), "the IPFS node's reply is malformed")
         if entry.get("Type") == "error":
             raise RuntimeError(f"IPFS failed: {entry.get('Message')}")
-    return entries
+        yield entry
 
 
 def _error_message(reply: bytes) -> str:
     try:
-        message = json.loads(reply)["Message"]
+        message = json.loads(reply[:_MAX_LINE_BYTES])["Message"]
     except (KeyError, TypeError, ValueError):
         message = reply[:200].decode("utf-8", "replace").strip()
     return str(message)

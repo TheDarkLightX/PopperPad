@@ -16,7 +16,7 @@ from .base import (
     VerificationReport,
     report,
 )
-from .bundle import bundle_root, load_bundle_dir
+from .bundle import bundle_root, load_bundle_dir, require_only_bundle_files
 
 
 class IpfsClient(Protocol):
@@ -30,9 +30,9 @@ class IpfsClient(Protocol):
 
 def _default_client(config: Mapping[str, Any]) -> IpfsClient:
     # Only publishing or fetching needs network code.
-    from .kubo import DEFAULT_API, KuboClient
+    from .kubo import DEFAULT_API, DEFAULT_TIMEOUT, KuboClient
 
-    return KuboClient(str(config.get("api", DEFAULT_API)))
+    return KuboClient(str(config.get("api", DEFAULT_API)), timeout=config.get("timeout", DEFAULT_TIMEOUT))
 
 
 class IpfsStorageAdapter(StorageAdapter):
@@ -65,7 +65,10 @@ class IpfsStorageAdapter(StorageAdapter):
     def publish(self, prepared: PreparedBundle, bundle_dir: Path, *, config: Mapping[str, Any]) -> StorageReceipt:
         client = self._resolve_client(config)
         cid = client.add_dir(str(bundle_dir))
-        client.pin(cid)
+        try:
+            client.pin(cid)
+        except Exception as exc:
+            raise RuntimeError(f"the bundle is on the node as {cid}, but pinning it failed: {exc}") from exc
         return StorageReceipt(
             adapter=self.adapter_id,
             network=str(config.get("network", "ipfs")),
@@ -108,6 +111,7 @@ class IpfsStorageAdapter(StorageAdapter):
             return report(receipt.bundle_root, checks)
         try:
             loaded = load_bundle_dir(fetched)
+            require_only_bundle_files(fetched, loaded.manifest)
         except Exception as e:
             checks.append(VerificationCheck("bundle_load", "fail", str(e)))
             return report(receipt.bundle_root, checks)

@@ -4,15 +4,18 @@ Set POPPERPAD_IPFS_API to also run the round trip against a node.
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
 import re
+import socket
 import tarfile
 import threading
+import time
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
@@ -96,14 +99,19 @@ class Handler(BaseHTTPRequestHandler):
         cid = query["arg"]
         if cid not in self.server.directories:
             return 500, json.dumps({"Message": "not found", "Code": 0, "Type": "error"}).encode()
-        return 200, archive([(cid, None), *((f"{cid}/{name}", data) for name, data in self.server.directories[cid].items())])
+        files = {f"{cid}/{name}": data for name, data in self.server.directories[cid].items()}
+        folders = {str(folder): None for name in files for folder in PurePosixPath(name).parents if folder.name}
+        return 200, archive(sorted((folders | files).items()))
 
 
 def archive(entries, kind=None):
+    """As a node writes it: an extended header with the time, and with any long name, before each entry."""
+
     out = io.BytesIO()
-    with tarfile.open(fileobj=out, mode="w") as tar:
+    with tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as tar:
         for name, data in entries:
             info = tarfile.TarInfo(name)
+            info.mtime = 1.5
             if data is None:
                 info.type = tarfile.DIRTYPE
                 tar.addfile(info)
@@ -132,7 +140,7 @@ def tree(root: Path) -> dict[str, bytes]:
 def bundle(tmp_path):
     root = tmp_path / "in"
     for name, data in {"manifest.json": b"{}", "objects/sha256/ab/sha256-ab.json": b"--x\r\n--", "blobs/empty": b"",
-                       "blobs/big": bytes(range(256)) * 9000, "blobs/a b%20;\"é": b"odd name"}.items():
+                       "blobs/big": bytes(range(256)) * 9000, f"blobs/{'long' * 24}": b"long name"}.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_bytes(data)
     return root
@@ -156,6 +164,14 @@ def test_a_directory_comes_back_unchanged(node, bundle, tmp_path):
     assert not KuboClient(node.api).is_pinned(cid)
 
 
+def test_any_file_name_reaches_the_node(node, tmp_path):
+    for name in ("a b%20;\"é", "x\r\ny"):
+        (tmp_path / "in" / name).parent.mkdir(exist_ok=True)
+        (tmp_path / "in" / name).write_bytes(b"1")
+    cid = KuboClient(node.api).add_dir(str(tmp_path / "in"))
+    assert set(node.directories[cid]) == {"a b%20;\"é", "x\r\ny"}
+
+
 @pytest.mark.skipif("POPPERPAD_IPFS_API" not in os.environ, reason="needs an IPFS node")
 def test_a_directory_comes_back_unchanged_from_a_real_node(bundle, tmp_path):
     cid = round_trip(os.environ["POPPERPAD_IPFS_API"], bundle, tmp_path / "out")
@@ -163,39 +179,79 @@ def test_a_directory_comes_back_unchanged_from_a_real_node(bundle, tmp_path):
     assert not KuboClient(os.environ["POPPERPAD_IPFS_API"]).is_pinned("bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy")
 
 
-@pytest.mark.parametrize("name", ["../out", "/etc/x", "cid/../../x", "cid/a/../../../x"])
-def test_an_archive_cannot_write_outside_its_directory(node, tmp_path, name):
+@pytest.mark.parametrize("name", [
+    "../out", "/etc/x", "cid/../../x", "cid/a/../../../x", "cid//x", "cid/.x", "cid\\x", "cid/c:x", "cid/x\n", "cid/é", ".", "/", "",
+    "cid/1/2/3/4/5", "x" * 5000,
+])
+def test_only_names_that_a_bundle_can_have_are_accepted(node, tmp_path, name):
     node.answers["get"] = 200, archive([("cid", None), (name, b"x")])
     out = tmp_path / "deep" / "out"
     out.mkdir(parents=True)
-    with pytest.raises(ValidationError, match="unsafe path"):
+    with pytest.raises(ValidationError, match="unexpected name|too long|unexpected extended header"):
         KuboClient(node.api).get("cid", str(out))
     assert tree(tmp_path) == {}
 
 
-@pytest.mark.parametrize("kind", [tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.CHRTYPE, tarfile.FIFOTYPE, tarfile.GNUTYPE_SPARSE])
+def test_every_folder_needs_its_own_entry(node, tmp_path):
+    node.answers["get"] = 200, archive([("cid", None), ("cid/a/b", None)])
+    with pytest.raises(FileNotFoundError):
+        KuboClient(node.api).get("cid", str(tmp_path))
+    assert [path.name for path in tmp_path.rglob("*")] == ["cid"]
+
+
+@pytest.mark.parametrize("kind", [tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.CHRTYPE, tarfile.FIFOTYPE,
+                                  tarfile.GNUTYPE_SPARSE, tarfile.XGLTYPE, tarfile.GNUTYPE_LONGNAME, tarfile.XHDTYPE])
 def test_an_archive_holds_only_files_and_folders(node, tmp_path, kind):
     node.answers["get"] = 200, archive([("cid", None), ("cid/x", b"")], kind=kind)
     with pytest.raises(ValidationError, match="unexpected kind"):
         KuboClient(node.api).get("cid", str(tmp_path))
-
-
-def test_a_file_with_holes_is_refused(node, tmp_path):
-    """Such an entry has the type of a plain file, but its size says nothing about what it holds."""
-
-    out = io.BytesIO()
-    with tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as tar:
-        info = tarfile.TarInfo("cid/x")
-        info.size = 1
-        info.pax_headers = {"GNU.sparse.map": "5,1", "GNU.sparse.size": "6"}
-        tar.addfile(info, io.BytesIO(b"x"))
-    node.answers["get"] = 200, out.getvalue()
-    with pytest.raises(ValidationError, match="unexpected kind"):
+    node.answers["get"] = 200, archive([("cid/x", b"")], kind=kind)[2 * 512:]  # without its extended header
+    with pytest.raises(ValidationError, match="unexpected kind|not a tar stream|cut off"):
         KuboClient(node.api).get("cid", str(tmp_path))
 
 
-def test_an_archive_cannot_replace_a_file_it_already_wrote(node, tmp_path):
-    node.answers["get"] = 200, archive([("cid/x", b"1"), ("cid/x", b"2")])
+def with_headers(**headers):
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        info = tarfile.TarInfo("x")
+        info.size, info.pax_headers = 1, headers
+        tar.addfile(info, io.BytesIO(b"x"))
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("headers, message", [
+    ({"GNU.sparse.map": "5,1", "GNU.sparse.size": "6"}, "unexpected extended header"),
+    ({"size": "9"}, "unexpected extended header"),
+    ({"mtime": "1" * 600}, "too long"),
+])
+def test_an_extended_header_gives_only_a_time_and_a_name(node, tmp_path, headers, message):
+    node.answers["get"] = 200, with_headers(**headers)
+    with pytest.raises(ValidationError, match=message):
+        KuboClient(node.api).get("cid", str(tmp_path))
+    assert tree(tmp_path) == {}
+
+
+def test_an_entry_is_a_folder_because_it_says_so(node, tmp_path):
+    """A node writes folders without the slash that this test's own archives put after their names."""
+
+    node.answers["get"] = 200, archive([("cid", None), ("cid/x", b"1")]).replace(b"cid/\0", b"cid\0\0")
+    KuboClient(node.api).get("cid", str(tmp_path))
+    assert tree(tmp_path) == {"cid/x": b"1"}
+
+
+def test_other_kinds_of_archive_are_refused(node, tmp_path):
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w", format=tarfile.GNU_FORMAT) as tar:
+        tar.addfile(tarfile.TarInfo("x"))
+    for reply in (out.getvalue(), b"\1" * 1024):
+        node.answers["get"] = 200, reply
+        with pytest.raises(ValidationError, match="not a tar stream"):
+            KuboClient(node.api).get("cid", str(tmp_path))
+
+
+@pytest.mark.parametrize("entries", [[("cid/x", b"1"), ("cid/x", b"2")], [("cid", None)]])
+def test_an_archive_cannot_hold_a_name_twice(node, tmp_path, entries):
+    node.answers["get"] = 200, archive([("cid", None), *entries])
     with pytest.raises(FileExistsError):
         KuboClient(node.api).get("cid", str(tmp_path))
 
@@ -203,7 +259,6 @@ def test_an_archive_cannot_replace_a_file_it_already_wrote(node, tmp_path):
 @pytest.mark.parametrize("limit, value, message", [
     ("MAX_RETRIEVED_ENTRIES", 2, "too many entries"),
     ("MAX_RETRIEVED_BYTES", 7, "too large"),
-    ("MAX_STREAM_BYTES", 2000, "too long"),
 ])
 def test_an_archive_is_bounded(node, tmp_path, monkeypatch, limit, value, message):
     node.answers["get"] = 200, archive([("cid", None), ("cid/x", b"1234"), ("cid/y", b"5678")])
@@ -217,7 +272,6 @@ def test_an_archive_at_the_limits_is_accepted(node, tmp_path, monkeypatch):
     node.answers["get"] = 200, data
     monkeypatch.setattr(kubo, "MAX_RETRIEVED_ENTRIES", 3)
     monkeypatch.setattr(kubo, "MAX_RETRIEVED_BYTES", 8)
-    monkeypatch.setattr(kubo, "MAX_STREAM_BYTES", len(data))
     KuboClient(node.api).get("cid", str(tmp_path))
     assert tree(tmp_path) == {"cid/x": b"1234", "cid/y": b"5678"}
 
@@ -227,11 +281,64 @@ def test_the_largest_manifest_fits_the_entry_limit():
     assert 2 * refs + 16 <= kubo.MAX_RETRIEVED_ENTRIES
 
 
-@pytest.mark.parametrize("reply", [b"", b"not a tar", archive([("cid/x", b"1" * 5000)])[:3000]])
-def test_a_damaged_archive_is_an_error(node, tmp_path, reply):
-    node.answers["get"] = 200, reply
-    with pytest.raises(RuntimeError, match="IPFS get failed"):
-        KuboClient(node.api).get("cid", str(tmp_path))
+def test_an_archive_that_stops_early_is_an_error(node, tmp_path):
+    whole = archive([("cid", None), ("cid/x", b"1" * 5000)])
+    end = 512 * (2 + 1 + 2 + 1 + 10)
+    for number, size in enumerate((0, 1, 511, 512, 1024, 1536, 2 * 1536, end - 1, end, end + 511)):
+        node.answers["get"] = 200, whole[:size]
+        out = tmp_path / str(number)
+        out.mkdir()
+        with pytest.raises(ValidationError, match="cut off"):
+            KuboClient(node.api).get("cid", str(out))
+
+
+@pytest.fixture
+def slow_node():
+    """Sends ``first``, and then ``again`` every hundredth of a second until the client hangs up."""
+
+    listener = socket.create_server(("127.0.0.1", 0))
+    replies = [b"", b""]
+
+    def serve():
+        connection, _ = listener.accept()
+        with connection, contextlib.suppress(OSError):
+            connection.recv(65_536)
+            connection.sendall(replies[0])
+            while True:
+                connection.sendall(replies[1])
+                time.sleep(0.01)
+
+    thread = threading.Thread(target=serve)
+    thread.start()
+    yield f"http://127.0.0.1:{listener.getsockname()[1]}", replies
+    thread.join(timeout=10)
+    assert not thread.is_alive()
+    listener.close()
+
+
+@pytest.mark.parametrize("first, again", [
+    (b"", b"HTTP/1.1 100 Continue\r\n\r\n"),
+    (b"HTTP/1.1 200 OK\r\nContent-Length: 10000000\r\n\r\n", b"x"),
+    (b"HTTP/1.1 200 OK\r\n\r\n", b"x"),
+])
+def test_a_node_that_never_finishes_is_left(slow_node, tmp_path, first, again):
+    api, replies = slow_node
+    replies[:] = first, again
+    started = time.monotonic()
+    with pytest.raises(RuntimeError, match="IPFS pin/add took more than 1 seconds"):
+        KuboClient(api, timeout=1).pin("cid")
+    assert time.monotonic() - started < 5
+
+
+def test_a_finished_request_leaves_no_thread_behind(node):
+    KuboClient(node.api).is_pinned("cid")
+    assert not [thread for thread in threading.enumerate() if isinstance(thread, threading.Timer) and not thread.finished.is_set()]
+
+
+@pytest.mark.parametrize("timeout", [0, -1, 604_801, float("nan"), float("inf")])
+def test_an_unusable_time_limit_is_refused(timeout):
+    with pytest.raises(ValidationError, match="time limit"):
+        KuboClient(timeout=timeout)
 
 
 def test_the_node_says_what_went_wrong(node, bundle, tmp_path):
@@ -244,6 +351,10 @@ def test_the_node_says_what_went_wrong(node, bundle, tmp_path):
     node.answers["pin/ls"] = 500, b'{"Message": "something else"}'
     with pytest.raises(ValidationError, match="something else"):
         client.is_pinned("cid")
+    node.answers["pin/add"] = 500, json.dumps({"Message": "x" * 100_000}).encode()
+    with pytest.raises(RuntimeError) as long:
+        client.pin("cid")
+    assert len(str(long.value)) < 300
     node.answers["add"] = 200, b'{"Name": "bundle/x", "Hash": "a"}\n{"Message": "disk full", "Type": "error"}\n'
     with pytest.raises(RuntimeError, match="disk full"):
         client.add_dir(str(bundle))
@@ -256,6 +367,12 @@ def test_the_node_says_what_went_wrong(node, bundle, tmp_path):
 def test_an_add_that_names_no_single_directory_is_refused(node, bundle, reply):
     node.answers["add"] = 200, reply
     with pytest.raises(ValidationError):
+        KuboClient(node.api).add_dir(str(bundle))
+
+
+def test_a_long_line_in_a_reply_is_refused(node, bundle):
+    node.answers["add"] = 200, json.dumps({"Name": "bundle", "Hash": "a", "x": [[]] * 30_000}).encode()
+    with pytest.raises(ValueError):
         KuboClient(node.api).add_dir(str(bundle))
 
 
