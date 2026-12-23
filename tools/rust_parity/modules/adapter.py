@@ -48,13 +48,13 @@ def _adapter(_profile: None, binding: ap.AdapterBinding, request: ap.AdapterRequ
     )
 
 
-def _with(function: FunctionType, **names: Any) -> FunctionType:
+def with_names(function: FunctionType, **names: Any) -> FunctionType:
     """The reference's function with other values for a few of the names it uses."""
-    return FunctionType(function.__code__, {**vars(shell), **names})
+    return FunctionType(function.__code__, {**function.__globals__, **names}, argdefs=function.__defaults__)
 
 
-_process_line = _with(shell.process_line, apply_data_adapter=_adapter)
-_run_shell = _with(
+_process_line = with_names(shell.process_line, apply_data_adapter=_adapter)
+_run_shell = with_names(
     shell.run_jsonl_shell,
     load_profile=lambda: None,
     load_binding=lambda _profile: BINDING,
@@ -106,7 +106,7 @@ def _source_file(path: str, sha256: str) -> list[str]:
     return [binding.path, binding.sha256]
 
 
-def _manifest(fields: Fields) -> ap.SourceManifest:
+def read_manifest(fields: Fields) -> ap.SourceManifest:
     return ap.SourceManifest(**{**fields, "files": tuple(ap.SourceFileBinding(*pair) for pair in fields["files"])})
 
 
@@ -171,7 +171,7 @@ CALLS = {
     "oversized": _oversized,
     "invalid_input": lambda *parts: _shown(_invalid(*parts)),
     "source_file": _source_file,
-    "manifest": lambda fields: _shown(_manifest(fields)),
+    "manifest": lambda fields: _shown(read_manifest(fields)),
     "profile": lambda fields: _shown(_profile(fields)),
     "binding": lambda fields: _shown(ap.AdapterBinding(**fields)),
     "context": lambda fields: _shown(ap.ExecutionContext(**fields)),

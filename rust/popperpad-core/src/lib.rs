@@ -29,6 +29,7 @@ pub mod provenance;
 pub mod pyrepr;
 pub mod pytext;
 pub mod recipe;
+pub mod refinement;
 pub mod refs;
 pub mod result;
 pub mod robust_prefix;

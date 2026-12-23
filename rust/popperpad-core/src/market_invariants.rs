@@ -13,20 +13,27 @@ use std::fmt::Display;
 closed_text!(
     /// The codes of the reference, without those for values that Rust's types and [`BountyTerms`] rule out.
     ///
+    /// No [`BountyState`] can hold a time that breaks a rule. The four codes for such times are for a profile that
+    /// names one, see [`refinement::market_adapter`](crate::refinement::market_adapter).
+    ///
     /// [`BountyTerms`]: crate::market::BountyTerms
     MarketStateViolationCode {
+        TermsDeadline = "terms_deadline",
+        TermsChallengeWindow = "terms_challenge_window",
         SubmissionId = "submission_id",
         SubmissionSubmitterRef = "submission_submitter_ref",
         SubmissionRecipeRef = "submission_recipe_ref",
         SubmissionVerifierRef = "submission_verifier_ref",
         SubmissionEvidenceRefs = "submission_evidence_refs",
         SubmissionArtifactRefs = "submission_artifact_refs",
+        SubmissionSubmittedAt = "submission_submitted_at",
         SubmissionReceiptRef = "submission_receipt_ref",
         ChallengeId = "challenge_id",
         ChallengeSubmissionId = "challenge_submission_id",
         ChallengeChallengerRef = "challenge_challenger_ref",
         ChallengeFindingKind = "challenge_finding_kind",
         ChallengeEvidenceRefs = "challenge_evidence_refs",
+        ChallengeOpenedAt = "challenge_opened_at",
         ChallengeReceiptRef = "challenge_receipt_ref",
         DuplicateSubmissionId = "duplicate_submission_id",
         DuplicateChallengeId = "duplicate_challenge_id",
@@ -96,13 +103,11 @@ impl MarketStateViolation {
 /// Every broken invariant, in a fixed order. The checks of later fields assume that earlier ones are well formed.
 #[must_use]
 pub fn market_state_violations(state: &BountyState) -> Vec<MarketStateViolation> {
-    let mut found = Violations(Vec::new());
-    for check in [submission_fields, challenge_fields, collection_fields] {
-        check(state, &mut found);
-        if !found.0.is_empty() {
-            return found.0;
-        }
+    let fields = field_violations(state);
+    if let Some(found) = fields.into_iter().find(|found| !found.is_empty()) {
+        return found;
     }
+    let mut found = Violations(Vec::new());
     for check in [
         uniqueness,
         references,
@@ -114,6 +119,16 @@ pub fn market_state_violations(state: &BountyState) -> Vec<MarketStateViolation>
         check(state, &mut found);
     }
     found.0
+}
+
+/// The malformed fields of the submissions, of the challenges and of the other collections. Only the first of the
+/// three that is not empty is reported.
+pub(crate) fn field_violations(state: &BountyState) -> [Vec<MarketStateViolation>; 3] {
+    [submission_fields, challenge_fields, collection_fields].map(|check| {
+        let mut found = Violations(Vec::new());
+        check(state, &mut found);
+        found.0
+    })
 }
 
 struct Violations(Vec<MarketStateViolation>);

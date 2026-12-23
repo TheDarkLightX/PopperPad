@@ -17,6 +17,7 @@ pub use evidence::{
     ChallengeVerifierStatement, MarketEvidence, StatementScope, SubmissionVerifierStatement,
     VerifierReceipt, VerifierStatement,
 };
+pub(crate) use transition::reject;
 pub use transition::{apply_market_command, MarketDecision};
 
 use crate::error::{Error, Result};

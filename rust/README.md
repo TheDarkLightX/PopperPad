@@ -51,10 +51,16 @@ The Python code in `src/popperpad` is the reference. This workspace implements t
   Python's dialect and calls again.
 - An exit code that was observed is an `i64`. Byte sizes and durations are `u64`.
 - A frozen value and a plain one are the same `Json`, so an error text shows a frozen array as a list, not as a tuple.
+  The texts of `refinement` show Python's tuples and `FrozenDict`s, because answers commit to them.
 - `lower` and `casefold` follow the Unicode version of the Rust release. Python 3.12 has Unicode 15, and leaves the
   capital letters that came later as they are. A capital sigma before U+0295 or U+1171E, or after them at the end of a
   word, becomes another small sigma, because Unicode 16 changed what those two characters are.
 - A `MarketEvent` holds only an action whose fields all have their form, and `EventAction::from_json` gives the reason
   for one that does not. Python's holds any action, and only `parse_market_event` checks it.
-- `MarketStateViolationCode` leaves out the codes that Rust's types rule out, those of invalid terms, which cannot be
-  constructed, and `terminal_retains_escrow`, which Python declares and never reports.
+- `MarketStateViolationCode` leaves out the codes that Rust's types rule out, most of those of invalid terms, which
+  cannot be constructed, and `terminal_retains_escrow`, which Python declares and never reports.
+- An adapter profile may name times from 2^64 on, and ids that are no texts. No `BountyState` holds them, so
+  `refinement::market_adapter` keeps the reference's refusal in their place. Python also makes a verifier statement
+  about such a state. Rust returns an error, and no accepted command leads to one.
+- `refinement::profile` takes the contents of the source files that a manifest names. Finding them is left to a shell.
+  The manifest and the binding name Python's files and Python's adapter. This crate has no identity of its own yet.

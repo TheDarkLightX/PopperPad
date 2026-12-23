@@ -14,3 +14,7 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# The tests check thousands of signatures, which take four times as long without optimization.
+[profile.dev.package."*"]
+opt-level = 2

@@ -102,3 +102,38 @@ pub fn repr(value: &Json) -> String {
         }
     }
 }
+
+/// Python's `type(value).__name__` for the value that `freeze_json` makes.
+#[must_use]
+pub fn frozen_type_name(value: &Json) -> &'static str {
+    match value {
+        Json::Array(_) => "tuple",
+        Json::Object(_) => "FrozenDict",
+        other => other.type_name(),
+    }
+}
+
+/// Python's `repr` for the value that `freeze_json` makes, whose keys are sorted.
+#[must_use]
+pub fn repr_frozen(value: &Json) -> String {
+    match value {
+        Json::Array(items) => repr_tuple(items.iter().map(repr_frozen)),
+        Json::Object(map) => {
+            let mut entries: Vec<_> = map.iter().collect();
+            entries.sort_unstable_by_key(|(key, _)| *key);
+            let entries = entries
+                .into_iter()
+                .map(|(key, child)| format!("({}, {})", repr_str(key), repr_frozen(child)));
+            format!("FrozenDict(_items={})", repr_tuple(entries))
+        }
+        other => repr(other),
+    }
+}
+
+fn repr_tuple(items: impl Iterator<Item = String>) -> String {
+    let items: Vec<String> = items.collect();
+    match &items[..] {
+        [only] => format!("({only},)"),
+        items => format!("({})", items.join(", ")),
+    }
+}

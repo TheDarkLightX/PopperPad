@@ -18,6 +18,7 @@ mod mechanism;
 mod outbox;
 mod pad;
 mod recipe;
+mod refinement;
 mod robust_prefix;
 mod session;
 mod strict_json;
@@ -48,6 +49,7 @@ pub fn run(name: &str, arguments: &[Json]) -> Answer {
         "outbox" => outbox::run(call, arguments),
         "pad" => pad::run(call, arguments),
         "recipe" => recipe::run(call, arguments),
+        "refinement" => refinement::run(call, arguments),
         "robust_prefix" => robust_prefix::run(call, arguments),
         "strict_json" => strict_json::run(call, arguments),
         "validate" => validate::run(call, arguments),

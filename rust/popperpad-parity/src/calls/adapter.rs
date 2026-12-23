@@ -24,7 +24,13 @@ pub fn run(call: &str, arguments: &[Json]) -> Answer {
             let apply = |request: &AdapterRequest| adapter(&binding, request);
             utf8(process_line(&run_bytes(argument(0)), &binding, apply)?)
         }
-        "run_shell" => run_shell(&run_bytes(argument(0)))?,
+        "run_shell" => {
+            let binding = parity_binding()?;
+            run_shell(&run_bytes(argument(0)), &binding, |request| {
+                adapter(&binding, request)
+            })?
+            .into()
+        }
         "strip" => hex::encode(strip_jsonl_delimiter(&bytes(argument(0)))).into(),
         "oversized" => {
             let mut payload = OversizedPayload::default();
@@ -122,8 +128,11 @@ fn adapter(binding: &AdapterBinding, request: &AdapterRequest) -> Result<Adapter
 }
 
 /// The loop of the shell, over bytes in memory.
-fn run_shell(mut input: &[u8]) -> Answer {
-    let binding = parity_binding()?;
+pub(super) fn run_shell(
+    mut input: &[u8],
+    binding: &AdapterBinding,
+    apply: impl Fn(&AdapterRequest) -> Result<AdapterResponse>,
+) -> Result<String> {
     let mut read_chunk = || {
         let limit = input.len().min(MAX_REQUEST_BYTES + 2);
         let end = input[..limit].iter().position(|byte| *byte == b'\n');
@@ -135,7 +144,7 @@ fn run_shell(mut input: &[u8]) -> Answer {
     loop {
         let line = read_chunk();
         if line.is_empty() {
-            return Ok(utf8(out));
+            return Ok(String::from_utf8(out).expect("an answer is text"));
         }
         if line.len() > MAX_REQUEST_BYTES && !line.ends_with(b"\n") {
             let mut payload = OversizedPayload::default();
@@ -143,10 +152,9 @@ fn run_shell(mut input: &[u8]) -> Answer {
             while !chunk.is_empty() && !payload.add(chunk) {
                 chunk = read_chunk();
             }
-            out.extend(oversized_answer(&binding, &payload.hash())?);
+            out.extend(oversized_answer(binding, &payload.hash())?);
         } else {
-            let apply = |request: &AdapterRequest| adapter(&binding, request);
-            out.extend(process_line(strip_jsonl_delimiter(line), &binding, apply)?);
+            out.extend(process_line(strip_jsonl_delimiter(line), binding, &apply)?);
         }
         out.push(b'\n');
     }
@@ -184,7 +192,7 @@ fn source_file(parts: &[Json]) -> Result<SourceFileBinding> {
     SourceFileBinding::new(text(&parts[0]), text(&parts[1]))
 }
 
-fn manifest(fields: &Json) -> Result<SourceManifest> {
+pub(super) fn manifest(fields: &Json) -> Result<SourceManifest> {
     let files = items(field(fields, "files")).iter();
     SourceManifest::new(SourceManifestFields {
         files: files

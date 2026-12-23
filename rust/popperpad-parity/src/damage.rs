@@ -18,7 +18,7 @@ fn items(value: &Json) -> &[Json] {
 
 /// Each change is `[path]`, which removes what is there, `[path, new]`, or `[path, part, times]` for a long text or
 /// list. One past the end of a list appends.
-fn changed(object: &Json, changes: &Json) -> Json {
+pub fn changed(object: &Json, changes: &Json) -> Json {
     let mut object = object.clone();
     for change in items(changes) {
         match items(change) {

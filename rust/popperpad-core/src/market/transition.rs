@@ -60,7 +60,7 @@ pub fn apply_market_command(
     }
 }
 
-pub(super) fn reject(code: Code, field: &str, reason: impl Display) -> Reject {
+pub(crate) fn reject(code: Code, field: &str, reason: impl Display) -> Reject {
     Reject::new(code.as_str())
         .with("field", field)
         .with("reason", reason.to_string())

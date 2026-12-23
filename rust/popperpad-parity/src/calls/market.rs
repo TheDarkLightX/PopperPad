@@ -209,7 +209,7 @@ fn show_violation(violation: &MarketStateViolation) -> Json {
     vec![violation.as_json(), violation.render().into()].into()
 }
 
-fn read_state(data: &Json) -> Result<BountyState, Error> {
+pub(super) fn read_state(data: &Json) -> Result<BountyState, Error> {
     Ok(BountyState {
         terms: read_terms(get(data, "terms"))?,
         phase: BountyPhase::parse(text(get(data, "phase"))).expect("a phase"),

@@ -84,10 +84,21 @@ def single_damages(value: Any, kinds: tuple[Any, ...] = TELLING_KINDS) -> list[l
     return [[[path]] for path in inside] + [[[path, kind]] for path in inside for kind in kinds]
 
 
-def neighbours(value: Any, check: Callable[[Any], None]) -> list[list[Change]]:
+def telling_damages(value: Any, check: Callable[[Any], None], kinds: tuple[Any, ...] = KINDS) -> list[list[Change]]:
+    """The first damage of each place for each different answer."""
+    damages = single_damages(value, kinds)
+    telling: dict[tuple[str, str], list[Change]] = {}
+    for changes, problem in zip(damages, problems(value, damages, check), strict=True):
+        telling.setdefault((str(changes[0][0]), str(problem)), changes)
+    return list(telling.values())
+
+
+def neighbours(
+    value: Any, check: Callable[[Any], None], kinds: tuple[Any, ...] = TELLING_KINDS
+) -> list[list[Change]]:
     """The object with problems at two places at once, of which the check that comes first is reported. The order of
     any two checks follows from these pairs, and no pair follows from the others."""
-    damages = single_damages(value)
+    damages = single_damages(value, kinds)
     causes: dict[tuple[tuple[Any, ...], str], Change] = {}
     for [change], problem in zip(damages, problems(value, damages, check), strict=True):
         if problem:
