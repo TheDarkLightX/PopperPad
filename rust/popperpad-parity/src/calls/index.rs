@@ -83,11 +83,10 @@ impl Shell {
             semantic_adjacency(edges)
                 .into_iter()
                 .map(|(node, ways)| {
-                    let mut ways: Vec<[String; 2]> = ways
+                    let ways: Vec<[String; 2]> = ways
                         .into_iter()
                         .map(|(edge, next)| [edge.to_owned(), next.to_owned()])
                         .collect();
-                    ways.sort();
                     (node.to_owned(), ways)
                 })
                 .collect()

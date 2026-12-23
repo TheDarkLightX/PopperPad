@@ -73,3 +73,42 @@ def test_index_ignores_non_object_records(tmp_path: Path) -> None:
     idx = PadIndex()
     idx.rebuild_from_log(pad.log.iter_records())
     assert idx.refs_by_schema(SCHEMA_EDGE_V1) == set()
+
+
+def test_of_several_damaged_edges_the_same_one_is_always_named(tmp_path: Path) -> None:
+    """A set of refs has another order in every run, and the first damaged edge that is read ends the question."""
+
+    pad = PopperPad(root=tmp_path / "pad")
+    ends = ["sha256:" + digit * 64 for digit in "012345"]
+    edges = [
+        {"schema": SCHEMA_EDGE_V1, "edge_type": "semantic", "from_ref": a, "to_ref": b, "tag": "≅", "obligations": [], "evidence_refs": []}
+        for a in ends for b in ends
+    ]
+    refs = pad.commit_values(objects=tuple(edges)).object_refs
+    asked: list[str] = []
+    idx = PadIndex()
+    idx.rebuild_from_log(pad.log.iter_records())
+    idx.edges_by_target(ends[0], object_lookup=lambda ref: asked.append(ref))
+    idx.semantic_adjacency(object_lookup=lambda ref: asked.append(ref))
+    assert asked == sorted(refs) * 2
+
+    hypothesis = {"schema": SCHEMA_HYPOTHESIS_V1, "hypothesis_id": "h", "title": "t", "statement": {"lang": "en", "body": "b"}, "check_recipe_refs": ends[:1]}
+    hyp_ref = pad.put_object(hypothesis).obj_ref
+    towards = pad.commit_values(objects=tuple(
+        {"schema": SCHEMA_EDGE_V1, "edge_type": "supports", "from_ref": end, "to_ref": hyp_ref, "evidence_refs": []} for end in ends
+    )).object_refs
+    questions = [
+        (lambda: pad.status(hyp_ref, context_ref=None), towards),
+        (lambda: pad.transfer_paths(from_ref=ends[0], to_ref=ends[1]), refs),
+    ]
+    for question, needed in questions:
+        question()
+        paths = {ref: pad.cas.root / "objects" / "sha256" / ref[7:9] / ref[9:] for ref in needed}
+        stored = {path: path.read_bytes() for path in paths.values()}
+        for path in stored:
+            path.unlink()
+        with pytest.raises(FileNotFoundError) as missing:
+            question()
+        assert missing.value.filename == str(paths[min(needed)])
+        for path, data in stored.items():
+            path.write_bytes(data)

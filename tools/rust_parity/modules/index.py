@@ -10,7 +10,7 @@ from popperpad.index import PadIndex
 
 
 def _ask(edges: dict[str, Any], question) -> dict[str, Any]:
-    """A question's answer, and the edges it read. Sets are shown sorted, and so are the lists made from them."""
+    """A question's answer, and the edges it read, in this order. Sets are shown sorted."""
     asked: list[str] = []
 
     def lookup(ref: str) -> Any:
@@ -18,7 +18,7 @@ def _ask(edges: dict[str, Any], question) -> dict[str, Any]:
         return edges.get(ref)
 
     answer = question(lookup)
-    return {"asked": sorted(asked), "answer": answer}
+    return {"asked": asked, "answer": answer}
 
 
 def _run(named: dict[str, Any], steps: list[list[str]]) -> list[Any]:
@@ -36,7 +36,7 @@ def _run(named: dict[str, Any], steps: list[list[str]]) -> list[Any]:
             shown.append(_ask(named[store], lambda look, to=target: sorted(index.edges_by_target(to, object_lookup=look))))
         else:
             shown.append(_ask(named[given[0]], lambda look: {
-                ref: sorted(map(list, ways)) for ref, ways in index.semantic_adjacency(object_lookup=look).items()
+                ref: [list(way) for way in ways] for ref, ways in index.semantic_adjacency(object_lookup=look).items()
             }))
     return shown
 
@@ -144,7 +144,7 @@ def random_call(rng: random.Random) -> list[Any]:
                for ref in refs if rng.random() < 0.9}
         for name in ("old", "new")
     }
-    if rng.random() < 0.1:  # One at most, because the reference reads the edges in no fixed order.
+    for _ in range(rng.choice((0, 0, 0, 0, 0, 0, 0, 0, 1, 2))):
         stores[rng.choice(("old", "new"))][rng.choice(refs)] = rng.choice(VALUES)
     steps = []
     for _ in range(rng.randint(1, 14)):
