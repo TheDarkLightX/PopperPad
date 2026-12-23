@@ -109,7 +109,7 @@ class TauNetAnchorAdapter(AnchorAdapter):
             chain_id=str(config.get("chain_id", "tau-net:main")),
             bundle_root=storage_receipt.bundle_root,
             anchor_ref=anchor_ref,
-            storage_receipt_ref=storage_receipt.content_id,
+            storage_receipt_ref=storage_receipt.ref,
             tx_ref="",
             block_ref="",
             contract_ref="",

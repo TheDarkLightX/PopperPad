@@ -4,7 +4,6 @@ import shutil
 from pathlib import Path
 from typing import Any, Mapping
 
-from ..canonical import sha256_bytes, stable_sha256
 from ..log import AppendOnlyLog, utc_now_iso
 from ..refs import is_ref, require
 from ..schemas import SCHEMA_CHAIN_ANCHOR_V1
@@ -100,7 +99,7 @@ class LocalAnchorAdapter(AnchorAdapter):
             "schema": SCHEMA_CHAIN_ANCHOR_V1,
             "bundle_root": storage_receipt.bundle_root,
             "anchor_ref": anchor_ref,
-            "storage_receipt_ref": _receipt_ref(storage_receipt),
+            "storage_receipt_ref": storage_receipt.ref,
             "previous_anchor_refs": [],
             "publisher_ref": storage_receipt.publisher_ref,
             "purpose": "bundle_publication",
@@ -144,10 +143,6 @@ class LocalAnchorAdapter(AnchorAdapter):
 
 def _anchor_log(config: Mapping[str, Any]) -> AppendOnlyLog:
     return AppendOnlyLog(path=Path(config.get("log_path", ".popperpad/anchors.jsonl")))
-
-
-def _receipt_ref(receipt: StorageReceipt) -> str:
-    return stable_sha256(receipt.as_dict())
 
 
 def _report(target_ref: str, checks: list[VerificationCheck], *, fail: bool) -> VerificationReport:

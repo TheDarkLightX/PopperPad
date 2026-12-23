@@ -125,14 +125,14 @@ class EvmAnchorAdapter(AnchorAdapter):
         result = client.submit_anchor(
             contract_address=contract,
             bundle_root=storage_receipt.bundle_root,
-            storage_receipt_ref=storage_receipt.content_id,
+            storage_receipt_ref=storage_receipt.ref,
         )
         return AnchorReceipt(
             adapter=self.adapter_id,
             chain_id=self._family.chain_id,
             bundle_root=storage_receipt.bundle_root,
             anchor_ref=anchor_ref,
-            storage_receipt_ref=storage_receipt.content_id,
+            storage_receipt_ref=storage_receipt.ref,
             tx_ref=str(result.get("tx_ref", "")),
             block_ref=str(result.get("block_ref", "")),
             contract_ref=contract,

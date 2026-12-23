@@ -6,6 +6,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Mapping
 
+from ..canonical import stable_sha256
 from ..core.imports import TrustPolicy
 from ..core.values import FrozenDict, JsonValue, freeze_json, thaw_json
 
@@ -83,6 +84,12 @@ class StorageReceipt:
             "publisher_ref": self.publisher_ref,
             "signature": self.signature,
         }
+
+    @property
+    def ref(self) -> str:
+        """The hash of the whole receipt. ``content_id`` alone may not be a sha256 ref."""
+
+        return stable_sha256(self.as_dict())
 
 
 @dataclass(frozen=True, slots=True)

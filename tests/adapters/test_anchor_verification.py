@@ -6,8 +6,15 @@ from dataclasses import replace
 
 import pytest
 
-from popperpad.adapters import LocalAnchorAdapter, StorageReceipt, TauNetAnchorAdapter, TauPolicyInputs
-from popperpad.canonical import canonical_json_bytes
+from popperpad.adapters import (
+    EVM_FAMILIES,
+    EvmAnchorAdapter,
+    LocalAnchorAdapter,
+    StorageReceipt,
+    TauNetAnchorAdapter,
+    TauPolicyInputs,
+)
+from popperpad.canonical import canonical_json_bytes, stable_sha256
 from popperpad.refs import ValidationError
 
 ROOT = "sha256:" + "a" * 64
@@ -108,3 +115,22 @@ def test_a_tau_anchor_does_not_verify_while_nothing_can_look_it_up():
     receipt = adapter.anchor(_storage_receipt(), anchor_ref=ANCHOR, config={"policy_inputs": TauPolicyInputs(**FACTS)})
     report = adapter.verify(receipt, config={})
     assert not report.ok and _failed(report) == ["tau_anchor_recorded"]
+
+
+def test_every_anchor_commits_to_the_whole_storage_receipt(tmp_path):
+    """A content ID is not a sha256 ref, and it says nothing about the rest of the receipt."""
+
+    class Client:
+        def submit_anchor(self, *, contract_address, bundle_root, storage_receipt_ref):
+            sent.append(storage_receipt_ref)
+            return {"tx_ref": "0x1", "block_ref": "0x2"}
+
+    sent = []
+    stored = replace(_storage_receipt(), content_id="bafy-example", retrieval={"kind": "cid", "value": "bafy-example"})
+    allowed = TauPolicyInputs(bundle_root_matches=True, required_signatures_present=True)
+    receipts = [
+        LocalAnchorAdapter().anchor(stored, anchor_ref=ANCHOR, config={"log_path": tmp_path / "anchors.jsonl"}),
+        EvmAnchorAdapter(EVM_FAMILIES["base-mainnet"], client=Client()).anchor(stored, anchor_ref=ANCHOR, config={}),
+        TauNetAnchorAdapter().anchor(stored, anchor_ref=ANCHOR, config={"policy_inputs": allowed}),
+    ]
+    assert {receipt.storage_receipt_ref for receipt in receipts} == {stable_sha256(stored.as_dict())} == set(sent)
