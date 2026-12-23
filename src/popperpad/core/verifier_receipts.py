@@ -63,6 +63,13 @@ def _require_ref_tuple(field_name: str, values: object) -> None:
         raise ValueError(f"{field_name} must be sorted and unique")
 
 
+def _owned_array(field_name: str, value: Any) -> tuple[Any, ...]:
+    """A string, object or set would also turn into a tuple, and the receipt root would still match."""
+    if type(value) not in (list, tuple):
+        raise TypeError(f"{field_name} must be an array")
+    return tuple(value)
+
+
 def _details(**values: JsonValue) -> FrozenDict[JsonValue]:
     result = freeze_json(values)
     assert isinstance(result, FrozenDict)
@@ -313,11 +320,11 @@ def parse_verifier_receipt_object(
             recipe_ref=statement_raw["recipe_ref"],
             evidence_ref=statement_raw["evidence_ref"],
             edge_ref=statement_raw["edge_ref"],
-            input_roots=tuple(statement_raw["input_roots"]),
+            input_roots=_owned_array("input_roots", statement_raw["input_roots"]),
             verifier_id=statement_raw["verifier_id"],
             verifier_version=statement_raw["verifier_version"],
             result=VerifierResult(statement_raw["result"]),
-            output_roots=tuple(statement_raw["output_roots"]),
+            output_roots=_owned_array("output_roots", statement_raw["output_roots"]),
             policy_hash=statement_raw["policy_hash"],
             toolchain_hash=statement_raw["toolchain_hash"],
         )
