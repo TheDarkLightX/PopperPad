@@ -61,6 +61,18 @@ def test_importer_binds_export_and_commits_triage_objects(tmp_path: Path) -> Non
     assert PopperPad(root=tmp_path / "pad").doctor(strict=True).ok
 
 
+def test_importer_takes_paths_that_begin_with_a_dash(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    data = b'{"status": "ok", "papers": []}'
+    Path("-export.json").write_bytes(data)
+    code = run([
+        "--pad=-pad", "--artifact=-export.json", "--artifact-sha256", literature_importer.sha_ref(data), "--provider", "mosaic",
+        "--receipt=-receipt.json", "--import-id", "a", "--importer-id", "b",
+    ])
+    assert (code, json.loads(Path("-receipt.json").read_text())["status"]) == (0, "PASS")
+    assert Path("-pad/log.jsonl").exists()
+
+
 def test_importer_rejects_digest_mismatch_without_pad_records(tmp_path: Path) -> None:
     artifact = tmp_path / "export.json"
     artifact.write_bytes(mosaic_export())
