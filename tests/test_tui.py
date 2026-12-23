@@ -73,6 +73,22 @@ def test_an_objects_text_is_shown_as_it_is(tmp_path: Path, title: str) -> None:
     assert "[0] one" in shown
 
 
+def test_a_text_cannot_steer_the_terminal(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    pad = _pad(tmp_path, _hypothesis("a\x1b]0;b\x07c\u202ed\ne\x9b2J"))
+    shown = _screen(tmp_path, _select_first)
+    assert "title: a\ufffd]0;b\ufffdc\ufffdd e\ufffd2J" in shown
+    record = {"schema": "popperpad/log_record/v1", "op": "add_object", "created_at": "t", "obj_ref": "\x1b[2J", "obj_schema": "\x1b[2J"}
+    pad.log.append(record)
+    print_dashboard(str(tmp_path))
+    for text in (_screen(tmp_path, _select_first), capsys.readouterr().out):
+        assert "\x1b" not in text
+
+
+def test_the_list_names_the_kind_of_each_object(tmp_path: Path) -> None:
+    _pad(tmp_path, _hypothesis())
+    assert "hypothesis/v1  sha256:" in _screen(tmp_path, _select_first)
+
+
 def test_the_doctor_key_shows_what_the_doctor_found(tmp_path: Path) -> None:
     pad = _pad(tmp_path, DOMAIN)
 
