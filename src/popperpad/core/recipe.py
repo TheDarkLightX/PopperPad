@@ -231,7 +231,7 @@ def _expectations(value: Any) -> Expectations | Reject:
         if key.endswith("_regex") and raw is not None:
             try:
                 re.compile(raw)
-            except re.error as exc:
+            except (re.error, OverflowError, RecursionError) as exc:
                 return _reject("INVALID_RECIPE", field=f"expect.{key}", reason=f"invalid regex: {exc}")
         strings[key] = raw
 
@@ -265,6 +265,8 @@ def _expectations(value: Any) -> Expectations | Reject:
 def plan_recipe(recipe: Mapping[str, Any]) -> RecipePlan | Reject:
     """Parse untrusted recipe data once into an owned immutable execution plan."""
 
+    if not isinstance(recipe, Mapping):
+        return _reject("INVALID_RECIPE", field="recipe", reason="must be an object")
     argv = _string_tuple(recipe.get("argv"), "argv")
     if isinstance(argv, Reject):
         return argv

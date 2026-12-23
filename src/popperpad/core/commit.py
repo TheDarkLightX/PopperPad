@@ -213,8 +213,20 @@ def _require_value_tuple(field_name: str, value: object, item_type: type[object]
         raise TypeError(f"{field_name} must be a tuple of {item_type.__name__} values")
 
 
-def _valid_root(value: str) -> bool:
-    return value == "" or bool(_REF_RE.fullmatch(value))
+def _valid_root(value: object) -> bool:
+    return isinstance(value, str) and (value == "" or bool(_REF_RE.fullmatch(value)))
+
+
+def _is_text(value: object) -> bool:
+    """A non-empty string that has a UTF-8 encoding, so it can be hashed."""
+
+    if not isinstance(value, str) or not value:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _freeze_payload(value: Mapping[str, Any]) -> FrozenDict[JsonValue] | Reject:
@@ -222,9 +234,24 @@ def _freeze_payload(value: Mapping[str, Any]) -> FrozenDict[JsonValue] | Reject:
         frozen = freeze_json(value)
     except (TypeError, ValueError) as exc:
         return _reject("INVALID_OBJECT", str(exc))
+    except RecursionError:
+        return _reject("INVALID_OBJECT", "object is nested too deeply")
     if not isinstance(frozen, FrozenDict):
         return _reject("INVALID_OBJECT", "object payload must be a mapping")
     return frozen
+
+
+def _encode_payload(frozen: FrozenDict[JsonValue]) -> bytes | Reject:
+    """Encode an owned object, or say why it has no canonical bytes."""
+
+    try:
+        return canonical_json_bytes(frozen)
+    except UnicodeEncodeError:
+        return _reject("INVALID_OBJECT", "object text must be valid Unicode")
+    except ValueError as exc:
+        return _reject("INVALID_OBJECT", str(exc))
+    except RecursionError:
+        return _reject("INVALID_OBJECT", "object is nested too deeply")
 
 
 def _frozen_row(value: Mapping[str, Any]) -> FrozenDict[JsonValue]:
@@ -628,10 +655,14 @@ def _plan_commit(
 
     if not _valid_root(expected_head):
         return _reject("INVALID_PRE_STATE_ROOT", "expected_head must be empty or sha256:<64hex>")
-    if not isinstance(created_at, str) or not created_at:
+    if not _is_text(created_at):
         return _reject("INVALID_CREATED_AT", "created_at must be a non-empty string")
     if evidence_root and not _valid_root(evidence_root):
         return _reject("INVALID_EVIDENCE_ROOT", "evidence_root must be empty or sha256:<64hex>")
+    if not _is_text(policy_version):
+        return _reject("INVALID_POLICY_VERSION", "policy_version must be a non-empty string")
+    if not _is_text(core_version):
+        return _reject("INVALID_CORE_VERSION", "core_version must be a non-empty string")
 
     object_writes: list[ObjectWrite] = []
     object_rows: list[FrozenDict[JsonValue]] = []
@@ -639,7 +670,7 @@ def _plan_commit(
     for payload, schema in prevalidated_objects:
         if not isinstance(payload, bytes):
             return _reject("INVALID_OBJECT", "prevalidated object payload must be bytes")
-        if not isinstance(schema, str) or not schema:
+        if not _is_text(schema):
             return _reject("INVALID_OBJECT_SCHEMA", "every object must carry a non-empty schema")
         ref = sha256_bytes(payload)
         if ref in seen_refs:
@@ -654,7 +685,9 @@ def _plan_commit(
         schema = frozen.get("schema")
         if not isinstance(schema, str) or not schema:
             return _reject("INVALID_OBJECT_SCHEMA", "every object must carry a non-empty schema")
-        payload = canonical_json_bytes(frozen)
+        payload = _encode_payload(frozen)
+        if isinstance(payload, Reject):
+            return payload
         ref = sha256_bytes(payload)
         if ref in seen_refs:
             return _reject("DUPLICATE_WRITE", f"duplicate object ref: {ref}")
@@ -667,7 +700,7 @@ def _plan_commit(
     for payload, media_type in blobs:
         if not isinstance(payload, bytes):
             return _reject("INVALID_BLOB", "blob payload must be bytes")
-        if not isinstance(media_type, str) or not media_type:
+        if not _is_text(media_type):
             return _reject("INVALID_MEDIA_TYPE", "blob media type must be a non-empty string")
         ref = sha256_bytes(payload)
         if ref in seen_refs:
@@ -678,11 +711,14 @@ def _plan_commit(
 
     outbox_intents: list[tuple[str, FrozenDict[JsonValue]]] = []
     for kind, raw_payload in outbox:
-        if type(kind) is not str or not kind:
+        if type(kind) is not str or not _is_text(kind):
             return _reject("INVALID_EFFECT", "effect kind must be a non-empty string")
         frozen_payload = _freeze_payload(raw_payload)
         if isinstance(frozen_payload, Reject):
             return frozen_payload
+        encoded_payload = _encode_payload(frozen_payload)
+        if isinstance(encoded_payload, Reject):
+            return encoded_payload
         outbox_intents.append((kind, frozen_payload))
 
     receipt, outbox_effects, commit_root, record_hash, record = _derive_commit_record(
