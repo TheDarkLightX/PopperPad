@@ -7,7 +7,16 @@ from typing import ClassVar, TypeAlias
 from .codec import canonical_hash, canonical_json_bytes, domain_frame, sha256_bytes
 from .verifier import ed25519_verifier_ref, verify_ed25519_signature
 from .result import Accept, CommittedFailure, Reject
-from .values import Amount, ClosedStrEnum, DeeplyImmutable, FrozenDict, JsonValue, freeze_json
+from .values import (
+    Amount,
+    ClosedStrEnum,
+    DeeplyImmutable,
+    FrozenDict,
+    JsonValue,
+    freeze_json,
+    is_text,
+    is_time,
+)
 
 
 _REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -590,12 +599,10 @@ def _open_challenge(
         return _reject("POLICY_MISMATCH", "finding_kind", command.finding_kind)
     if not command.evidence_refs:
         return _reject("MISSING_EVIDENCE", "evidence_refs", "must be non-empty")
-    if command.deposit.atoms < policy.minimum_challenge_deposit.atoms:
-        return _reject(
-            "INSUFFICIENT_AMOUNT",
-            "deposit",
-            f"minimum is {policy.minimum_challenge_deposit.atoms} atoms",
-        )
+    # An open challenge always holds a deposit, even under a policy that asks for none.
+    required = max(policy.minimum_challenge_deposit.atoms, 1)
+    if command.deposit.atoms < required:
+        return _reject("INSUFFICIENT_AMOUNT", "deposit", f"minimum is {required} atoms")
 
     challenge = ChallengeState(
         challenge_id=command.challenge_id,
@@ -902,23 +909,19 @@ def _cancel_bounty(state: BountyState, command: CancelBounty) -> MarketDecision:
 
 def _validate_common_command(command: MarketCommand) -> Reject | None:
     if not _valid_id(command.command_id):
-        return _reject("INVALID_COMMAND", "command_id", str(command.command_id))
-    if (
-        not isinstance(command.now_epoch_s, int)
-        or isinstance(command.now_epoch_s, bool)
-        or command.now_epoch_s < 0
-    ):
-        return _reject("INVALID_COMMAND", "now_epoch_s", str(command.now_epoch_s))
+        return _reject("INVALID_COMMAND", "command_id", _shown(command.command_id))
+    if not is_time(command.now_epoch_s):
+        return _reject("INVALID_COMMAND", "now_epoch_s", _shown(command.now_epoch_s))
     if isinstance(command, OpenBounty):
-        if not isinstance(command.sponsor_ref, str) or not isinstance(command.funded, Amount):
+        if not is_text(command.sponsor_ref) or not isinstance(command.funded, Amount):
             return _reject("INVALID_COMMAND", "open_bounty", "invalid field type")
     elif isinstance(command, SubmitCandidate):
         if not all(
             (
-                isinstance(command.submission_id, str),
-                isinstance(command.submitter_ref, str),
-                isinstance(command.recipe_ref, str),
-                isinstance(command.verifier_ref, str),
+                is_text(command.submission_id),
+                is_text(command.submitter_ref),
+                is_text(command.recipe_ref),
+                is_text(command.verifier_ref),
                 _is_ref_tuple(command.evidence_refs),
                 _is_ref_tuple(command.artifact_refs),
                 isinstance(command.bond, Amount),
@@ -928,9 +931,9 @@ def _validate_common_command(command: MarketCommand) -> Reject | None:
     elif isinstance(command, VerifySubmission):
         if not all(
             (
-                isinstance(command.submission_id, str),
-                isinstance(command.verifier_ref, str),
-                isinstance(command.verifier_receipt_ref, str),
+                is_text(command.submission_id),
+                is_text(command.verifier_ref),
+                is_text(command.verifier_receipt_ref),
                 isinstance(command.accepted, bool),
             )
         ):
@@ -938,10 +941,10 @@ def _validate_common_command(command: MarketCommand) -> Reject | None:
     elif isinstance(command, OpenChallenge):
         if not all(
             (
-                isinstance(command.challenge_id, str),
-                isinstance(command.submission_id, str),
-                isinstance(command.challenger_ref, str),
-                isinstance(command.finding_kind, str),
+                is_text(command.challenge_id),
+                is_text(command.submission_id),
+                is_text(command.challenger_ref),
+                is_text(command.finding_kind),
                 _is_ref_tuple(command.evidence_refs),
                 isinstance(command.deposit, Amount),
             )
@@ -950,25 +953,25 @@ def _validate_common_command(command: MarketCommand) -> Reject | None:
     elif isinstance(command, ResolveChallenge):
         if not all(
             (
-                isinstance(command.challenge_id, str),
-                isinstance(command.verifier_ref, str),
-                isinstance(command.verifier_receipt_ref, str),
+                is_text(command.challenge_id),
+                is_text(command.verifier_ref),
+                is_text(command.verifier_receipt_ref),
                 isinstance(command.upheld, bool),
             )
         ):
             return _reject("INVALID_COMMAND", "resolve_challenge", "invalid field type")
     elif isinstance(command, SettleBounty):
-        if not isinstance(command.settlement_ref, str) or not isinstance(command.payouts, tuple):
+        if not is_text(command.settlement_ref) or not isinstance(command.payouts, tuple):
             return _reject("INVALID_COMMAND", "settle_bounty", "invalid field type")
         if any(
             not isinstance(payout, Payout)
-            or not isinstance(payout.recipient_ref, str)
-            or not isinstance(payout.submission_id, str)
+            or not is_text(payout.recipient_ref)
+            or not is_text(payout.submission_id)
             or not isinstance(payout.amount, Amount)
             for payout in command.payouts
         ):
             return _reject("INVALID_COMMAND", "payout", "invalid field type")
-    elif isinstance(command, CancelBounty) and not isinstance(command.sponsor_ref, str):
+    elif isinstance(command, CancelBounty) and not is_text(command.sponsor_ref):
         return _reject("INVALID_COMMAND", "sponsor_ref", "invalid field type")
     return None
 
@@ -996,16 +999,16 @@ def _validate_market_policy(value: object) -> str | None:
         not isinstance(value.slashable_findings, frozenset)
         or not value.slashable_findings
         or not all(
-            isinstance(finding, str) and bool(finding)
+            is_text(finding) and bool(finding)
             for finding in value.slashable_findings
         )
     ):
         return "slashable_findings must be a non-empty frozenset of strings"
-    if not isinstance(value.treasury_ref, str) or not value.treasury_ref:
+    if not is_text(value.treasury_ref) or not value.treasury_ref:
         return "treasury_ref must be a non-empty string"
-    if not _is_non_negative_int(value.challenge_resolution_seconds):
+    if not is_time(value.challenge_resolution_seconds):
         return "challenge_resolution_seconds must be a non-negative integer"
-    if type(value.version) is not str or not value.version:
+    if not is_text(value.version) or not value.version:
         return "version must be a non-empty string"
     return None
 
@@ -1039,57 +1042,8 @@ def _validate_market_evidence(value: object) -> str | None:
     return None
 
 
-def _valid_submission_state(value: object) -> bool:
-    return type(value) is SubmissionState and all(
-        (
-            _valid_id(value.submission_id),
-            isinstance(value.submitter_ref, str) and bool(value.submitter_ref),
-            _valid_ref(value.recipe_ref),
-            _valid_ref(value.verifier_ref),
-            _is_ref_tuple(value.evidence_refs),
-            _is_ref_tuple(value.artifact_refs),
-            _is_non_negative_int(value.submitted_at),
-            type(value.status) is SubmissionStatus,
-            type(value.bond_locked) is Amount,
-            value.verifier_receipt_ref is None or _valid_ref(value.verifier_receipt_ref),
-        )
-    )
-
-
-def _valid_challenge_state(value: object) -> bool:
-    return type(value) is ChallengeState and all(
-        (
-            _valid_id(value.challenge_id),
-            _valid_id(value.submission_id),
-            isinstance(value.challenger_ref, str) and bool(value.challenger_ref),
-            isinstance(value.finding_kind, str) and bool(value.finding_kind),
-            _is_ref_tuple(value.evidence_refs),
-            _is_non_negative_int(value.opened_at),
-            type(value.status) is ChallengeStatus,
-            type(value.deposit_locked) is Amount,
-            value.verifier_receipt_ref is None or _valid_ref(value.verifier_receipt_ref),
-        )
-    )
-
-
 def _is_ref_tuple(value: object) -> bool:
     return isinstance(value, tuple) and all(_valid_ref(item) for item in value)
-
-
-def _is_ref_frozenset(value: object, *, non_empty: bool = False) -> bool:
-    return (
-        isinstance(value, frozenset)
-        and (bool(value) or not non_empty)
-        and all(_valid_ref(item) for item in value)
-    )
-
-
-def _is_id_tuple(value: object) -> bool:
-    return isinstance(value, tuple) and all(_valid_id(item) for item in value)
-
-
-def _is_non_negative_int(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def market_state_hash(state: BountyState) -> str:
@@ -1681,11 +1635,21 @@ def _resolution_deadline(
 
 
 def _valid_ref(value: object) -> bool:
-    return isinstance(value, str) and bool(_REF_RE.fullmatch(value))
+    return type(value) is str and bool(_REF_RE.fullmatch(value))
 
 
 def _valid_id(value: object) -> bool:
-    return isinstance(value, str) and bool(_ID_RE.fullmatch(value))
+    return type(value) is str and bool(_ID_RE.fullmatch(value))
+
+
+def _shown(value: object) -> str:
+    """The value as text, or a placeholder for a value that has none that can be committed."""
+
+    try:
+        text = str(value)
+    except ValueError:
+        return "value cannot be shown"
+    return text if is_text(text) else "value cannot be shown"
 
 
 def _reject(code: str, field: str, reason: str) -> Reject:

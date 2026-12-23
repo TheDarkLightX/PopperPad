@@ -9,6 +9,10 @@ from typing import Any, Generic, TypeAlias, TypeVar, cast
 
 V = TypeVar("V")
 
+# Fixed limits, so every implementation accepts the same values. They fit native 128-bit and 64-bit integers.
+MAX_ATOMS = 2**128 - 1
+MAX_TIME_S = 2**64 - 1
+
 
 class DeeplyImmutable:
     """Runtime guard for owned, transitively immutable core value graphs.
@@ -235,6 +239,24 @@ def thaw_json(value: JsonValue) -> Any:
     return value
 
 
+def is_text(value: object) -> bool:
+    """A plain string that has a UTF-8 encoding, so it can be committed and hashed."""
+
+    if type(value) is not str:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def is_time(value: object) -> bool:
+    """A whole, non-negative number of seconds within the protocol's limit."""
+
+    return type(value) is int and 0 <= value <= MAX_TIME_S
+
+
 def is_deeply_immutable(value: Any, *, _seen: frozenset[int] = frozenset()) -> bool:
     if value is None or type(value) in (bool, int, str, bytes, Amount):
         return True
@@ -271,6 +293,8 @@ class Amount(DeeplyImmutable):
             raise TypeError("amount atoms must be an integer")
         if self.atoms < 0:
             raise ValueError("amount atoms must be non-negative")
+        if self.atoms > MAX_ATOMS:
+            raise ValueError("amount atoms must be below 2**128")
         DeeplyImmutable.__post_init__(self)
 
     @classmethod
