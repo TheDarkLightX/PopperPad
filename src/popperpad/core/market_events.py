@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from typing import TypeAlias
 
 from .codec import canonical_json_bytes, domain_frame
+from .ed25519_keys import has_no_holder
 from .market import (
     AdvanceBounty,
     BountyState,
@@ -45,6 +46,8 @@ from .verifier import ed25519_verifier_ref, verify_ed25519_signature
 BOUNTY_SCHEMA = "popperpad/market/bounty/v1"
 EVENT_SCHEMA = "popperpad/market/event/v1"
 FIRST_VALID = "first_valid"
+MAX_REFS = 256  # in one list, so that no single event makes every later read of its bounty slow
+LAST_RECORDABLE_SECOND = 253_402_300_799  # 9999-12-31T23:59:59Z, the last time a log record can carry
 
 _BOUNTY_FIELDS = ("asset", "bounty_id", "payout_rule", "policy", "schema", "terms")
 _TERMS_FIELDS = (
@@ -177,6 +180,9 @@ def parse_bounty(raw: object) -> Bounty | Reject:
         if value["payout_rule"] != FIRST_VALID:
             raise ValueError(f"payout_rule must be {FIRST_VALID}")
         context_ref = terms["context_ref"]
+        last = sum(_time(terms, name) for name in ("deadline_epoch_s", "challenge_window_seconds"))
+        if last + _time(policy, "challenge_resolution_seconds") >= LAST_RECORDABLE_SECOND:
+            raise ValueError("a pad could never record that the last waiting period is over")
         return Bounty(
             terms=BountyTerms(
                 bounty_id=_text(value, "bounty_id"),
@@ -220,6 +226,8 @@ def parse_market_event(raw: object) -> MarketEvent | Reject:
             signer_key=_hex(value, "signer_key_hex", 32),
         )
         signature = _hex(value, "signature_hex", 64)
+        if has_no_holder(event.signer_key):
+            raise ValueError("anyone can sign under this signer_key")
     except (TypeError, ValueError) as exc:
         return _reject("INVALID_EVENT", str(exc))
     if not verify_ed25519_signature(
@@ -416,9 +424,13 @@ def _command(book: BountyBook, event: MarketEvent) -> tuple[MarketCommand, Marke
 
 
 def _receipt(book: BountyBook, event: MarketEvent) -> tuple[str, MarketEvidence]:
-    """The verdict's receipt. For an entry that does not exist, a ref no receipt has."""
+    """The verdict's receipt. For an entry that does not exist, or a signer who is no verifier, a ref no receipt has.
 
-    statement = verdict_statement(book, event.action)
+    What a verifier signs covers the whole state, so this looks at the signer before it builds that.
+    """
+
+    is_verifier = event.signer_ref in book.bounty.terms.accepted_verifier_refs
+    statement = verdict_statement(book, event.action) if is_verifier else None
     if statement is None:
         return event.previous_ref, MarketEvidence()
     receipt = VerifierReceipt(statement, event.signer_key, _hex(event.action, "receipt_signature_hex", 64))
@@ -480,6 +492,8 @@ def _ref(value: Mapping[str, JsonValue], name: str) -> str:
 
 def _refs(value: Mapping[str, JsonValue], name: str) -> tuple[str, ...]:
     refs = _sorted_texts(value, name)
+    if len(refs) > MAX_REFS:
+        raise ValueError(f"{name} must hold at most {MAX_REFS} refs")
     if not all(SHA256_REF_RE.fullmatch(ref) for ref in refs):
         raise ValueError(f"{name} must contain only sha256:<64hex>")
     return refs

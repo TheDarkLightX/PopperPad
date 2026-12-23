@@ -4,11 +4,13 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
 from .core.market_events import BountyHistory, locked_atoms, net_positions
-from .market_book import Market, MarketKey, PostedEvent
+from .keys import SigningKey
+from .market_book import Market, PostedEvent
 from .pad import PopperPad
 from .refs import ValidationError
 
@@ -70,7 +72,7 @@ def _verdict(p: argparse.ArgumentParser, yes: str, no: str) -> None:
 def run_market(pad: PopperPad, ns: argparse.Namespace) -> int:
     try:
         result = _run(Market(pad), ns)
-    except (ValidationError, OSError) as exc:
+    except (ValueError, OSError, RuntimeError) as exc:
         result = {"ok": False, "error": str(exc)}
     sys.stdout.write(json.dumps(result, sort_keys=True, indent=2) + "\n")
     return 0 if result["ok"] else 1
@@ -79,17 +81,25 @@ def run_market(pad: PopperPad, ns: argparse.Namespace) -> int:
 def _run(market: Market, ns: argparse.Namespace) -> dict[str, Any]:
     name = ns.market_cmd
     if name == "keygen":
-        return {"ok": True, "account_ref": MarketKey.create(Path(ns.out)).ref, "key": str(Path(ns.out).resolve())}
+        return _account(SigningKey.create(Path(ns.out)))
     if name == "show":
         histories = market.histories() if ns.bounty_ref is None else {ns.bounty_ref: market.history(ns.bounty_ref)}
         return {"ok": True, "bounties": [bounty_summary(history) for history in histories.values()]}
-    key = MarketKey.load(Path(ns.key))
+    key = SigningKey.load(Path(ns.key))
     if name == "account":
-        return {"ok": True, "account_ref": key.ref}
+        return _account(key)
     if name == "open":
-        text = sys.stdin.read() if ns.bounty == "-" else Path(ns.bounty).read_text(encoding="utf-8")
-        return _posted(market.open(json.loads(text), key))
+        data = sys.stdin.buffer.read() if ns.bounty == "-" else Path(ns.bounty).read_bytes()
+        try:
+            terms = json.loads(data)
+        except (ValueError, RecursionError) as exc:
+            raise ValidationError(f"{ns.bounty} is not JSON: {exc}") from exc
+        return _posted(market.open(terms, key))
     return _posted(market.post(ns.bounty_ref, _action(market, ns), key))
+
+
+def _account(key: SigningKey) -> dict[str, Any]:
+    return {"ok": True, "account_ref": key.ref, "public_key_hex": key.public_bytes.hex()}
 
 
 def _action(market: Market, ns: argparse.Namespace) -> dict[str, Any]:
@@ -134,19 +144,26 @@ def _posted(posted: PostedEvent) -> dict[str, Any]:
 
 def bounty_summary(history: BountyHistory) -> dict[str, Any]:
     book = history.book
-    terms, state = book.bounty.terms, book.state
+    terms, policy, state = book.bounty.terms, book.bounty.policy, book.state
+    challenges_until = terms.deadline_epoch_s + terms.challenge_window_seconds
     return {
         "bounty_ref": book.bounty_ref,
         "bounty_id": terms.bounty_id,
         "phase": state.phase.value,
         "asset": book.bounty.asset,
         "sponsor_ref": terms.sponsor_ref,
-        "treasury_ref": book.bounty.policy.treasury_ref,
+        "treasury_ref": policy.treasury_ref,
         "claim_ref": terms.claim_ref,
-        "reward_atoms": terms.reward.atoms,
+        "reward_atoms": max(terms.reward.atoms, policy.minimum_bounty.atoms),
+        "minimum_submission_bond_atoms": max(
+            terms.minimum_submission_bond.atoms, policy.minimum_submission_bond.atoms
+        ),
+        "minimum_challenge_deposit_atoms": policy.minimum_challenge_deposit.atoms,
         "deadline_epoch_s": terms.deadline_epoch_s,
-        "challenges_until_epoch_s": terms.deadline_epoch_s + terms.challenge_window_seconds,
+        "challenges_until_epoch_s": challenges_until,
         "head_ref": book.head_ref,
+        "last_event_epoch_s": book.last_time,
+        "last_event_is_in_the_future": book.last_time > int(time.time()),
         "events": list(history.applied),
         "refused_events": [
             {"event_ref": refused.event_ref, "code": refused.reason.code} for refused in history.refused
@@ -156,7 +173,12 @@ def bounty_summary(history: BountyHistory) -> dict[str, Any]:
             for s in state.submissions
         ],
         "challenges": [
-            {"challenge_id": c.challenge_id, "submission_id": c.submission_id, "status": c.status.value}
+            {
+                "challenge_id": c.challenge_id,
+                "submission_id": c.submission_id,
+                "status": c.status.value,
+                "judge_by_epoch_s": max(challenges_until, c.opened_at + policy.challenge_resolution_seconds),
+            }
             for c in state.challenges
         ],
         "locked_atoms": locked_atoms(state),

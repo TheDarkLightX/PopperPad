@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from .cli_bundle import configure_adapter, configure_bundle, run_adapter, run_bundle
 from .cli_market import configure_market, run_market
 from .core.codec import canonical_json_bytes, sha256_bytes
 from .core.result import Reject
@@ -61,11 +62,20 @@ def _print(obj: Any) -> None:
 class Command:
     """A CLI subcommand: its argument wiring and its handler."""
 
-    def __init__(self, name: str, help_: str, configure: Callable[[argparse.ArgumentParser], None], run: Callable[[PopperPad, argparse.Namespace], int]):
+    def __init__(
+        self,
+        name: str,
+        help_: str,
+        configure: Callable[[argparse.ArgumentParser], None],
+        run: Callable[[PopperPad, argparse.Namespace], int],
+        *,
+        needs_pad: Callable[[argparse.Namespace], bool] = lambda _ns: True,
+    ):
         self.name = name
         self.help = help_
         self.configure = configure
         self.run = run
+        self.needs_pad = needs_pad
 
 
 def _cmd_init(pad: PopperPad, ns: argparse.Namespace) -> int:
@@ -556,7 +566,27 @@ COMMANDS: list[Command] = [
         _configure_literature_import,
         _cmd_literature_import,
     ),
-    Command("market", "Offer, claim, judge and settle signed bounties", configure_market, run_market),
+    Command(
+        "bundle",
+        "Export, check and import portable copies of a pad's contents",
+        configure_bundle,
+        run_bundle,
+        needs_pad=lambda ns: ns.bundle_cmd != "verify",
+    ),
+    Command(
+        "adapter",
+        "Share bundles through other networks",
+        configure_adapter,
+        run_adapter,
+        needs_pad=lambda ns: ns.ipfs_cmd == "import",
+    ),
+    Command(
+        "market",
+        "Offer, claim, judge and settle signed bounties",
+        configure_market,
+        run_market,
+        needs_pad=lambda ns: ns.market_cmd not in ("keygen", "account"),
+    ),
     Command("dashboard", "Print a rich dashboard summary", _configure_dashboard, _cmd_dashboard),
     Command("tui", "Launch the interactive textual TUI", _configure_tui, _cmd_tui),
 ]
@@ -584,7 +614,8 @@ def main(argv: list[str] | None = None) -> int:
     ns = parser.parse_args(argv)
     command = registry[ns.cmd]
     pad = PopperPad(root=Path(ns.pad))
-    pad.init()
+    if command.needs_pad(ns):
+        pad.init()
     return command.run(pad, ns)
 
 

@@ -1,22 +1,11 @@
 """Post signed market events to a pad and read every bounty back from its log."""
 from __future__ import annotations
 
-import os
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
-
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.serialization import (
-    Encoding,
-    NoEncryption,
-    PrivateFormat,
-    PublicFormat,
-    load_pem_private_key,
-)
 
 from .core.codec import canonical_json_bytes, sha256_bytes
 from .core.market_events import (
@@ -35,7 +24,7 @@ from .core.market_events import (
 )
 from .core.result import CommittedFailure, Reject
 from .core.values import FrozenDict, freeze_json, thaw_json
-from .core.verifier import ed25519_verifier_ref
+from .keys import SigningKey
 from .pad import PopperPad
 from .refs import ValidationError, require
 from .schemas import (
@@ -47,13 +36,15 @@ from .schemas import (
     SCHEMA_RECIPE_V1,
 )
 
+_LOG_TIME = "%Y-%m-%dT%H:%M:%SZ"
+
 
 @dataclass(frozen=True, slots=True)
 class _Recorded:
-    """The market objects in the log, in log order, and the schema of everything stored there."""
+    """The market objects in the log, each bounty's events in log order, and the schema of everything stored."""
 
     bounties: dict[str, Bounty]
-    events: tuple[RecordedEvent, ...]
+    events: dict[str, list[RecordedEvent]]
     schemas: dict[str, str]
 
     def require(self, refs: Iterable[str], schema: str | None = None) -> None:
@@ -65,7 +56,7 @@ class _Recorded:
 
     def history(self, bounty_ref: str) -> BountyHistory:
         require(bounty_ref in self.bounties, f"no bounty {bounty_ref} in this pad")
-        return replay_bounty(bounty_ref, self.bounties[bounty_ref], self.events)
+        return replay_bounty(bounty_ref, self.bounties[bounty_ref], tuple(self.events.get(bounty_ref, ())))
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,36 +65,6 @@ class PostedEvent:
     record_hash: str
     history: BountyHistory
     failure_code: str | None
-
-
-class MarketKey:
-    """An Ed25519 key. The account it controls is named by a hash of its public half."""
-
-    def __init__(self, private: Ed25519PrivateKey):
-        self._private = private
-        self.public_bytes = private.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
-        self.ref = ed25519_verifier_ref(self.public_bytes)
-
-    @classmethod
-    def create(cls, path: Path) -> MarketKey:
-        """Write a new key that only its owner can read. An existing file is never replaced."""
-
-        private = Ed25519PrivateKey.generate()
-        pem = private.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(pem)
-        return cls(private)
-
-    @classmethod
-    def load(cls, path: Path) -> MarketKey:
-        private = load_pem_private_key(path.read_bytes(), password=None)
-        if not isinstance(private, Ed25519PrivateKey):
-            raise ValidationError(f"{path} does not hold an Ed25519 key")
-        return cls(private)
-
-    def sign(self, message: bytes) -> bytes:
-        return self._private.sign(message)
 
 
 class Market:
@@ -121,7 +82,15 @@ class Market:
     def history(self, bounty_ref: str) -> BountyHistory:
         return self._recorded().history(bounty_ref)
 
-    def open(self, terms: Mapping[str, Any], key: MarketKey, *, now: int | None = None) -> PostedEvent:
+    def uncounted_events(self) -> tuple[str, ...]:
+        """Recorded events that are no part of their bounty's history. In another pad they could be."""
+
+        recorded = self._recorded()
+        counted = {ref for bounty_ref in recorded.bounties for ref in recorded.history(bounty_ref).applied}
+        stored = {event.event_ref for events in recorded.events.values() for event in events}
+        return tuple(sorted(stored - counted))
+
+    def open(self, terms: Mapping[str, Any], key: SigningKey, *, now: int | None = None) -> PostedEvent:
         """Record a bounty and its first event together, so an unsigned offer is never published."""
 
         head = self.pad.log.head()
@@ -134,12 +103,13 @@ class Market:
         if bounty.terms.context_ref is not None:
             recorded.require((bounty.terms.context_ref,), SCHEMA_CONTEXT_V1)
         bounty_ref = _ref_of(terms)
-        require(bounty_ref not in recorded.bounties, f"bounty {bounty_ref} is already in this pad")
-        history = replay_bounty(bounty_ref, bounty, ())
-        return self._post(history, {"kind": "open"}, key, now, head, new_bounty=terms)
+        known = bounty_ref in recorded.bounties
+        history = recorded.history(bounty_ref) if known else replay_bounty(bounty_ref, bounty, ())
+        require(not history.applied, f"bounty {bounty_ref} is already open in this pad")
+        return self._post(history, {"kind": "open"}, key, now, head, new_bounty=None if known else terms)
 
     def post(
-        self, bounty_ref: str, action: Mapping[str, Any], key: MarketKey, *, now: int | None = None
+        self, bounty_ref: str, action: Mapping[str, Any], key: SigningKey, *, now: int | None = None
     ) -> PostedEvent:
         """Sign ``action`` as the bounty's next event and record it if the rules accept it."""
 
@@ -153,7 +123,7 @@ class Market:
         self,
         history: BountyHistory,
         action: Mapping[str, Any],
-        key: MarketKey,
+        key: SigningKey,
         now: int | None,
         expected_head: str,
         new_bounty: Mapping[str, Any] | None = None,
@@ -166,10 +136,13 @@ class Market:
             action = {**action, "receipt_signature_hex": key.sign(verdict_signing_bytes(statement)).hex()}
         frozen = freeze_json(action)
         assert isinstance(frozen, FrozenDict)
+        recorded_at = int(time.time())
+        occurred_at = recorded_at if now is None else now
+        require(occurred_at <= recorded_at, "NOT_YET_HAPPENED: this pad's clock has not reached the event's time")
         unsigned = MarketEvent(
             bounty_ref=book.bounty_ref,
             previous_ref=book.head_ref,
-            occurred_at=int(time.time()) if now is None else now,
+            occurred_at=occurred_at,
             action=frozen,
             signer_key=key.public_bytes,
         )
@@ -195,6 +168,7 @@ class Market:
                 )
                 for effect in decision.effects
             ),
+            created_at=datetime.fromtimestamp(recorded_at, timezone.utc).strftime(_LOG_TIME),
             policy_version="popperpad-market-policy/v1",
             expected_head=expected_head,
         )
@@ -207,31 +181,39 @@ class Market:
 
     def _recorded(self) -> _Recorded:
         bounties: dict[str, Bounty] = {}
-        events: list[RecordedEvent] = []
+        events: dict[str, list[RecordedEvent]] = {}
         schemas: dict[str, str] = {}
+        self.pad.log.verify()
         for record in self.pad.log.iter_records():
             ref, schema = record.get("obj_ref") or record.get("blob_ref"), str(record.get("obj_schema", ""))
-            if not isinstance(ref, str) or ref in schemas:
+            if not isinstance(ref, str):
                 continue
-            schemas[ref] = schema
-            if schema not in (SCHEMA_MARKET_BOUNTY_V1, SCHEMA_MARKET_EVENT_V1):
+            # The same bytes can be recorded both as a blob and as an object.
+            schemas[ref] = schema or schemas.get(ref, "")
+            # An event recorded again later is a new chance for it to count: a pad whose clock was
+            # behind would otherwise ignore an imported event for good.
+            if schema != SCHEMA_MARKET_EVENT_V1 and (schema != SCHEMA_MARKET_BOUNTY_V1 or ref in bounties):
                 continue
-            raw = self.pad.get_object(ref)
+            try:
+                raw = self.pad.get_object(ref)
+            except (OSError, ValueError) as exc:
+                raise ValidationError(f"{ref} is damaged, so no bounty here can be trusted: {exc}") from exc
             parsed = parse_bounty(raw) if schema == SCHEMA_MARKET_BOUNTY_V1 else parse_market_event(raw)
             if isinstance(parsed, Bounty):
                 bounties[ref] = parsed
             elif isinstance(parsed, MarketEvent):
-                events.append(RecordedEvent(ref, parsed, _epoch_seconds(str(record["created_at"]))))
+                recorded_event = RecordedEvent(ref, parsed, _epoch_seconds(str(record["created_at"])))
+                events.setdefault(parsed.bounty_ref, []).append(recorded_event)
             else:
                 raise ValidationError(f"{ref}: {parsed.code}: {thaw_json(parsed.details)['reason']}")
-        return _Recorded(bounties, tuple(events), schemas)
+        return _Recorded(bounties, events, schemas)
 
 
 def _epoch_seconds(created_at: str) -> int:
     """A log record's time. One that cannot be read is before every event, so none of them count."""
 
     try:
-        return int(datetime.strptime(created_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp())
+        return int(datetime.strptime(created_at, _LOG_TIME).replace(tzinfo=timezone.utc).timestamp())
     except ValueError:
         return -1
 

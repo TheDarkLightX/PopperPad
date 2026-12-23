@@ -86,7 +86,8 @@
             "pattern": "^sha256:[0-9a-f]{64}$"
           },
           "uniqueItems": true,
-          "minItems": 1
+          "minItems": 1,
+          "maxItems": 256
         },
         "accepted_verifier_refs": {
           "type": "array",
@@ -95,7 +96,8 @@
             "pattern": "^sha256:[0-9a-f]{64}$"
           },
           "uniqueItems": true,
-          "minItems": 1
+          "minItems": 1,
+          "maxItems": 256
         }
       },
       "additionalProperties": false

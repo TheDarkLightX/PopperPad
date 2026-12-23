@@ -1,25 +1,39 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Iterator, Mapping
 
 from ..canonical import canonical_json_bytes, sha256_bytes
-from ..core.imports import TrustPolicy, VerifiedImportProvenance, admit_bundle_import
+from ..core.imports import (
+    SignatureAlgorithm,
+    TrustPolicy,
+    VerifiedImportProvenance,
+    admit_bundle_import,
+    bundle_signature_message,
+    bundle_signer_ref,
+)
 from ..core.result import Reject
-from ..core.values import thaw_json
+from ..core.values import FrozenDict, JsonValue, thaw_json
+from ..keys import SigningKey
 from ..log import utc_now_iso
+from ..market_book import Market
 from ..pad import PopperPad
 from ..refs import require
+from ..schemas import SCHEMA_EDGE_V1, SCHEMA_MARKET_EVENT_V1
 from ..validate import validate_object
 from .base import ImportReport, PreparedBundle, VerificationCheck, VerificationReport, report
 from .bundle import (
     Bundle,
     LoadedBundle,
+    Manifest,
+    build_manifest,
     bundle_content_root,
     bundle_root,
     bundle_signatures,
     load_bundle_dir,
+    require_only_bundle_files,
     unsigned_bundle_root,
 )
 from .import_auth import authenticate_bundle_signatures
@@ -54,8 +68,94 @@ def gather_from_pad(
     return bundle, objects, blobs
 
 
+def related_refs(pad: PopperPad, roots: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The objects and blobs a reader needs to check ``roots``.
+
+    That is everything the roots refer to, directly or through other objects. For each claim among
+    those it is also the evidence for and against it, and for each bounty the events that count.
+    An event that does not count is left out unless it is one of the roots, even if something else
+    names it: a pad that recorded it first would read another history.
+    """
+
+    schema_of: dict[str, str] = {}
+    blobs: set[str] = set()
+    for record in pad.log.iter_records():
+        if record.get("op") == "add_object":
+            schema_of[str(record["obj_ref"])] = str(record["obj_schema"])
+        elif record.get("op") == "add_blob":
+            blobs.add(str(record["blob_ref"]))
+
+    findings: dict[str, list[str]] = {}
+    for ref, schema in schema_of.items():
+        if schema == SCHEMA_EDGE_V1:
+            edge = pad.get_object(ref)
+            if edge["edge_type"] in ("supports", "refutes"):
+                findings.setdefault(str(edge["to_ref"]), []).append(ref)
+    uncounted = {ref for ref, schema in schema_of.items() if schema == SCHEMA_MARKET_EVENT_V1}
+    if uncounted:
+        for ref, history in Market(pad).histories().items():
+            findings[ref] = list(history.applied)
+            uncounted.difference_update(history.applied)
+
+    todo = [str(ref) for ref in roots]
+    for ref in todo:
+        require(ref in schema_of, f"{ref} is not an object in this pad")
+    object_refs: set[str] = set()
+    blob_refs: set[str] = set()
+    while todo:
+        ref = todo.pop()
+        if ref in object_refs:
+            continue
+        object_refs.add(ref)
+        todo.extend(findings.get(ref, ()))
+        for text in _strings(pad.get_object(ref)):
+            if text in schema_of:
+                if text not in uncounted:
+                    todo.append(text)
+            elif text in blobs:
+                blob_refs.add(text)
+    return tuple(sorted(object_refs)), tuple(sorted(blob_refs))
+
+
+def _strings(value: Any) -> Iterator[str]:
+    todo = [value]
+    while todo:
+        item = todo.pop()
+        if isinstance(item, str):
+            yield item
+        elif isinstance(item, Mapping):
+            todo.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            todo.extend(item)
+
+
+def sign_bundle(bundle: Bundle, key: SigningKey, *, created_at: str) -> Bundle:
+    """Add a signature over the manifest that ``bundle`` will have when exported with this ``created_at``."""
+
+    message = bundle_signature_message(unsigned_bundle_root(build_manifest(bundle, created_at=created_at)))
+    signature = FrozenDict[JsonValue](
+        {
+            "algorithm": SignatureAlgorithm.ED25519.value,
+            "key_id": bundle_signer_ref(algorithm=SignatureAlgorithm.ED25519, public_key=key.public_bytes),
+            "signature_hex": key.sign(message).hex(),
+        }
+    )
+    signatures = sorted((*bundle.signatures, signature), key=lambda value: str(value["key_id"]))
+    return replace(bundle, signatures=tuple(signatures))
+
+
+def prepare_directory(bundle_dir: Path) -> PreparedBundle:
+    """Verify an exported bundle, and that nothing else is in its directory, before it is shared."""
+
+    loaded = load_bundle_dir(bundle_dir)
+    require_only_bundle_files(bundle_dir, loaded.manifest)
+    return prepare(
+        loaded.manifest, loaded.manifest, dict(loaded.objects.items_tuple()), dict(loaded.blobs.items_tuple())
+    )
+
+
 def prepare(
-    bundle: Bundle, manifest: Any, objects: Mapping[str, bytes], blobs: Mapping[str, bytes]
+    bundle: Bundle | Manifest, manifest: Any, objects: Mapping[str, bytes], blobs: Mapping[str, bytes]
 ) -> PreparedBundle:
     """Compute the immutable prepared-bundle summary consumed by storage shells."""
 

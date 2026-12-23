@@ -9,6 +9,10 @@ from typing import Any, Iterable, Mapping
 from ..canonical import stable_sha256
 from ..core.values import FrozenDict, JsonValue, freeze_json, thaw_json
 from ..log import utc_now_iso
+from ..refs import is_ref, require
+
+
+_STORAGE_RECEIPT_SCHEMA = "popperpad/adapter/storage-receipt/v1"
 
 
 class CheckStatus(str, Enum):
@@ -82,7 +86,7 @@ class StorageReceipt:
 
     def as_dict(self) -> dict[str, Any]:
         return {
-            "schema": "popperpad/adapter/storage-receipt/v1",
+            "schema": _STORAGE_RECEIPT_SCHEMA,
             "adapter": self.adapter,
             "network": self.network,
             "bundle_root": self.bundle_root,
@@ -92,6 +96,20 @@ class StorageReceipt:
             "publisher_ref": self.publisher_ref,
             "signature": self.signature,
         }
+
+    @classmethod
+    def from_dict(cls, value: object) -> StorageReceipt:
+        """Read a receipt back from the JSON that ``as_dict`` gives."""
+
+        require(isinstance(value, Mapping), "a storage receipt must be an object")
+        assert isinstance(value, Mapping)
+        names = {"adapter", "network", "bundle_root", "content_id", "created_at", "publisher_ref", "signature"}
+        require(set(value) == names | {"schema", "retrieval"}, "storage receipt has unknown or missing fields")
+        require(value["schema"] == _STORAGE_RECEIPT_SCHEMA, f"storage receipt schema must be {_STORAGE_RECEIPT_SCHEMA}")
+        require(all(isinstance(value[name], str) for name in names), "storage receipt fields must be strings")
+        require(is_ref(value["bundle_root"]), "storage receipt bundle_root must be sha256:<64hex>")
+        require(isinstance(value["retrieval"], Mapping), "storage receipt retrieval must be an object")
+        return cls(**{name: value[name] for name in names}, retrieval=value["retrieval"])
 
     @property
     def ref(self) -> str:

@@ -89,7 +89,8 @@
                 "type": "string",
                 "pattern": "^sha256:[0-9a-f]{64}$"
               },
-              "uniqueItems": true
+              "uniqueItems": true,
+              "maxItems": 256
             },
             "artifact_refs": {
               "type": "array",
@@ -97,7 +98,8 @@
                 "type": "string",
                 "pattern": "^sha256:[0-9a-f]{64}$"
               },
-              "uniqueItems": true
+              "uniqueItems": true,
+              "maxItems": 256
             },
             "bond_atoms": {
               "type": "integer",
@@ -165,7 +167,8 @@
                 "type": "string",
                 "pattern": "^sha256:[0-9a-f]{64}$"
               },
-              "uniqueItems": true
+              "uniqueItems": true,
+              "maxItems": 256
             },
             "deposit_atoms": {
               "type": "integer",

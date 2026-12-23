@@ -60,6 +60,13 @@ settlements as signed events in a pad. Anyone with a copy of the pad can replay 
 and get the same result. It holds no money and needs no chain. See
 [Local signed market](docs/local-market.md).
 
+## Sharing parts of a pad
+
+`popperpad bundle` exports a claim, a bounty or a whole pad with everything a reader
+needs to check it. `popperpad adapter ipfs` publishes such a bundle through your own
+IPFS node and fetches one back. An import always needs a root or a public key that you
+trust. See [Bundles](docs/bundles.md).
+
 ## Decentralization and falsification markets
 
 PopperPad can grow from a local scientific-memory tool into decentralized
@@ -86,6 +93,7 @@ Design specs:
 
 - [Falsification market](docs/falsification-market.md)
 - [Local signed market](docs/local-market.md)
+- [Bundles](docs/bundles.md)
 - [Algorithmic game theory decentralization](docs/algorithmic-game-theory-decentralization.md)
 - [Token fuel economics](docs/token-fuel-economics.md)
 - [Gamification economics](docs/gamification-economics.md)

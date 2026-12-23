@@ -1,6 +1,9 @@
 # PopperPad IPFS Adapter Specification
 
-Status: design draft.
+Status: design draft. `popperpad adapter ipfs publish|verify|import` implements publishing
+a bundle directory to your own node, checking that it is pinned there, and fetching it back
+with every hash checked. See [Bundles](bundles.md). CAR files, pinning services and storage
+deals are not implemented.
 
 The IPFS adapter publishes PopperPad bundles to a content-addressed storage
 network. IPFS gives PopperPad strong content identity through CIDs, but it does

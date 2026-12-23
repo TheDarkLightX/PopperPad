@@ -32,6 +32,7 @@ CORE_MODULES = (
     "popperpad.core.check",
     "popperpad.core.codec",
     "popperpad.core.commit",
+    "popperpad.core.ed25519_keys",
     "popperpad.core.evidence",
     "popperpad.core.experiment_plan",
     "popperpad.core.graph",

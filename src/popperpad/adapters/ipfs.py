@@ -28,32 +28,11 @@ class IpfsClient(Protocol):
     def get(self, cid: str, out_dir: str) -> None: ...
 
 
-def _default_client() -> IpfsClient:
-    try:
-        import ipfshttpclient  # type: ignore
-    except ImportError as e:
-        raise RuntimeError(
-            "ipfshttpclient is not installed; install with `pip install ipfshttpclient` "
-            "or inject a client for testing"
-        ) from e
-    return _IpfshttpClient(ipfshttpclient.connect())
+def _default_client(config: Mapping[str, Any]) -> IpfsClient:
+    # Only publishing or fetching needs network code.
+    from .kubo import DEFAULT_API, KuboClient
 
-
-class _IpfshttpClient:
-    def __init__(self, client: Any) -> None:
-        self._client = client
-
-    def add_dir(self, path: str) -> str:
-        return str(self._client.add(path, recursive=True)["Hash"])
-
-    def pin(self, cid: str) -> None:
-        self._client.pin.add(cid)
-
-    def is_pinned(self, cid: str) -> bool:
-        return cid in self._client.pin.ls(type_="recursive")
-
-    def get(self, cid: str, out_dir: str) -> None:
-        self._client.get(cid, target=out_dir)
+    return KuboClient(str(config.get("api", DEFAULT_API)))
 
 
 class IpfsStorageAdapter(StorageAdapter):
@@ -81,7 +60,7 @@ class IpfsStorageAdapter(StorageAdapter):
         injected = config.get("client")
         if injected is not None:
             return injected  # type: ignore[return-value]
-        return _default_client()
+        return _default_client(config)
 
     def publish(self, prepared: PreparedBundle, bundle_dir: Path, *, config: Mapping[str, Any]) -> StorageReceipt:
         client = self._resolve_client(config)
