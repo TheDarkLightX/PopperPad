@@ -64,7 +64,7 @@ class ContentAddressedStore:
         self.obj_dir = self.root / "objects" / "sha256"
 
     def _path_for_ref(self, ref: str) -> Path:
-        require(isinstance(ref, str) and bool(REF_RE.match(ref)), "invalid ref (expected sha256:<64hex>)")
+        require(isinstance(ref, str) and bool(REF_RE.fullmatch(ref)), "invalid ref (expected sha256:<64hex>)")
         hex_ = ref.split(":", 1)[1]
         return self.obj_dir / hex_[:2] / hex_[2:]
 

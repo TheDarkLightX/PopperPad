@@ -19,7 +19,7 @@ def require(condition: bool, message: str) -> None:
 
 
 def is_ref(value: Any) -> bool:
-    return isinstance(value, str) and bool(REF_RE.match(value))
+    return isinstance(value, str) and bool(REF_RE.fullmatch(value))
 
 
 def require_ref(value: Any, message: str) -> None:
