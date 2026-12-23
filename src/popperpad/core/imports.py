@@ -5,7 +5,7 @@ from typing import TypeAlias
 
 from .codec import canonical_hash, canonical_json_bytes, domain_frame
 from .result import Accept, Reject
-from .values import ClosedStrEnum, DeeplyImmutable, FrozenDict, JsonValue, freeze_json
+from .values import ClosedStrEnum, DeeplyImmutable
 from .verifier_receipts import TrustedVerifierV1, _details, _require_ref, _valid_ref
 
 
