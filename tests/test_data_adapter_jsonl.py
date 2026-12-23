@@ -31,6 +31,7 @@ from popperpad.shells.data_adapter_jsonl import (
 )
 from popperpad.refinement.profiles.market_single_slot_v1 import load_profile, load_binding
 from popperpad.refinement.finite_state import initial_abstract_state
+from popperpad.refinement import market_adapter
 from popperpad.refinement.market_adapter import abstract_state_hash
 from popperpad.core.adapter_protocol import (
     ADAPTER_PROTOCOL_VERSION,
@@ -345,6 +346,21 @@ def test_run_jsonl_shell_processes_multiple_lines(profile, binding) -> None:
     assert len(responses) == 2
     assert responses[0]["decision_kind"] == "accept"
     assert responses[1]["decision_kind"] == "invalid_input"
+
+
+def test_run_jsonl_shell_answers_each_line_as_process_line_does_and_parses_the_profile_once(
+    profile, binding, monkeypatch
+) -> None:
+    good = _canonical_request_dict(binding_hash=binding.hash())
+    lines = [_canonical_bytes(good), b"not json", _canonical_bytes({**good, "binding_hash": "sha256:" + "0" * 64})] * 3
+    expected = b"".join(process_line(line, profile, binding) + b"\n" for line in lines)
+    parses = []
+    real_parse = market_adapter.parse_market_profile
+    monkeypatch.setattr(market_adapter, "parse_market_profile", lambda value: parses.append(1) or real_parse(value))
+    stdout = io.BytesIO()
+    run_jsonl_shell(io.BytesIO(b"\n".join(lines) + b"\n"), stdout)
+    assert stdout.getvalue() == expected
+    assert len(parses) == 1
 
 
 def test_module_entry_point_reads_stdin_and_writes_stdout() -> None:

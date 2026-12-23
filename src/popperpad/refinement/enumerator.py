@@ -50,7 +50,8 @@ from .finite_state import (
 )
 from .market_adapter import (
     abstract_state_hash,
-    apply_data_adapter,
+    apply_bound_adapter,
+    bind_market_adapter,
     command_json_with_verifier_receipt,
     parse_market_profile,
     verifier_statement_for_abstract_command,
@@ -102,6 +103,8 @@ def enumerate_all_transitions(
         raise ValueError(
             "verifier_private_key does not match the bounded profile verifier"
         )
+    bound = bind_market_adapter(profile, binding)
+    binding_hash = binding.hash()
 
     visited: set[str] = set()
     queue: deque[SingleSlotAbstractState] = deque()
@@ -134,32 +137,35 @@ def enumerate_all_transitions(
         state_hash = abstract_state_hash(state)
 
         for cmd in command_variants:
+            command_json: FrozenDict[JsonValue] | None = None
             for tc in time_classes:
                 now = _time_for_class(market_profile.time_representatives, tc)
-                command_json = cmd.as_json()
-                statement = verifier_statement_for_abstract_command(
-                    market_profile, state, cmd, now
-                )
-                if statement is not None:
-                    receipt = VerifierReceipt(
-                        statement=statement,
-                        public_key=public_key,
-                        signature=signer.sign(
-                            verifier_statement_signing_bytes(statement)
-                        ),
+                if command_json is None:
+                    # A verifier statement does not mention the time, so one signature serves every time class.
+                    command_json = cmd.as_json()
+                    statement = verifier_statement_for_abstract_command(
+                        market_profile, state, cmd, now
                     )
-                    command_json = command_json_with_verifier_receipt(
-                        cmd, receipt
+                    if statement is not None:
+                        receipt = VerifierReceipt(
+                            statement=statement,
+                            public_key=public_key,
+                            signature=signer.sign(
+                                verifier_statement_signing_bytes(statement)
+                            ),
+                        )
+                        command_json = command_json_with_verifier_receipt(
+                            cmd, receipt
+                        )
+                    command_hash = canonical_hash(
+                        "popperpad-enumeration-command/v1", command_json
                     )
-                command_hash = canonical_hash(
-                    "popperpad-enumeration-command/v1", command_json
-                )
                 request = AdapterRequest(
                     schema="popperpad/data-adapter-request/v1",
                     protocol_version="v1",
                     request_id=f"enum-{state_hash}-{command_hash}-{tc.value}",
                     case_id="enumeration",
-                    binding_hash=binding.hash(),
+                    binding_hash=binding_hash,
                     operation=AdapterOperation.STEP,
                     state=state.as_json(),
                     command=command_json,
@@ -169,7 +175,7 @@ def enumerate_all_transitions(
                     ),
                     expected_pre_state_hash=state_hash,
                 )
-                response = apply_data_adapter(profile, binding, request)
+                response = apply_bound_adapter(bound, request)
                 if statement is not None and response.reason_code in (
                     "INVALID_EVIDENCE",
                     "MISSING_EVIDENCE",
