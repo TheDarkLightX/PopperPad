@@ -95,6 +95,8 @@ def run(argv: list[str] | None = None) -> int:
             raise ValueError("PopperPad rejected the import")
         if before != after:
             raise ValueError("artifact changed during import")
+        if result["raw_export_ref"] != args.artifact_sha256:
+            raise ValueError("PopperPad imported a different export")
         refs = [
             result["commit_root"],
             result["batch_ref"],

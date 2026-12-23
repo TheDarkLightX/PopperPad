@@ -21,6 +21,10 @@ MAX_CANDIDATES = 10_000
 MAX_RELATIONS = 100_000
 
 _ARXIV_VERSION_RE = re.compile(r"v[1-9][0-9]*$", re.IGNORECASE)
+_DOI_PREFIX_RE = re.compile(r"(?:(?:https?://)?(?:dx\.|www\.)?doi\.org/|doi:)\s*", re.IGNORECASE)
+_ARXIV_PREFIX_RE = re.compile(
+    r"(?:(?:https?://)?(?:www\.|export\.)?arxiv\.org/(?:abs|pdf)/|arxiv:)\s*", re.IGNORECASE
+)
 _REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _KEY_RE = re.compile(r"^(citracer|mosaic):[0-9a-f]{64}$")
 LITERATURE_NON_CLAIMS = (
@@ -107,30 +111,29 @@ def _strings(value: Any, field: str, *, maximum_items: int, maximum_text: int) -
     return result
 
 
+def _strip_prefixes(text: str, prefix: re.Pattern[str]) -> str:
+    """Strip every leading prefix, so normalizing a normalized identifier changes nothing."""
+
+    while match := prefix.match(text):
+        text = text[match.end():]
+    return text
+
+
 def _normalize_doi(value: Any) -> str | None:
     text = _text(value, "doi", maximum=512)
     if not text:
         return None
-    lowered = text.lower()
-    for prefix in ("https://doi.org/", "http://doi.org/", "doi:"):
-        if lowered.startswith(prefix):
-            lowered = lowered[len(prefix):]
-            break
-    return lowered or None
+    return _strip_prefixes(text, _DOI_PREFIX_RE).lower() or None
 
 
 def _normalize_arxiv(value: Any) -> str | None:
     text = _text(value, "arxiv_id", maximum=128)
     if not text:
         return None
-    lowered = text.strip()
-    for prefix in ("https://arxiv.org/abs/", "https://arxiv.org/pdf/", "arxiv:"):
-        if lowered.lower().startswith(prefix):
-            lowered = lowered[len(prefix):]
-            break
-    if lowered.lower().endswith(".pdf"):
-        lowered = lowered[:-4]
-    return lowered or None
+    identifier = _strip_prefixes(text, _ARXIV_PREFIX_RE)
+    while identifier.lower().endswith(".pdf"):
+        identifier = identifier[:-4].rstrip()
+    return identifier or None
 
 
 def _work_key(*, doi: str | None, arxiv_id: str | None, title: str) -> str:
@@ -356,10 +359,13 @@ def normalize_literature_export(
         raise LiteratureAdapterError("INVALID_REQUEST", f"unsupported provider: {provider_name}")
     payload = _parse_json(raw)
     snapshot_ref = sha256_ref(raw)
-    if provider_name == "citracer":
-        candidates, relations, warnings = _normalize_citracer(payload, snapshot_ref)
-    else:
-        candidates, relations, warnings = _normalize_mosaic(payload, snapshot_ref)
+    normalize = _normalize_citracer if provider_name == "citracer" else _normalize_mosaic
+    try:
+        candidates, relations, warnings = normalize(payload, snapshot_ref)
+    except LiteratureAdapterError:
+        raise
+    except ValueError as exc:
+        raise LiteratureAdapterError("MALFORMED_EXPORT", "export contains non-canonical values") from exc
     return LiteratureBatch(
         provider=provider_name,
         candidates=tuple(candidates),
@@ -471,11 +477,12 @@ def validate_literature_candidate(candidate: Mapping[str, Any]) -> None:
     _integer(paper.get("citation_count"), "paper.citation_count", minimum=0, maximum=2_147_483_647)
     for key, maximum in (("doi", 512), ("arxiv_id", 128), ("abstract", 200_000), ("journal", 2_000), ("url", 4_096), ("source_uri", 4_096)):
         _text(paper.get(key), f"paper.{key}", maximum=maximum)
-    if _work_key(
-        doi=_normalize_doi(paper.get("doi")),
-        arxiv_id=_normalize_arxiv(paper.get("arxiv_id")),
-        title=str(paper["title"]),
-    ) != work_key:
+    title = str(paper["title"])
+    # Candidates stored before every spelling was recognised carry a key built from the spelling they kept.
+    if work_key not in (
+        _work_key(doi=_normalize_doi(paper.get("doi")), arxiv_id=_normalize_arxiv(paper.get("arxiv_id")), title=title),
+        _work_key(doi=paper.get("doi"), arxiv_id=paper.get("arxiv_id"), title=title),
+    ):
         raise ValueError("literature work key does not match paper identity")
 
     expected_context = (

@@ -52,6 +52,7 @@ DISCOVERY_NON_CLAIMS = (
 )
 DISCOVERY_FAILURE_NON_CLAIM = "No discovery candidate or truth evidence was produced."
 
+_MAX_URI_LENGTH = 4096
 _CATEGORY_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _DATE_RANGE_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 _ARXIV_ID_RE = re.compile(r"^[A-Za-z0-9._/-]{3,64}$")
@@ -121,7 +122,7 @@ def _require_canonical_text(value: Any, field: str, *, maximum: int) -> str:
 
 
 def _validate_kurate_uri(value: Any, *, path: str, allow_query: bool) -> str:
-    uri = _require_canonical_text(value, "Kurate URI", maximum=4096)
+    uri = _require_canonical_text(value, "Kurate URI", maximum=_MAX_URI_LENGTH)
     parsed = urllib.parse.urlsplit(uri)
     if (
         parsed.scheme != "https"
@@ -390,6 +391,8 @@ def fetch_kurate_candidates(
         offset=offset,
     )
     request_uri = f"{normalized_base}/api/papers-list?{urllib.parse.urlencode(params)}"
+    if len(request_uri) > _MAX_URI_LENGTH:
+        raise KurateAdapterError("INVALID_REQUEST", f"request exceeds {_MAX_URI_LENGTH} characters once encoded")
     raw = _fetch_bytes(request_uri, timeout_seconds=timeout_seconds, opener=opener, user_agent=user_agent)
     return normalize_kurate_response(raw, request_uri=request_uri, query=query, base_url=normalized_base)
 
