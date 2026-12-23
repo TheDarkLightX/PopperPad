@@ -76,6 +76,20 @@ def test_a_detached_child_that_keeps_the_output_open_cannot_outlast_the_timeout(
     assert time.monotonic() - started < 5
 
 
+@pytest.mark.parametrize("name", ["private", "folder", "pipe", "/dev/zero", "/proc/self/pagemap"])
+def test_only_a_program_is_read_for_its_hash(tmp_path, name):
+    (tmp_path / "private").write_text("a key")
+    (tmp_path / "private").chmod(0o600)
+    (tmp_path / "folder").mkdir()
+    os.mkfifo(tmp_path / "pipe", 0o700)
+    path = str(tmp_path / name)
+    if not os.path.exists(path):
+        pytest.skip(f"this system has no {path}")
+    result = _run(tmp_path, {"argv": [path], "timeout_ms": 1_000})
+    assert result.status == CheckStatus.ERROR
+    assert dict(result.toolchain["executables"][path]) == {"path": path, "error": "not an executable file"}
+
+
 @pytest.mark.parametrize("stream", ["stdout", "stderr"])
 @pytest.mark.parametrize("expect, early, late", [
     ("not_contains", CheckStatus.FAIL, CheckStatus.ERROR),
