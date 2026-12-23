@@ -1,7 +1,7 @@
 {
   "schema": "popperpad/data-adapter-source-manifest/v1",
   "repository": "TheDarkLightX/PopperPad",
-  "commit": "55033f82daf4c65ee2716dbb07d4610e704713da",
+  "commit": "77ae1a529218d7dfe70eea598f10337e2db2401e",
   "files": [
     {
       "path": "src/popperpad/core/adapter_protocol.py",
@@ -13,11 +13,11 @@
     },
     {
       "path": "src/popperpad/core/market.py",
-      "sha256": "sha256:048dc653cdd13b7cfbeb000cc71d943c26c7f6ba3e21a8b94e0fd9452c302308"
+      "sha256": "sha256:067b50ff2b8450a81cc8fe91840f35f0eb51079b0027222ff0d0bef920533af9"
     },
     {
       "path": "src/popperpad/core/market_invariants.py",
-      "sha256": "sha256:5a45b113a01480ef87832610be4e5107f64385773a3c3f3fe4415a8a51cf8265"
+      "sha256": "sha256:65303d321e9fc6473e1cdaa9805455a8e8873ec4d49204155fe3dae67bf2fcde"
     },
     {
       "path": "src/popperpad/core/result.py",
@@ -25,7 +25,7 @@
     },
     {
       "path": "src/popperpad/core/values.py",
-      "sha256": "sha256:8d5d37b92147f4510fe0f4423c0256731612d6f1477827ccb859f74417543404"
+      "sha256": "sha256:7fe362568a7ba829cef3985f22563a6edb153cc209e5749f5db74f23a19142fb"
     },
     {
       "path": "src/popperpad/core/verifier.py",
@@ -41,7 +41,7 @@
     },
     {
       "path": "src/popperpad/refinement/market_adapter.py",
-      "sha256": "sha256:5a422981226757be19e0e62e912b7ef5c91337b328aafbb3fbc519eca6326f25"
+      "sha256": "sha256:d4b5a26c361181092fca06d94f512cb731bc7654f3bff05f871108927aca0df5"
     },
     {
       "path": "src/popperpad/refinement/profiles/market_single_slot_v1.json",
@@ -53,7 +53,7 @@
     },
     {
       "path": "src/popperpad/shells/data_adapter_jsonl.py",
-      "sha256": "sha256:dc64997492fc6dacf3b1ff6a4a43e6daaf3c3df56ff644d85872ca064fae2535"
+      "sha256": "sha256:b3275cf27661bbd1793e6ae0b4cc2f62fea5943f70be92bb119478ad767d4aeb"
     }
   ],
   "profile_hash": "sha256:3ddc453d8300c4ee76ab746d8714f4092c9cc843ff1ec37e4836c22df0c29a3d",
