@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from .cli_market import configure_market, run_market
 from .core.codec import canonical_json_bytes, sha256_bytes
 from .core.result import Reject
 from .discovery.kurate import (
@@ -555,6 +556,7 @@ COMMANDS: list[Command] = [
         _configure_literature_import,
         _cmd_literature_import,
     ),
+    Command("market", "Offer, claim, judge and settle signed bounties", configure_market, run_market),
     Command("dashboard", "Print a rich dashboard summary", _configure_dashboard, _cmd_dashboard),
     Command("tui", "Launch the interactive textual TUI", _configure_tui, _cmd_tui),
 ]

@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "popperpad/market/event/v1",
+  "description": "One signed step of a bounty. previous_ref names the event before it, or the bounty for the first one. Arrays of refs and findings are sorted and have no repeats. Every field is required and no other field is allowed.",
+  "type": "object",
+  "required": [
+    "action",
+    "bounty_ref",
+    "occurred_at",
+    "previous_ref",
+    "schema",
+    "signature_hex",
+    "signer_key_hex"
+  ],
+  "properties": {
+    "schema": {
+      "const": "popperpad/market/event/v1"
+    },
+    "bounty_ref": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "previous_ref": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "occurred_at": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 18446744073709551615
+    },
+    "signer_key_hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "signature_hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{128}$"
+    },
+    "action": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "open",
+                "advance",
+                "settle",
+                "cancel"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "artifact_refs",
+            "bond_atoms",
+            "evidence_refs",
+            "kind",
+            "recipe_ref",
+            "submission_id",
+            "verifier_ref"
+          ],
+          "properties": {
+            "kind": {
+              "const": "submit"
+            },
+            "submission_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "recipe_ref": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "verifier_ref": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "uniqueItems": true
+            },
+            "artifact_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "uniqueItems": true
+            },
+            "bond_atoms": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 340282366920938463463374607431768211455
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "accepted",
+            "kind",
+            "receipt_signature_hex",
+            "submission_id"
+          ],
+          "properties": {
+            "kind": {
+              "const": "verify"
+            },
+            "submission_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "accepted": {
+              "type": "boolean"
+            },
+            "receipt_signature_hex": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{128}$"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "challenge_id",
+            "deposit_atoms",
+            "evidence_refs",
+            "finding_kind",
+            "kind",
+            "submission_id"
+          ],
+          "properties": {
+            "kind": {
+              "const": "challenge"
+            },
+            "challenge_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "submission_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "finding_kind": {
+              "type": "string",
+              "minLength": 1
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "uniqueItems": true
+            },
+            "deposit_atoms": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 340282366920938463463374607431768211455
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "challenge_id",
+            "kind",
+            "receipt_signature_hex",
+            "upheld"
+          ],
+          "properties": {
+            "kind": {
+              "const": "resolve"
+            },
+            "challenge_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "upheld": {
+              "type": "boolean"
+            },
+            "receipt_signature_hex": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{128}$"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "additionalProperties": false
+}

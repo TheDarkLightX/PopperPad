@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "popperpad/market/bounty/v1",
+  "description": "What a sponsor offers. Arrays of refs and findings are sorted and have no repeats. Every field is required and no other field is allowed.",
+  "type": "object",
+  "required": [
+    "asset",
+    "bounty_id",
+    "payout_rule",
+    "policy",
+    "schema",
+    "terms"
+  ],
+  "properties": {
+    "schema": {
+      "const": "popperpad/market/bounty/v1"
+    },
+    "bounty_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:/-]{1,128}$"
+    },
+    "asset": {
+      "type": "string",
+      "minLength": 1
+    },
+    "payout_rule": {
+      "const": "first_valid"
+    },
+    "terms": {
+      "type": "object",
+      "required": [
+        "accepted_recipe_refs",
+        "accepted_verifier_refs",
+        "challenge_window_seconds",
+        "claim_ref",
+        "context_ref",
+        "deadline_epoch_s",
+        "minimum_submission_bond_atoms",
+        "reward_atoms",
+        "sponsor_ref"
+      ],
+      "properties": {
+        "sponsor_ref": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "claim_ref": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "context_ref": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reward_atoms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 340282366920938463463374607431768211455
+        },
+        "minimum_submission_bond_atoms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 340282366920938463463374607431768211455
+        },
+        "deadline_epoch_s": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "challenge_window_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "accepted_recipe_refs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "accepted_verifier_refs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "policy": {
+      "type": "object",
+      "required": [
+        "challenge_resolution_seconds",
+        "minimum_bounty_atoms",
+        "minimum_challenge_deposit_atoms",
+        "minimum_submission_bond_atoms",
+        "slashable_findings",
+        "treasury_ref"
+      ],
+      "properties": {
+        "minimum_bounty_atoms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 340282366920938463463374607431768211455
+        },
+        "minimum_submission_bond_atoms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 340282366920938463463374607431768211455
+        },
+        "minimum_challenge_deposit_atoms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 340282366920938463463374607431768211455
+        },
+        "slashable_findings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "treasury_ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "challenge_resolution_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

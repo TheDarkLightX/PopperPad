@@ -37,6 +37,7 @@ CORE_MODULES = (
     "popperpad.core.graph",
     "popperpad.core.imports",
     "popperpad.core.market",
+    "popperpad.core.market_events",
     "popperpad.core.market_invariants",
     "popperpad.core.mechanism",
     "popperpad.core.outbox",

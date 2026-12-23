@@ -10,6 +10,8 @@ from .schemas import (
     SCHEMA_EDGE_V1,
     SCHEMA_EVIDENCE_V1,
     SCHEMA_HYPOTHESIS_V1,
+    SCHEMA_MARKET_BOUNTY_V1,
+    SCHEMA_MARKET_EVENT_V1,
     SCHEMA_RECIPE_V1,
 )
 from .validate import validate_object
@@ -158,6 +160,35 @@ class Doctor:
             self._check_context_refs(ref, obj, schema_by_ref, issues)
         elif schema == SCHEMA_RECIPE_V1:
             self._check_recipe_refs(ref, obj, issues)
+        elif schema == SCHEMA_MARKET_BOUNTY_V1:
+            self._check_bounty_refs(ref, obj, schema_by_ref, issues)
+        elif schema == SCHEMA_MARKET_EVENT_V1:
+            self._check_market_event_refs(ref, obj, schema_by_ref, issues)
+
+    def _check_bounty_refs(
+        self, ref: str, obj: Mapping[str, Any], schema_by_ref: dict[str, str], issues: list[dict[str, Any]]
+    ) -> None:
+        terms = obj["terms"]
+        wanted = [(terms["claim_ref"], "claim_ref", SCHEMA_HYPOTHESIS_V1)]
+        wanted += [(recipe, "accepted_recipe_refs", SCHEMA_RECIPE_V1) for recipe in terms["accepted_recipe_refs"]]
+        if terms["context_ref"] is not None:
+            wanted.append((terms["context_ref"], "context_ref", SCHEMA_CONTEXT_V1))
+        for target, name, schema in wanted:
+            where = f"bounty.terms.{name} ({ref})"
+            self._require_obj_ref(target, where=where, expected_schema=schema, schema_by_ref=schema_by_ref, issues=issues)
+
+    def _check_market_event_refs(
+        self, ref: str, obj: Mapping[str, Any], schema_by_ref: dict[str, str], issues: list[dict[str, Any]]
+    ) -> None:
+        action = obj["action"]
+        wanted = [(obj["bounty_ref"], "bounty_ref", SCHEMA_MARKET_BOUNTY_V1)]
+        wanted += [(evidence, "action.evidence_refs", SCHEMA_EVIDENCE_V1) for evidence in action.get("evidence_refs", ())]
+        for target, name, schema in wanted:
+            where = f"market_event.{name} ({ref})"
+            self._require_obj_ref(target, where=where, expected_schema=schema, schema_by_ref=schema_by_ref, issues=issues)
+        for artifact in action.get("artifact_refs", ()):
+            if artifact not in schema_by_ref:
+                self._require_blob_ref(artifact, where=f"market_event.action.artifact_refs ({ref})", issues=issues)
 
     def _check_edge_refs(
         self, ref: str, obj: Mapping[str, Any], schema_by_ref: dict[str, str], issues: list[dict[str, Any]]

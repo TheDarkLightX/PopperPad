@@ -4,6 +4,7 @@ import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from .core.market_events import parse_bounty, parse_market_event
 from .core.result import Reject
 from .core.verifier_receipts import parse_verifier_receipt_object
 from .discovery.kurate import (
@@ -37,6 +38,8 @@ from .schemas import (
     SCHEMA_LITERATURE_CANDIDATE_V1,
     SCHEMA_LITERATURE_FAILURE_V1,
     SCHEMA_LITERATURE_RELATION_V1,
+    SCHEMA_MARKET_BOUNTY_V1,
+    SCHEMA_MARKET_EVENT_V1,
     SCHEMA_MARKET_RESOURCE_BUDGET_V1,
     SCHEMA_MARKET_WORK_ORDER_V1,
     SCHEMA_RECIPE_V1,
@@ -456,6 +459,19 @@ def _validate_market_work_order(obj: Mapping[str, Any]) -> None:
         _require_nonneg_number(value, "market work order scoring values must be numbers >= 0")
 
 
+def _validate_market_bounty(obj: Mapping[str, Any]) -> None:
+    _require_parsed(parse_bounty(obj))
+
+
+def _validate_market_event(obj: Mapping[str, Any]) -> None:
+    _require_parsed(parse_market_event(obj))
+
+
+def _require_parsed(parsed: object) -> None:
+    if isinstance(parsed, Reject):
+        raise ValidationError(f"{parsed.code}: {parsed.details['reason']}")
+
+
 def _validate_market_resource_budget(obj: Mapping[str, Any]) -> None:
     require_str(obj.get("budget_id"), "market resource budget budget_id must be a string")
     _optional_ref(obj, "work_order_ref", "market resource budget work_order_ref must be sha256:<64hex>")
@@ -672,6 +688,8 @@ VALIDATORS: dict[str, Callable[[Mapping[str, Any]], None]] = {
     SCHEMA_MARKET_WORK_ORDER_V1: _validate_market_work_order,
     SCHEMA_VERIFIER_RECEIPT_V1: _validate_verifier_receipt,
     SCHEMA_MARKET_RESOURCE_BUDGET_V1: _validate_market_resource_budget,
+    SCHEMA_MARKET_BOUNTY_V1: _validate_market_bounty,
+    SCHEMA_MARKET_EVENT_V1: _validate_market_event,
     SCHEMA_GAMIFICATION_SCORE_EVENT_V1: _validate_score_event,
     SCHEMA_GAMIFICATION_QUEST_V1: _validate_quest,
     SCHEMA_DISCOVERY_CANDIDATE_V1: _validate_discovery_candidate,

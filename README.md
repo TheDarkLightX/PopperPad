@@ -53,6 +53,13 @@ The core discipline is local-first and append-only. Users can keep private pads,
 mirror public pads, or import remote evidence while applying their own trust
 policy.
 
+## Local signed market
+
+`popperpad market` records bounties, submissions, verdicts, challenges and
+settlements as signed events in a pad. Anyone with a copy of the pad can replay them
+and get the same result. It holds no money and needs no chain. See
+[Local signed market](docs/local-market.md).
+
 ## Decentralization and falsification markets
 
 PopperPad can grow from a local scientific-memory tool into decentralized
@@ -78,6 +85,7 @@ policy.
 Design specs:
 
 - [Falsification market](docs/falsification-market.md)
+- [Local signed market](docs/local-market.md)
 - [Algorithmic game theory decentralization](docs/algorithmic-game-theory-decentralization.md)
 - [Token fuel economics](docs/token-fuel-economics.md)
 - [Gamification economics](docs/gamification-economics.md)
