@@ -173,12 +173,14 @@ class PopperPad:
         )
 
     def _stage_commit_payloads(self, planned: CommitBundle) -> None:
-        for item in planned.objects:
-            stored = self.cas.put_bytes(item.payload)
-            require(stored.ref == item.ref, "planned object ref differs from staged CAS ref")
-        for item in planned.blobs:
-            stored = self.cas.put_bytes(item.payload)
-            require(stored.ref == item.ref, "planned blob ref differs from staged CAS ref")
+        # The payloads must be durable before the log names them, so the batch closes here.
+        with self.cas.batch() as put:
+            for item in planned.objects:
+                stored = put(item.payload)
+                require(stored.ref == item.ref, "planned object ref differs from staged CAS ref")
+            for item in planned.blobs:
+                stored = put(item.payload)
+                require(stored.ref == item.ref, "planned blob ref differs from staged CAS ref")
 
     def put_object(self, obj: Mapping[str, Any]) -> AddResult:
         if _contains_legacy_float(obj):
