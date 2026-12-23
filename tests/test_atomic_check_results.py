@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from popperpad.core.check import RunIntent
 from popperpad.core.evidence import (
     CapturedOutput,
@@ -67,6 +69,22 @@ def test_support_evidence_and_edge_publish_in_one_commit(tmp_path: Path) -> None
     assert len(latest["blobs"]) == 1
     assert pad.status(hypothesis_ref, context_ref=None).state == "supported"
     pad.doctor(strict=True)
+
+
+@pytest.mark.parametrize("mode, verdict, answer", [("prove", "support", "INCONCLUSIVE"), ("refute", "refute", "PASS")])
+def test_a_recipe_that_could_not_run_leaves_a_proof_open(tmp_path: Path, mode: str, verdict: str, answer: str) -> None:
+    pad = PopperPad(root=tmp_path / "pad")
+    pad.init()
+    passes = _recipe(pad, recipe_id="passes", verdict=verdict, script="open('ce.txt', 'w')", expect={"exit_code": 0})
+    recipe = {**pad.get_object(passes), "recipe_id": "needs a tool", "requires": ["no-such-program"]}
+    hypothesis_ref = _hypothesis(pad, [passes, pad.put_object(recipe).obj_ref])
+
+    result = pad.run_hypothesis(hypothesis_ref, context_ref=None, mode=mode)
+
+    assert (result.verdict, result.ok) == (answer, answer == "PASS")
+    # What did finish is evidence all the same.
+    assert [pad.get_object(ref)["result"]["status"] for ref in result.evidence_refs] == ["pass", "skip"]
+    assert len(result.edge_refs) == 1
 
 
 def test_duplicate_recipe_refs_execute_and_publish_once(tmp_path: Path) -> None:
