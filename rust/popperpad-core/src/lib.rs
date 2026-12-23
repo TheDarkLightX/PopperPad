@@ -16,6 +16,8 @@ pub enum CoreError {
     InvalidPreStateRoot,
     InvalidEvidenceRoot,
     InvalidCreatedAt,
+    InvalidPolicyVersion,
+    InvalidCoreVersion,
     InvalidObject,
     InvalidObjectSchema,
     InvalidMediaType,
@@ -40,6 +42,12 @@ impl Display for CoreError {
                 formatter.write_str("evidence root must be empty or sha256:<64hex>")
             }
             Self::InvalidCreatedAt => formatter.write_str("created_at must be a non-empty string"),
+            Self::InvalidPolicyVersion => {
+                formatter.write_str("policy_version must be a non-empty string")
+            }
+            Self::InvalidCoreVersion => {
+                formatter.write_str("core_version must be a non-empty string")
+            }
             Self::InvalidObject => formatter.write_str("object payload must be a mapping"),
             Self::InvalidObjectSchema => {
                 formatter.write_str("committed objects require a non-empty string schema")
@@ -262,6 +270,12 @@ pub fn plan_commit(input: &CommitInput) -> Result<CommitSummary, CoreError> {
     }
     if !valid_ref_or_empty(&input.evidence_root) {
         return Err(CoreError::InvalidEvidenceRoot);
+    }
+    if input.policy_version.is_empty() {
+        return Err(CoreError::InvalidPolicyVersion);
+    }
+    if input.core_version.is_empty() {
+        return Err(CoreError::InvalidCoreVersion);
     }
 
     let mut seen_refs = HashSet::new();
@@ -589,6 +603,15 @@ mod tests {
         let mut input = minimal_commit_input();
         input.evidence_root = "not-a-ref".to_owned();
         assert_eq!(plan_commit(&input), Err(CoreError::InvalidEvidenceRoot));
+    }
+
+    #[test]
+    fn empty_versions_match_python_rejection() {
+        let mut input = minimal_commit_input();
+        input.core_version.clear();
+        assert_eq!(plan_commit(&input), Err(CoreError::InvalidCoreVersion));
+        input.policy_version.clear();
+        assert_eq!(plan_commit(&input), Err(CoreError::InvalidPolicyVersion));
     }
 
     #[test]
