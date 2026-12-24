@@ -31,3 +31,28 @@ def test_init_accepts_pad_before_or_after_subcommand(
     assert root.is_dir()
     assert (root / "log.jsonl").is_file()
     assert (root / "log.jsonl.lock").is_file()
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        (["status", "x"], "popperpad: invalid ref\n"),
+        (["add", "--json", "none.json"], "popperpad: [Errno 2] No such file or directory: 'none.json'\n"),
+        (["checkpoint"], "popperpad: "),
+        (["query"], "popperpad: "),
+        (["dashboard"], "popperpad: "),
+    ],
+)
+def test_an_error_is_a_message_and_not_a_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], arguments: list[str], message: str
+) -> None:
+    pad = ["--pad", str(tmp_path / "pad")]
+    assert main([*pad, "init"]) == 0
+    capsys.readouterr()
+    if arguments[0] in ("checkpoint", "query", "dashboard"):
+        (tmp_path / "pad" / "log.jsonl").write_bytes(b"{")
+    assert main([*pad, *arguments]) == 1
+    shown = capsys.readouterr()
+    assert shown.out == ""
+    assert shown.err.startswith(message)
+    assert shown.err.count("\n") == 1

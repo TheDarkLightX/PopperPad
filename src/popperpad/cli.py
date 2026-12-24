@@ -149,7 +149,7 @@ def _cmd_plan_checks(pad: PopperPad, ns: argparse.Namespace) -> int:
     costs: dict[str, int] = {}
     for item in ns.cost or ():
         ref, sep, amount = str(item).partition("=")
-        if not sep or not amount.isdigit():
+        if not sep or not amount.isdecimal():
             raise SystemExit("--cost expects RECIPE_REF=INTEGER")
         costs[ref] = int(amount)
     pending, plan = pad.plan_checks([str(h) for h in ns.hypothesis_refs], context_ref=ns.context,
@@ -582,8 +582,12 @@ def main(argv: list[str] | None = None) -> int:
     ns = parser.parse_args(argv)
     command = registry[ns.cmd]
     pad = PopperPad(root=Path(ns.pad))
-    pad.init()
-    return command.run(pad, ns)
+    try:
+        pad.init()
+        return command.run(pad, ns)
+    except (ValueError, OSError) as exc:
+        sys.stderr.write(f"popperpad: {exc}\n")
+        return 1
 
 
 if __name__ == "__main__":

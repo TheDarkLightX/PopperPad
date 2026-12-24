@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import json
-import os
 from itertools import product
 from pathlib import Path
 from typing import Any, Callable
@@ -36,6 +35,7 @@ LINES = {
     "first with crlf": A1[:-1] + b"\r\n",
     "blank": b"\n",
     "not json": b"{\n",
+    "not an object": b"[]\n",
     "not utf-8": b"\xff\n",
 }
 
@@ -77,8 +77,18 @@ def _check(log: AppendOnlyLog, data: bytes) -> tuple[object, ...]:
 def _verify_everything(data: bytes) -> None:
     """The check without any memory: every line of the log, every time."""
 
-    text = io.StringIO(data.decode("utf-8"), newline=None)
-    AppendOnlyLog._verify_records(json.loads(line) for line in text if line.strip())
+    lines = [line.strip() for line in io.StringIO(data.decode("utf-8"), newline=None) if line.strip()]
+    AppendOnlyLog._verify_records(_record(number, line) for number, line in enumerate(lines, start=1))
+
+
+def _record(number: int, line: str) -> dict[str, Any]:
+    try:
+        record = json.loads(line)
+    except ValueError as exc:
+        raise ValidationError(f"log corruption: line {number} is not JSON: {exc}") from None
+    if not isinstance(record, dict):
+        raise ValidationError(f"log corruption: line {number} is not an object")
+    return record
 
 
 def _logs(lines: int) -> list[bytes]:
@@ -201,3 +211,15 @@ def test_later_appends_check_only_records_added_since(tmp_path: Path, monkeypatc
     PopperPad(root=pad.root).put_blob(b"another process")
     pad.put_blob(b"last")
     assert checked == [0, 1, 1, 1, 1, 5, 2]
+
+
+@pytest.mark.parametrize("line, what", [
+    (b"5\n", "is not an object"), (b"null\n", "is not an object"), (b'{"a":\n', "is not JSON"),
+    (b"[" * 100_000 + b"\n", "is not JSON"),
+])
+def test_a_damaged_line_is_named_by_every_reader(tmp_path: Path, line: bytes, what: str) -> None:
+    log = _log(tmp_path, NOTE)
+    log.path.write_bytes(log.path.read_bytes() + b"\n" + line)
+    for read in (log.verify, log.head, lambda: list(log.iter_records()), lambda: log.append(NOTE)):
+        with pytest.raises(ValidationError, match=f"^log corruption: (line 2|the last line) {what}"):
+            read()

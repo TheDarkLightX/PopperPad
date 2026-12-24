@@ -4,6 +4,7 @@ import ast
 import dataclasses
 import importlib
 import inspect
+import itertools
 from enum import Enum
 from pathlib import Path
 from typing import get_args, get_origin, get_type_hints
@@ -155,6 +156,8 @@ def test_recipe_observation_classification_is_pure() -> None:
         stdout_text="counterexample found",
         stderr_text="",
         existing_paths=frozenset({"witness.json"}),
+        stdout_cut=False,
+        stderr_cut=False,
     )
     assert evaluate_observation(planned, observation).status == "PASS"
     assert evaluate_observation(planned, observation) == evaluate_observation(planned, observation)
@@ -165,6 +168,19 @@ def test_check_aggregation_is_a_core_decision() -> None:
     assert decide_check_summary(CheckSummary(RunIntent.PROVE, ("fail",))) is AggregateVerdict.FAIL
     assert decide_check_summary(CheckSummary(RunIntent.REFUTE, ("pass",))) is AggregateVerdict.PASS
     assert decide_check_summary(CheckSummary(RunIntent.REFUTE, ("inconclusive",))) is AggregateVerdict.INCONCLUSIVE
+
+
+@pytest.mark.parametrize("intent, holds", [(RunIntent.PROVE, all), (RunIntent.REFUTE, any)])
+def test_a_verdict_stands_whatever_the_unfinished_recipes_would_have_said(intent, holds) -> None:
+    assert decide_check_summary(CheckSummary(intent, ())) is AggregateVerdict.INCONCLUSIVE
+    for size in range(1, 6):
+        for categories in itertools.product(("pass", "fail", "inconclusive"), repeat=size):
+            ends = itertools.product(*(("pass", "fail") if c == "inconclusive" else (c,) for c in categories))
+            answers = {holds(category == "pass" for category in end) for end in ends}
+            expected = AggregateVerdict.INCONCLUSIVE
+            if len(answers) == 1:
+                expected = AggregateVerdict.PASS if answers.pop() else AggregateVerdict.FAIL
+            assert decide_check_summary(CheckSummary(intent, categories)) is expected, categories
 
 
 @pytest.mark.parametrize(

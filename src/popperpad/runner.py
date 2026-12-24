@@ -171,8 +171,12 @@ def _resolve_exe_path(executable: str, work: Path, search_path: str | None) -> s
 
 
 def _toolchain_entry(executable_path: str) -> dict[str, JsonValue]:
+    """Only a program is read: a pipe or a device may never end, and the hash of a private file is not for evidence."""
+    path = Path(executable_path)
     try:
-        return {"path": executable_path, "sha256": _sha256_file(Path(executable_path))}
+        if not path.is_file() or not os.access(path, os.X_OK):
+            return {"path": executable_path, "error": "not an executable file"}
+        return {"path": executable_path, "sha256": _sha256_file(path)}
     except Exception as exc:
         return {"path": executable_path, "error": f"{type(exc).__name__}: {exc}"}
 
@@ -408,6 +412,8 @@ def run_recipe(
             stdout_text=stdout.decode("utf-8", errors="ignore"),
             stderr_text=stderr.decode("utf-8", errors="ignore"),
             existing_paths=_existing_expected_paths(plan, work),
+            stdout_cut=stdout_truncated,
+            stderr_cut=stderr_truncated,
         )
         evaluation = evaluate_observation(plan, observation)
         outputs = _capture_outputs(plan, work, cas)

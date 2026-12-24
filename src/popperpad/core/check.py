@@ -50,21 +50,11 @@ def recipe_applies(verdict_on_pass: str, intent: RunIntent) -> bool:
 
 
 def decide_check_summary(summary: CheckSummary) -> AggregateVerdict:
-    """Pure stable aggregation of per-recipe pass/fail/inconclusive values."""
+    """One refutation is enough to refute. A proof needs every recipe to hold, so an unfinished one leaves it open."""
 
-    has_evidence = bool(summary.categories)
-    any_pass = "pass" in summary.categories
-    any_fail = "fail" in summary.categories
-    any_inconclusive = "inconclusive" in summary.categories
-
-    if not has_evidence:
+    decisive, other = ("fail", "pass") if summary.intent is RunIntent.PROVE else ("pass", "fail")
+    if decisive in summary.categories:
+        return AggregateVerdict(decisive.upper())
+    if not summary.categories or "inconclusive" in summary.categories:
         return AggregateVerdict.INCONCLUSIVE
-    if summary.intent is RunIntent.REFUTE:
-        if any_pass:
-            return AggregateVerdict.PASS
-        return AggregateVerdict.INCONCLUSIVE if any_inconclusive else AggregateVerdict.FAIL
-    if any_fail:
-        return AggregateVerdict.FAIL
-    if any_pass:
-        return AggregateVerdict.PASS
-    return AggregateVerdict.INCONCLUSIVE
+    return AggregateVerdict(other.upper())

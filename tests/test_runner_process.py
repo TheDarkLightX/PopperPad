@@ -74,3 +74,39 @@ def test_a_detached_child_that_keeps_the_output_open_cannot_outlast_the_timeout(
     assert result.status == CheckStatus.TIMEOUT
     assert result.reason == "timeout after 500ms"
     assert time.monotonic() - started < 5
+
+
+@pytest.mark.parametrize("name", ["private", "folder", "pipe", "/dev/zero", "/proc/self/pagemap"])
+def test_only_a_program_is_read_for_its_hash(tmp_path, name):
+    (tmp_path / "private").write_text("a key")
+    (tmp_path / "private").chmod(0o600)
+    (tmp_path / "folder").mkdir()
+    os.mkfifo(tmp_path / "pipe", 0o700)
+    path = str(tmp_path / name)
+    if not os.path.exists(path):
+        pytest.skip(f"this system has no {path}")
+    result = _run(tmp_path, {"argv": [path], "timeout_ms": 1_000})
+    assert result.status == CheckStatus.ERROR
+    assert dict(result.toolchain["executables"][path]) == {"path": path, "error": "not an executable file"}
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+@pytest.mark.parametrize("expect, early, late", [
+    ("not_contains", CheckStatus.FAIL, CheckStatus.ERROR),
+    ("contains", CheckStatus.PASS, CheckStatus.ERROR),
+    ("regex", CheckStatus.ERROR, CheckStatus.ERROR),
+])
+def test_what_was_cut_off_never_passes_or_fails_a_recipe(tmp_path, stream, expect, early, late):
+    def run(script, limit):
+        return _run(tmp_path, {
+            "argv": [sys.executable, "-c", f"import sys; sys.{stream}.write({script})"], "max_output_bytes": limit,
+            "expect": {"exit_code": 0, f"{stream}_{expect}": "counterexample"},
+        })
+
+    assert run("'counterexample' + 'x' * 100", 50).status == early
+    result = run("'x' * 100 + 'counterexample'", 50)
+    assert result.status == late
+    assert result.reason == f"{stream}_{expect} undecided: output was cut after 50 bytes (max_output_bytes)"
+    assert (result.stdout_truncated, result.stderr_truncated) == (stream == "stdout", stream == "stderr")
+    whole = run("'x' * 100 + 'counterexample'", 114).status
+    assert whole == (CheckStatus.FAIL if expect == "not_contains" else CheckStatus.PASS)

@@ -295,7 +295,7 @@ class PopperPad:
         )
         self._ensure_index()
         edge_refs = self._index.edges_by_target(hyp_ref, object_lookup=self._edge_object)
-        edges = [(ref, self._edge_object(ref)) for ref in edge_refs]
+        edges = [(ref, self._edge_object(ref)) for ref in sorted(edge_refs)]
         return {"edges": edges, "hyp_ref": hyp_ref, "context_ref": context_ref,
                 "objects": self._load_status_objects(edges), "accepted_recipe_refs": accepted_recipe_refs}
 
@@ -348,7 +348,7 @@ class PopperPad:
         edge_refs: set[str] = set()
         for refs in adjacency.values():
             edge_refs.update(ref for ref, _target in refs)
-        edges = [(ref, self._edge_object(ref)) for ref in edge_refs]
+        edges = [(ref, self._edge_object(ref)) for ref in sorted(edge_refs)]
         return find_transfer_paths(
             edges,
             from_ref=from_ref,

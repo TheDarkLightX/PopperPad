@@ -83,16 +83,16 @@ def run(argv: list[str] | None = None) -> int:
         with contextlib.redirect_stdout(output):
             code = popperpad_main(
                 [
-                    "--pad", str(args.pad),
+                    f"--pad={args.pad}",  # A path may begin with a dash.
                     "literature-import",
                     "--provider", args.provider,
-                    "--input", str(args.artifact),
+                    f"--input={args.artifact}",
                 ]
             )
+        if code != 0:
+            raise ValueError("PopperPad rejected the import")
         result = json.loads(output.getvalue())
         after = sha_ref(args.artifact.read_bytes())
-        if code != 0 or result.get("ok") is not True:
-            raise ValueError("PopperPad rejected the import")
         if before != after:
             raise ValueError("artifact changed during import")
         if result["raw_export_ref"] != args.artifact_sha256:

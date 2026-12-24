@@ -20,8 +20,10 @@ class PadIndex:
     store ``obj_ref`` and ``obj_schema``, not the edge's ``to_ref``. Every edge
     record drops both derived maps, and the next query asks the lookup for every
     edge again, known ones included. That is deliberate: a lookup that checks its
-    source reports a missing or damaged edge at that query. To save work, make a
-    repeated lookup cheap (``PopperPad._edge_object``) rather than skip it.
+    source reports a missing or damaged edge at that query. Of several, it is
+    always the same one, because the edges are looked up in the order of their
+    refs. To save work, make a repeated lookup cheap (``PopperPad._edge_object``)
+    rather than skip it.
     """
 
     def __init__(self) -> None:
@@ -69,7 +71,7 @@ class PadIndex:
 
     def _build_edge_targets(self, object_lookup: ObjectLookup) -> dict[str, set[str]]:
         targets: dict[str, set[str]] = {}
-        for edge_ref in self._edge_refs:
+        for edge_ref in sorted(self._edge_refs):
             edge = object_lookup(edge_ref)
             if edge is None:
                 continue
@@ -80,7 +82,7 @@ class PadIndex:
 
     def _build_semantic_adjacency(self, object_lookup: ObjectLookup) -> dict[str, list[tuple[str, str]]]:
         adj: dict[str, list[tuple[str, str]]] = {}
-        for edge_ref in self._edge_refs:
+        for edge_ref in sorted(self._edge_refs):
             edge = object_lookup(edge_ref)
             if edge is None:
                 continue
