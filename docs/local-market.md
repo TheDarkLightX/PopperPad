@@ -130,6 +130,12 @@ entries: the pad that posted them has those.
 - An author can sign an earlier time than the real one, as long as it is not before
   the previous event. Late work can look punctual until events are anchored outside
   the pad.
+- **A sponsor can take work without paying for it.** Until something is handed in, the
+  sponsor can cancel for free, up to the deadline. If you send your submission in a
+  bundle, the sponsor can read it, cancel, and import it afterwards. In their pad, and
+  in every pad that gets their copy first, the bounty is canceled and you are owed
+  nothing. The sponsor also picks the verifier, and work that no verifier judges is not
+  paid. Show finished work only to a sponsor and a verifier you trust.
 - An accepted verifier's key can approve anything. A sponsor picks the verifiers and
   the treasury, so a dishonest sponsor can keep bonds. Read the terms before posting
   one.
