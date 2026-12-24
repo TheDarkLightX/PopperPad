@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import Any, Iterable, Iterator, Mapping
 
 from .refs import is_ref
 from .schemas import (
@@ -37,13 +37,16 @@ class Doctor:
     def __init__(self, *, cas: Any, log: Any) -> None:
         self._cas = cas
         self._log = log
+        self._blob_errors: dict[str, str | None] = {}
 
     def check(self, *, strict: bool = True) -> DoctorReport:
+        self._blob_errors = {}
         issues: list[dict[str, Any]] = []
         self._verify_log(issues)
         loaded = self._load_objects(issues)
         self._check_references(issues, loaded)
         self._check_supersedes_cycles(issues, loaded.obj_by_ref)
+        log_stats = self._log_stats(issues)
 
         report = DoctorReport(
             ok=len(issues) == 0,
@@ -52,7 +55,7 @@ class Doctor:
                 "objects": loaded.objects,
                 "blobs": loaded.blobs,
                 "schemas": dict(loaded.schema_counts),
-                **self._log.stats(),
+                **log_stats,
             },
         )
         if strict and not report.ok:
@@ -66,9 +69,19 @@ class Doctor:
         except Exception as e:
             issues.append({"kind": "log", "error": f"{type(e).__name__}: {e}"})
 
+    def _log_stats(self, issues: list[dict[str, Any]]) -> dict[str, Any]:
+        """Same as ``log.stats()`` for a readable log; otherwise the part before the damage."""
+        count, head = 0, ""
+        for record in _readable(self._log.iter_raw_records(), issues):
+            if not isinstance(record, Mapping):
+                break
+            count += 1
+            head = str(record.get("record_hash", ""))
+        return {"event_count": count, "head": head}
+
     def _load_objects(self, issues: list[dict[str, Any]]) -> _LoadedObjects:
         loaded = _LoadedObjects()
-        for i, record in enumerate(self._log.iter_records()):
+        for i, record in enumerate(_readable(self._log.iter_records(), issues)):
             op = record.get("op")
             if op == "add_object":
                 loaded.objects += 1
@@ -104,10 +117,19 @@ class Doctor:
         media_type = record.get("media_type")
         if media_type is not None and not isinstance(media_type, str):
             issues.append({"kind": "record", "line": i + 1, "error": "invalid media_type"})
-        try:
-            self._cas.get_bytes(str(blob_ref))
-        except Exception as e:
-            issues.append({"kind": "blob", "ref": str(blob_ref), "error": f"{type(e).__name__}: {e}"})
+        error = self._blob_error(str(blob_ref))
+        if error is not None:
+            issues.append({"kind": "blob", "ref": str(blob_ref), "error": error})
+
+    def _blob_error(self, ref: str) -> str | None:
+        """Why a blob cannot be read, or None. Each blob is read and hashed once per check, however many use it."""
+        if ref not in self._blob_errors:
+            try:
+                self._cas.get_bytes(ref)
+                self._blob_errors[ref] = None
+            except Exception as e:
+                self._blob_errors[ref] = f"{type(e).__name__}: {e}"
+        return self._blob_errors[ref]
 
     def _check_references(self, issues: list[dict[str, Any]], loaded: _LoadedObjects) -> None:
         for ref, obj in loaded.obj_by_ref.items():
@@ -298,10 +320,9 @@ class Doctor:
         if not is_ref(ref):
             issues.append({"kind": "blob_ref", "where": where, "error": "invalid sha256 ref", "ref": str(ref)})
             return
-        try:
-            self._cas.get_bytes(str(ref))
-        except Exception as e:
-            issues.append({"kind": "blob_ref", "where": where, "error": f"{type(e).__name__}: {e}", "ref": str(ref)})
+        error = self._blob_error(str(ref))
+        if error is not None:
+            issues.append({"kind": "blob_ref", "where": where, "error": error, "ref": str(ref)})
 
     def _check_supersedes_cycles(self, issues: list[dict[str, Any]], obj_by_ref: dict[str, Mapping[str, Any]]) -> None:
         graph = self._supersedes_graph(obj_by_ref)
@@ -322,37 +343,41 @@ class Doctor:
         return graph
 
 
+def _readable(records: Iterable[Mapping[str, Any]], issues: list[dict[str, Any]]) -> Iterator[Mapping[str, Any]]:
+    """Yield records until the log cannot be read any further, then report why, once."""
+    iterator = iter(records)
+    while True:
+        try:
+            record = next(iterator)
+        except StopIteration:
+            return
+        except Exception as e:
+            issue = {"kind": "log", "error": f"{type(e).__name__}: {e}"}
+            if issue not in issues:
+                issues.append(issue)
+            return
+        yield record
+
+
 def _find_cycle(graph: dict[str, list[str]]) -> list[str] | None:
+    """Depth-first search with an explicit stack: a supersedes chain may be longer than the recursion limit."""
     visited: set[str] = set()
-    on_stack: set[str] = set()
-    stack: list[str] = []
-
-    def dfs(node: str) -> list[str] | None:
-        visited.add(node)
-        on_stack.add(node)
-        stack.append(node)
-        for nxt in graph.get(node, []):
-            if nxt in on_stack:
-                return _extract_cycle(stack, nxt)
-            if nxt not in visited:
-                found = dfs(nxt)
-                if found is not None:
-                    return found
-        stack.pop()
-        on_stack.remove(node)
-        return None
-
-    for start in list(graph.keys()):
+    for start in graph:
         if start in visited:
             continue
-        cycle = dfs(start)
-        if cycle is not None:
-            return cycle
+        visited.add(start)
+        stack, on_stack = [start], {start}
+        pending = [iter(graph[start])]
+        while stack:
+            target = next(pending[-1], None)
+            if target is None:
+                pending.pop()
+                on_stack.remove(stack.pop())
+            elif target in on_stack:
+                return stack[stack.index(target):] + [target]
+            elif target not in visited:
+                visited.add(target)
+                stack.append(target)
+                on_stack.add(target)
+                pending.append(iter(graph.get(target, ())))
     return None
-
-
-def _extract_cycle(stack: list[str], target: str) -> list[str]:
-    if target in stack:
-        j = stack.index(target)
-        return stack[j:] + [target]
-    return [target, target]

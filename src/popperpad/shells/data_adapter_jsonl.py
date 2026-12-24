@@ -21,7 +21,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sys
+from collections.abc import Callable
+from functools import partial
 from typing import BinaryIO
 
 from ..core.adapter_protocol import (
@@ -30,6 +33,7 @@ from ..core.adapter_protocol import (
     AdapterBinding,
     AdapterOperation,
     AdapterRequest,
+    AdapterResponse,
     DataAdapterProfile,
     ExecutionContext,
     InvalidInput,
@@ -39,11 +43,13 @@ from ..core.adapter_protocol import (
 )
 from ..core.codec import canonical_json_bytes, sha256_bytes
 from ..core.values import FrozenDict, JsonValue, freeze_json, thaw_json
-from ..refinement.market_adapter import apply_data_adapter
+from ..refinement.market_adapter import apply_bound_adapter, apply_data_adapter, bind_market_adapter
 from ..refinement.profiles.market_single_slot_v1 import load_profile, load_binding
 
 
 MAX_REQUEST_BYTES = 1_048_576
+MAX_REQUEST_DEPTH = 64
+_BRACKETS_QUOTES_AND_ESCAPES = re.compile(r'\\.|["\[\]{}]', re.DOTALL)
 _REQUEST_FIELDS = frozenset(
     {
         "schema",
@@ -101,11 +107,37 @@ def _reject_duplicate_pairs(pairs: list[tuple[str, object]]) -> dict[str, object
     return result
 
 
+def _nested_too_deeply(text: str) -> bool:
+    """Whether more than MAX_REQUEST_DEPTH arrays and objects are open at once.
+
+    Checked on the text before parsing, so the answer never depends on how deep
+    the parser or the interpreter can go.
+    """
+
+    if text.count("[") + text.count("{") <= MAX_REQUEST_DEPTH:
+        return False
+    depth = 0
+    quoted = False
+    for token in _BRACKETS_QUOTES_AND_ESCAPES.findall(text):
+        if token == '"':
+            quoted = not quoted
+        elif quoted or len(token) == 2:
+            continue
+        elif token in "[{":
+            depth += 1
+            if depth > MAX_REQUEST_DEPTH:
+                return True
+        else:
+            depth -= 1
+    return False
+
+
 def parse_canonical_json(data: bytes) -> object:
     """Parse bytes as strict canonical JSON.
 
     Rejects:
     - Non-UTF-8 bytes
+    - More than MAX_REQUEST_DEPTH nested arrays and objects
     - Trailing content after the JSON value
     - Duplicate object keys (detected at parse time via object_pairs_hook)
     - Non-canonical byte encodings (received bytes must equal canonical
@@ -124,6 +156,11 @@ def parse_canonical_json(data: bytes) -> object:
         raise StrictJSONParseError(
             InvalidInputCode.NON_CANONICAL_JSON,
             "empty input",
+        )
+    if _nested_too_deeply(text):
+        raise StrictJSONParseError(
+            InvalidInputCode.NON_CANONICAL_JSON,
+            f"nested more than {MAX_REQUEST_DEPTH} levels deep",
         )
     decoder = json.JSONDecoder(
         object_pairs_hook=_reject_duplicate_pairs,
@@ -188,6 +225,14 @@ def process_line(
 ) -> bytes:
     """Process one JSONL line and return the response bytes."""
 
+    return _answer_line(line, binding, partial(apply_data_adapter, profile, binding))
+
+
+def _answer_line(
+    line: bytes,
+    binding: AdapterBinding,
+    apply: Callable[[AdapterRequest], AdapterResponse],
+) -> bytes:
     input_bytes_hash = sha256_bytes(line)
     if len(line) > MAX_REQUEST_BYTES:
         return _invalid_input_bytes(
@@ -242,8 +287,7 @@ def process_line(
             input_bytes_hash,
         )
 
-    response = apply_data_adapter(profile, binding, request)
-    return serialize_json(response.as_json())
+    return serialize_json(apply(request).as_json())
 
 
 def _build_request(frozen: FrozenDict[JsonValue]) -> AdapterRequest:
@@ -488,6 +532,7 @@ def run_jsonl_shell(stdin: BinaryIO, stdout: BinaryIO) -> None:
 
     profile = load_profile()
     binding = load_binding(profile)
+    apply = partial(apply_bound_adapter, bind_market_adapter(profile, binding))
     while True:
         line = stdin.readline(MAX_REQUEST_BYTES + 2)
         if not line:
@@ -506,7 +551,7 @@ def run_jsonl_shell(stdin: BinaryIO, stdout: BinaryIO) -> None:
             stdout.flush()
             continue
         payload = _strip_jsonl_delimiter(line)
-        response_bytes = process_line(payload, profile, binding)
+        response_bytes = _answer_line(payload, binding, apply)
         stdout.write(response_bytes)
         stdout.write(b"\n")
         stdout.flush()

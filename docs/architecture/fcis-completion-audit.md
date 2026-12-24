@@ -8,6 +8,9 @@ Review endpoints:
 - bound source revision: `55033f82daf4c65ee2716dbb07d4610e704713da`
 - change class: authority-bearing canonical boundary and bounded refinement
 
+This audit describes the revision above. The manifest has been rebound since then;
+`market_single_slot_v1.sources.json` names the revision that is bound now.
+
 ## Authority and artifact scope
 
 The audited path is:

@@ -1,14 +1,12 @@
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 
 from .codec import canonical_hash
 from .result import Reject
-from .values import DeeplyImmutable, FrozenDict, JsonValue, freeze_json
+from .values import SHA256_REF_RE, DeeplyImmutable, FrozenDict, JsonValue, freeze_json
 
 
-_REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,7 +133,7 @@ def _reject(code: str, reason: str) -> Reject:
 
 
 def _valid_ref(value: str, *, optional: bool = False) -> bool:
-    return (optional and value == "") or bool(_REF_RE.fullmatch(value))
+    return (optional and value == "") or bool(SHA256_REF_RE.fullmatch(value))
 
 
 def pending_outbox(snapshot: OutboxSnapshot) -> PendingOutbox | Reject:

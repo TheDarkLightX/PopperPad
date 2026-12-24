@@ -7,6 +7,8 @@ single-slot abstract state and the authoritative PopperPad market core:
 - ``concretize_state`` — finite abstract state → concrete BountyState
 - ``concretize_command`` — abstract command → concrete MarketCommand
 - ``apply_data_adapter`` — the central total deterministic adapter operation
+- ``bind_market_adapter`` and ``apply_bound_adapter`` — the same operation, with the
+  profile checked once for many requests
 
 Key enforcement:
 - ``expected_pre_state_hash`` is compared before command evaluation (both STEP and VALIDATE_STATE)
@@ -24,8 +26,6 @@ import re
 from dataclasses import dataclass
 
 from ..core.adapter_protocol import (
-    ADAPTER_PROTOCOL_VERSION,
-    BINDING_SCHEMA,
     InvalidInput,
     InvalidInputCode,
     DataAdapterProfile,
@@ -34,7 +34,6 @@ from ..core.adapter_protocol import (
     AdapterResponse,
     AdapterDecisionKind,
     AdapterOperation,
-    ExecutionContext,
     build_response,
     build_invalid_input_response,
 )
@@ -50,7 +49,6 @@ from ..core.market import (
     ChallengeVerifierStatement,
     ChallengeVerdict,
     MarketCommand,
-    MarketEffect,
     MarketEvidence,
     MarketPolicy,
     OpenBounty,
@@ -72,8 +70,9 @@ from ..core.market import (
     verifier_receipt_ref,
 )
 from ..core.market_invariants import market_state_violations
-from ..core.result import Accept, CommittedFailure, Reject
+from ..core.result import Accept, Reject
 from ..core.values import (
+    SHA256_REF_RE,
     Amount,
     DeeplyImmutable,
     FrozenDict,
@@ -89,15 +88,12 @@ from .finite_state import (
     COMMAND_SLOTS,
     SingleSlotAbstractCommand,
     SingleSlotAbstractState,
-    TimeClass,
     TimeClassOrNone,
-    initial_abstract_state,
     validate_state_bounds,
 )
 
 
 STATE_HASH_DOMAIN = "popperpad-market-abstract-state/v1"
-_REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _ZERO_HASH = "sha256:" + "0" * 64
 
 
@@ -137,6 +133,9 @@ def parse_market_profile(semantic: FrozenDict[JsonValue]) -> SingleSlotMarketPro
     policy = _parse_policy(semantic)
     identities = _get_dict(semantic, "identities")
     time_reps_raw = _get_dict(semantic, "time_representatives")
+    moments = tuple(time_reps_raw.values())
+    if len(set(moments)) != len(moments):
+        raise ValueError("time_representatives must be distinct, so a time names one class")
     command_ids_raw = _get_dict(semantic, "command_ids")
     bounds = _get_dict(semantic, "bounds")
     return SingleSlotMarketProfileData(
@@ -652,6 +651,38 @@ def _decode_lower_hex(value: JsonValue, size: int, field_path: str) -> bytes:
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True, slots=True)
+class BoundMarketAdapter(DeeplyImmutable):
+    """A profile that matches its binding, parsed once. Only ``bind_market_adapter`` should build one."""
+
+    binding_hash: str
+    market: SingleSlotMarketProfileData
+
+
+def bind_market_adapter(
+    profile: DataAdapterProfile,
+    binding: AdapterBinding,
+) -> BoundMarketAdapter | InvalidInput:
+    """Check a profile against its binding and parse it, for any number of requests."""
+
+    actual_profile_hash = profile.hash()
+    if binding.profile_hash != actual_profile_hash:
+        return InvalidInput(
+            InvalidInputCode.PROFILE_MISMATCH,
+            "$.binding_hash",
+            f"binding profile_hash {binding.profile_hash} does not match loaded profile {actual_profile_hash}",
+        )
+    try:
+        market = parse_market_profile(profile.semantic_profile)
+    except (ValueError, TypeError, KeyError) as exc:
+        return InvalidInput(
+            InvalidInputCode.PROFILE_MISMATCH,
+            "$.profile",
+            f"bound semantic profile is invalid: {exc}",
+        )
+    return BoundMarketAdapter(binding.hash(), market)
+
+
 def apply_data_adapter(
     profile: DataAdapterProfile,
     binding: AdapterBinding,
@@ -663,30 +694,24 @@ def apply_data_adapter(
     return INVALID_INPUT. Programming defects raise and terminate.
     """
 
-    actual_profile_hash = profile.hash()
-    if binding.profile_hash != actual_profile_hash:
-        return _invalid_input(
-            request,
-            InvalidInputCode.PROFILE_MISMATCH,
-            "$.binding_hash",
-            f"binding profile_hash {binding.profile_hash} does not match loaded profile {actual_profile_hash}",
-        )
+    return apply_bound_adapter(bind_market_adapter(profile, binding), request)
 
-    try:
-        market = parse_market_profile(profile.semantic_profile)
-    except (ValueError, TypeError, KeyError) as exc:
-        return _invalid_input(
-            request,
-            InvalidInputCode.PROFILE_MISMATCH,
-            "$.profile",
-            f"bound semantic profile is invalid: {exc}",
-        )
+
+def apply_bound_adapter(
+    bound: BoundMarketAdapter | InvalidInput,
+    request: AdapterRequest,
+) -> AdapterResponse:
+    """``apply_data_adapter`` for a profile that has already been checked and parsed."""
+
+    if isinstance(bound, InvalidInput):
+        return _invalid_input(request, bound.code, bound.field_path, bound.detail)
+    market = bound.market
 
     # 1. Validate binding_hash matches
-    if request.binding_hash != binding.hash():
+    if request.binding_hash != bound.binding_hash:
         return _invalid_input(request, InvalidInputCode.BINDING_MISMATCH,
                               "$.binding_hash",
-                              f"expected {binding.hash()}, got {request.binding_hash}")
+                              f"expected {bound.binding_hash}, got {request.binding_hash}")
 
     # 2. Parse abstract state
     try:
@@ -919,15 +944,6 @@ def _get_str(d: FrozenDict[JsonValue], key: str) -> str:
     return value
 
 
-def _get_opt_str(d: FrozenDict[JsonValue], key: str) -> str | None:
-    value = d.get(key)
-    if value is None:
-        return None
-    if type(value) is not str:
-        raise ValueError(f"field {key!r} must be null or string")
-    return value
-
-
 def _get_int(d: FrozenDict[JsonValue], key: str) -> int:
     value = d.get(key)
     if type(value) is not int or isinstance(value, bool):
@@ -941,7 +957,7 @@ def _get_ref(d: FrozenDict[JsonValue], key: str) -> str:
     value = d.get(key)
     if type(value) is not str:
         raise ValueError(f"field {key!r} must be a ref string, got {type(value).__name__}")
-    if not _REF_RE.fullmatch(value):
+    if not SHA256_REF_RE.fullmatch(value):
         raise ValueError(f"field {key!r} is not a valid sha256 ref: {value!r}")
     return value
 
@@ -952,7 +968,7 @@ def _get_opt_ref(d: FrozenDict[JsonValue], key: str) -> str | None:
         return None
     if type(value) is not str:
         raise ValueError(f"field {key!r} must be null or a ref string")
-    if not _REF_RE.fullmatch(value):
+    if not SHA256_REF_RE.fullmatch(value):
         raise ValueError(f"field {key!r} is not a valid sha256 ref: {value!r}")
     return value
 
@@ -967,7 +983,7 @@ def _get_ref_tuple(d: FrozenDict[JsonValue], key: str) -> tuple[str, ...]:
     for i, item in enumerate(value):
         if type(item) is not str:
             raise ValueError(f"field {key!r}[{i}] must be a string, got {type(item).__name__}")
-        if not _REF_RE.fullmatch(item):
+        if not SHA256_REF_RE.fullmatch(item):
             raise ValueError(f"field {key!r}[{i}] is not a valid sha256 ref: {item!r}")
         result.append(item)
     return tuple(result)

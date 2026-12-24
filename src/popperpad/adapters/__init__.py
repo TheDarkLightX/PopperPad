@@ -7,13 +7,13 @@ from .base import (
     ImportReport,
     PreparedBundle,
     StorageReceipt,
-    TrustPolicy,
     VerificationCheck,
     VerificationReport,
 )
 from ..core.imports import (
     ImportTruthMode,
     SignatureAlgorithm,
+    TrustPolicy,
     TrustedSigner,
     VerifiedImportProvenance,
     bundle_signer_ref,

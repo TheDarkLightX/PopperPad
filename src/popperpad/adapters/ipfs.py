@@ -5,7 +5,6 @@ import tempfile
 from pathlib import Path
 from typing import Any, Mapping, Protocol
 
-from ..canonical import stable_sha256
 from ..log import utc_now_iso
 from ..refs import require
 from .base import (
@@ -15,6 +14,7 @@ from .base import (
     StorageReceipt,
     VerificationCheck,
     VerificationReport,
+    report,
 )
 from .bundle import bundle_root, load_bundle_dir
 
@@ -100,9 +100,13 @@ class IpfsStorageAdapter(StorageAdapter):
     def retrieve(self, receipt: StorageReceipt, *, config: Mapping[str, Any]) -> Path:
         client = self._resolve_client(config)
         tmp = Path(tempfile.mkdtemp(prefix="popperpad_ipfs_"))
-        client.get(receipt.content_id, str(tmp))
-        candidates = [p for p in tmp.iterdir() if p.is_dir()]
-        require(len(candidates) == 1, "expected exactly one retrieved bundle directory")
+        try:
+            client.get(receipt.content_id, str(tmp))
+            candidates = [p for p in tmp.iterdir() if p.is_dir()]
+            require(len(candidates) == 1, "expected exactly one retrieved bundle directory")
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
         return candidates[0]
 
     def verify(self, receipt: StorageReceipt, *, config: Mapping[str, Any]) -> VerificationReport:
@@ -111,29 +115,26 @@ class IpfsStorageAdapter(StorageAdapter):
             client = self._resolve_client(config)
         except Exception as e:
             checks.append(VerificationCheck("client", "fail", str(e)))
-            return _report(receipt.bundle_root, checks, fail=True)
-        pinned = client.is_pinned(receipt.content_id)
+            return report(receipt.bundle_root, checks)
+        try:
+            pinned = client.is_pinned(receipt.content_id)
+        except Exception as e:
+            checks.append(VerificationCheck("pinned", "fail", str(e)))
+            return report(receipt.bundle_root, checks)
         checks.append(VerificationCheck("pinned", "pass" if pinned else "fail"))
         try:
             fetched = self.retrieve(receipt, config=config)
         except Exception as e:
             checks.append(VerificationCheck("retrieval", "fail", str(e)))
-            return _report(receipt.bundle_root, checks, fail=True)
+            return report(receipt.bundle_root, checks)
         try:
             loaded = load_bundle_dir(fetched)
         except Exception as e:
             checks.append(VerificationCheck("bundle_load", "fail", str(e)))
-            return _report(receipt.bundle_root, checks, fail=True)
+            return report(receipt.bundle_root, checks)
+        finally:
+            shutil.rmtree(fetched.parent, ignore_errors=True)
         root_ok = bundle_root(loaded.manifest) == receipt.bundle_root
         checks.append(VerificationCheck("bundle_root_matches", "pass" if root_ok else "fail"))
         checks.append(VerificationCheck("object_hashes", "pass"))
-        return _report(receipt.bundle_root, checks, fail=not (pinned and root_ok))
-
-
-def _report(target_ref: str, checks: list[VerificationCheck], *, fail: bool) -> VerificationReport:
-    return VerificationReport(
-        target_ref=target_ref,
-        status="fail" if fail else "pass",
-        checks=checks,
-        verified_at=utc_now_iso(),
-    )
+        return report(receipt.bundle_root, checks)

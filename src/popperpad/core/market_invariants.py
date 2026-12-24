@@ -21,7 +21,6 @@ import re
 from dataclasses import dataclass
 from typing import ClassVar
 
-from .codec import canonical_hash
 from .market import (
     BountyPhase,
     BountyState,
@@ -32,16 +31,18 @@ from .market import (
     SubmissionStatus,
 )
 from .values import (
+    SHA256_REF_RE,
     Amount,
     ClosedStrEnum,
     DeeplyImmutable,
     FrozenDict,
     JsonValue,
     freeze_json,
+    is_text,
+    is_time,
 )
 
 
-_REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _ID_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
 
 
@@ -272,7 +273,7 @@ def _valid_id(value: object) -> bool:
 
 
 def _valid_ref(value: object) -> bool:
-    return type(value) is str and bool(_REF_RE.fullmatch(value))
+    return type(value) is str and bool(SHA256_REF_RE.fullmatch(value))
 
 
 def _valid_ref_tuple(value: object) -> bool:
@@ -287,10 +288,6 @@ def _valid_ref_frozenset(value: object, *, non_empty: bool = False) -> bool:
     )
 
 
-def _non_neg_int(value: object) -> bool:
-    return type(value) is int and not isinstance(value, bool) and value >= 0
-
-
 def _check_types_and_terms(state: BountyState, out: list[MarketStateViolation]) -> None:
     if type(state.terms) is not BountyTerms:
         out.append(_v(MarketStateViolationCode.TERMS_TYPE, "$.terms", "must be BountyTerms"))
@@ -298,7 +295,7 @@ def _check_types_and_terms(state: BountyState, out: list[MarketStateViolation]) 
     terms = state.terms
     if not _valid_id(terms.bounty_id):
         out.append(_v(MarketStateViolationCode.TERMS_BOUNTY_ID, "$.terms.bounty_id", "invalid id format"))
-    if not (isinstance(terms.sponsor_ref, str) and terms.sponsor_ref):
+    if not (is_text(terms.sponsor_ref) and terms.sponsor_ref):
         out.append(_v(MarketStateViolationCode.TERMS_SPONSOR_REF, "$.terms.sponsor_ref", "must be non-empty string"))
     if not _valid_ref(terms.claim_ref):
         out.append(_v(MarketStateViolationCode.TERMS_CLAIM_REF, "$.terms.claim_ref", "invalid ref format"))
@@ -308,9 +305,9 @@ def _check_types_and_terms(state: BountyState, out: list[MarketStateViolation]) 
         out.append(_v(MarketStateViolationCode.TERMS_REWARD, "$.terms.reward", "must be positive Amount"))
     if type(terms.minimum_submission_bond) is not Amount:
         out.append(_v(MarketStateViolationCode.TERMS_MIN_BOND, "$.terms.minimum_submission_bond", "must be Amount"))
-    if not _non_neg_int(terms.deadline_epoch_s):
+    if not is_time(terms.deadline_epoch_s):
         out.append(_v(MarketStateViolationCode.TERMS_DEADLINE, "$.terms.deadline_epoch_s", "must be non-negative int"))
-    if not _non_neg_int(terms.challenge_window_seconds):
+    if not is_time(terms.challenge_window_seconds):
         out.append(_v(MarketStateViolationCode.TERMS_CHALLENGE_WINDOW, "$.terms.challenge_window_seconds", "must be non-negative int"))
     if not _valid_ref_frozenset(terms.accepted_recipe_refs, non_empty=True):
         out.append(_v(MarketStateViolationCode.TERMS_RECIPE_REFS, "$.terms.accepted_recipe_refs", "must be non-empty frozenset of valid refs"))
@@ -332,7 +329,7 @@ def _check_submission_fields(state: BountyState, out: list[MarketStateViolation]
         path = f"$.submissions[{i}]"
         if not _valid_id(sub.submission_id):
             out.append(_v(MarketStateViolationCode.SUBMISSION_ID, f"{path}.submission_id", "invalid id format"))
-        if not (isinstance(sub.submitter_ref, str) and sub.submitter_ref):
+        if not (is_text(sub.submitter_ref) and sub.submitter_ref):
             out.append(_v(MarketStateViolationCode.SUBMISSION_SUBMITTER_REF, f"{path}.submitter_ref", "must be non-empty string"))
         if not _valid_ref(sub.recipe_ref):
             out.append(_v(MarketStateViolationCode.SUBMISSION_RECIPE_REF, f"{path}.recipe_ref", "invalid ref format"))
@@ -342,7 +339,7 @@ def _check_submission_fields(state: BountyState, out: list[MarketStateViolation]
             out.append(_v(MarketStateViolationCode.SUBMISSION_EVIDENCE_REFS, f"{path}.evidence_refs", "must be tuple of valid refs"))
         if not _valid_ref_tuple(sub.artifact_refs):
             out.append(_v(MarketStateViolationCode.SUBMISSION_ARTIFACT_REFS, f"{path}.artifact_refs", "must be tuple of valid refs"))
-        if not _non_neg_int(sub.submitted_at):
+        if not is_time(sub.submitted_at):
             out.append(_v(MarketStateViolationCode.SUBMISSION_SUBMITTED_AT, f"{path}.submitted_at", "must be non-negative int"))
         if type(sub.status) is not SubmissionStatus:
             out.append(_v(MarketStateViolationCode.SUBMISSION_STATUS, f"{path}.status", "must be SubmissionStatus"))
@@ -364,13 +361,13 @@ def _check_challenge_fields(state: BountyState, out: list[MarketStateViolation])
             out.append(_v(MarketStateViolationCode.CHALLENGE_ID, f"{path}.challenge_id", "invalid id format"))
         if not _valid_id(ch.submission_id):
             out.append(_v(MarketStateViolationCode.CHALLENGE_SUBMISSION_ID, f"{path}.submission_id", "invalid id format"))
-        if not (isinstance(ch.challenger_ref, str) and ch.challenger_ref):
+        if not (is_text(ch.challenger_ref) and ch.challenger_ref):
             out.append(_v(MarketStateViolationCode.CHALLENGE_CHALLENGER_REF, f"{path}.challenger_ref", "must be non-empty string"))
-        if not (isinstance(ch.finding_kind, str) and ch.finding_kind):
+        if not (is_text(ch.finding_kind) and ch.finding_kind):
             out.append(_v(MarketStateViolationCode.CHALLENGE_FINDING_KIND, f"{path}.finding_kind", "must be non-empty string"))
         if not _valid_ref_tuple(ch.evidence_refs):
             out.append(_v(MarketStateViolationCode.CHALLENGE_EVIDENCE_REFS, f"{path}.evidence_refs", "must be tuple of valid refs"))
-        if not _non_neg_int(ch.opened_at):
+        if not is_time(ch.opened_at):
             out.append(_v(MarketStateViolationCode.CHALLENGE_OPENED_AT, f"{path}.opened_at", "must be non-negative int"))
         if type(ch.status) is not ChallengeStatus:
             out.append(_v(MarketStateViolationCode.CHALLENGE_STATUS, f"{path}.status", "must be ChallengeStatus"))
@@ -385,7 +382,7 @@ def _check_collection_fields(state: BountyState, out: list[MarketStateViolation]
         _valid_id(item) for item in state.payable_submission_ids
     ):
         out.append(_v(MarketStateViolationCode.PAYABLE_IDS_FORMAT, "$.payable_submission_ids", "must be tuple of valid ids"))
-    if state.settlement_ref is not None and (not isinstance(state.settlement_ref, str) or not state.settlement_ref):
+    if state.settlement_ref is not None and (not is_text(state.settlement_ref) or not state.settlement_ref):
         out.append(_v(MarketStateViolationCode.SETTLEMENT_REF_TYPE, "$.settlement_ref", "must be null or non-empty string"))
     if not isinstance(state.processed_command_ids, frozenset):
         out.append(_v(MarketStateViolationCode.PROCESSED_COMMAND_IDS_TYPE, "$.processed_command_ids", "must be frozenset"))

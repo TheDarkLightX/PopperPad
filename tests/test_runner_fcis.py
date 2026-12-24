@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from popperpad.cas import ContentAddressedStore
-from popperpad.core.recipe import RecipePlan, plan_recipe
+from popperpad.core.recipe import ProcessObservation, RecipePlan, evaluate_observation, plan_recipe
 from popperpad.core.result import Reject
 from popperpad.core.values import FrozenDict
 from popperpad.refs import ValidationError
@@ -117,3 +117,15 @@ def test_persisted_recipe_accepts_string_and_null_environment_values() -> None:
     assert isinstance(planned, RecipePlan)
     assert planned.env["MODE"] == "verify"
     assert planned.env["REMOVED"] is None
+
+
+def test_nothing_is_checked_after_the_first_failed_expectation(monkeypatch: pytest.MonkeyPatch) -> None:
+    plan = plan_recipe({"argv": ["tool"], "expect": {"stderr_contains": "ready", "stdout_regex": "(a+)+$"}})
+    assert isinstance(plan, RecipePlan)
+
+    def search(*_args: object) -> None:
+        raise AssertionError("a pattern ran although the recipe had already failed")
+
+    monkeypatch.setattr("popperpad.core.recipe.re.search", search)
+    observation = ProcessObservation(0, "a" * 40 + "b", "not yet", frozenset())
+    assert evaluate_observation(plan, observation).reason == "stderr_contains mismatch"

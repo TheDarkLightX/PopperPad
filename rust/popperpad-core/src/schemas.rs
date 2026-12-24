@@ -1,0 +1,37 @@
+//! Schema names shared by every PopperPad object.
+
+pub const SCHEMA_DOMAIN_V1: &str = "popperpad/domain/v1";
+pub const SCHEMA_CONTEXT_V1: &str = "popperpad/context/v1";
+pub const SCHEMA_BLOB_V1: &str = "popperpad/blob/v1";
+pub const SCHEMA_ARTIFACT_V1: &str = "popperpad/artifact/v1";
+pub const SCHEMA_RECIPE_V1: &str = "popperpad/recipe/v1";
+pub const SCHEMA_HYPOTHESIS_V1: &str = "popperpad/hypothesis/v1";
+pub const SCHEMA_EVIDENCE_V1: &str = "popperpad/evidence/v1";
+pub const SCHEMA_EDGE_V1: &str = "popperpad/edge/v1";
+pub const SCHEMA_VIEW_V1: &str = "popperpad/view/v1";
+pub const SCHEMA_CHECKPOINT_V1: &str = "popperpad/checkpoint/v1";
+pub const SCHEMA_MARKET_WORK_ORDER_V1: &str = "popperpad/market/work-order/v1";
+pub const SCHEMA_MARKET_RESOURCE_BUDGET_V1: &str = "popperpad/market/resource-budget/v1";
+pub const SCHEMA_GAMIFICATION_SCORE_EVENT_V1: &str = "popperpad/gamification/score-event/v1";
+pub const SCHEMA_GAMIFICATION_QUEST_V1: &str = "popperpad/gamification/quest/v1";
+pub const SCHEMA_TRUTH_CERTIFICATE_V1: &str = "popperpad/certificate/truth/v1";
+pub const SCHEMA_VERIFIER_RECEIPT_V1: &str = "popperpad/verifier-receipt/v1";
+pub const SCHEMA_DISCOVERY_CANDIDATE_V1: &str = "research-discovery/candidate/v1";
+pub const SCHEMA_DISCOVERY_BATCH_V1: &str = "research-discovery/batch/v1";
+pub const SCHEMA_DISCOVERY_FAILURE_V1: &str = "research-discovery/failure/v1";
+pub const SCHEMA_LITERATURE_CANDIDATE_V1: &str = "research-discovery/literature-candidate/v1";
+pub const SCHEMA_LITERATURE_RELATION_V1: &str = "research-discovery/literature-relation/v1";
+pub const SCHEMA_LITERATURE_BATCH_V1: &str = "research-discovery/literature-batch/v1";
+pub const SCHEMA_LITERATURE_FAILURE_V1: &str = "research-discovery/literature-failure/v1";
+pub const LOG_SCHEMA_V1: &str = "popperpad/log_record/v1";
+pub const SCHEMA_BUNDLE_MANIFEST_V1: &str = "popperpad/bundle/manifest/v1";
+pub const SCHEMA_PREPARED_BUNDLE_V1: &str = "popperpad/adapter/prepared-bundle/v1";
+pub const SCHEMA_STORAGE_RECEIPT_V1: &str = "popperpad/adapter/storage-receipt/v1";
+pub const SCHEMA_ANCHOR_RECEIPT_V1: &str = "popperpad/adapter/anchor-receipt/v1";
+pub const SCHEMA_VERIFICATION_REPORT_V1: &str = "popperpad/adapter/verification-report/v1";
+pub const SCHEMA_IMPORT_REPORT_V1: &str = "popperpad/adapter/import-report/v1";
+pub const SCHEMA_REGISTRY_ENTRY_V1: &str = "popperpad/adapter/registry-entry/v1";
+pub const SCHEMA_PRIVACY_POLICY_V1: &str = "popperpad/adapter/privacy-policy/v1";
+pub const SCHEMA_PUBLICATION_POLICY_V1: &str = "popperpad/publication-policy/v1";
+pub const SCHEMA_CHAIN_ANCHOR_V1: &str = "popperpad/chain/anchor/v1";
+pub const SCHEMA_IPFS_PINNING_RECEIPT_V1: &str = "popperpad/adapter/ipfs-pinning-receipt/v1";

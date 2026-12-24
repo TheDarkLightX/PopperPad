@@ -1,21 +1,19 @@
 from __future__ import annotations
 
-import hashlib
-import json
 import re
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from ..refs import REF_RE
 from ..schemas import (
     SCHEMA_DISCOVERY_BATCH_V1,
     SCHEMA_DISCOVERY_CANDIDATE_V1,
     SCHEMA_DISCOVERY_FAILURE_V1,
 )
+from .strict_json import canonical_bytes, parse_strict_json, sha256_ref
 
 DISCOVERY_CANDIDATE_SCHEMA_V1 = SCHEMA_DISCOVERY_CANDIDATE_V1
 DISCOVERY_BATCH_SCHEMA_V1 = SCHEMA_DISCOVERY_BATCH_V1
@@ -53,11 +51,11 @@ DISCOVERY_NON_CLAIMS = (
 )
 DISCOVERY_FAILURE_NON_CLAIM = "No discovery candidate or truth evidence was produced."
 
+_MAX_URI_LENGTH = 4096
 _CATEGORY_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _DATE_RANGE_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 _ARXIV_ID_RE = re.compile(r"^[A-Za-z0-9._/-]{3,64}$")
 _VERSION_SUFFIX_RE = re.compile(r"v[1-9][0-9]*$")
-_REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
 class KurateAdapterError(ValueError):
@@ -79,59 +77,8 @@ class KurateBatch:
     snapshot_ref: str
 
 
-def _sha256_ref(data: bytes) -> str:
-    return "sha256:" + hashlib.sha256(data).hexdigest()
-
-
-def _canonical_value(value: Any) -> Any:
-    if isinstance(value, Decimal):
-        return {"$decimal": format(value, "f")}
-    if isinstance(value, Mapping):
-        return {str(key): _canonical_value(child) for key, child in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_canonical_value(child) for child in value]
-    return value
-
-
-def _canonical_bytes(value: Any) -> bytes:
-    return json.dumps(
-        _canonical_value(value),
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        allow_nan=False,
-    ).encode("utf-8")
-
-
-def _reject_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in out:
-            raise KurateAdapterError("MALFORMED_RESPONSE", f"duplicate JSON key: {key}")
-        out[key] = value
-    return out
-
-
-def _reject_constant(value: str) -> None:
-    raise KurateAdapterError("MALFORMED_RESPONSE", f"non-finite JSON number: {value}")
-
-
 def _parse_json(raw: bytes) -> Mapping[str, Any]:
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise KurateAdapterError("MALFORMED_RESPONSE", "response is not UTF-8") from exc
-    try:
-        value = json.loads(
-            text,
-            object_pairs_hook=_reject_duplicate_pairs,
-            parse_float=Decimal,
-            parse_constant=_reject_constant,
-        )
-    except KurateAdapterError:
-        raise
-    except (json.JSONDecodeError, InvalidOperation, ValueError) as exc:
-        raise KurateAdapterError("MALFORMED_RESPONSE", "response is not strict JSON") from exc
+    value = parse_strict_json(raw, noun="response", malformed=lambda detail: KurateAdapterError("MALFORMED_RESPONSE", detail))
     if not isinstance(value, Mapping):
         raise KurateAdapterError("SCHEMA_DRIFT", "top-level response must be an object")
     return value
@@ -173,7 +120,7 @@ def _require_canonical_text(value: Any, field: str, *, maximum: int) -> str:
 
 
 def _validate_kurate_uri(value: Any, *, path: str, allow_query: bool) -> str:
-    uri = _require_canonical_text(value, "Kurate URI", maximum=4096)
+    uri = _require_canonical_text(value, "Kurate URI", maximum=_MAX_URI_LENGTH)
     parsed = urllib.parse.urlsplit(uri)
     if (
         parsed.scheme != "https"
@@ -285,6 +232,9 @@ def _fetch_bytes(
 ) -> bytes:
     if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int) or not 1 <= timeout_seconds <= 60:
         raise KurateAdapterError("INVALID_REQUEST", "timeout_seconds must be between 1 and 60")
+    import urllib.error  # only a real request needs the network stack
+    import urllib.request
+
     request = urllib.request.Request(
         request_uri,
         headers={"Accept": "application/json", "User-Agent": user_agent},
@@ -386,7 +336,7 @@ def normalize_kurate_response(
         raise KurateAdapterError("SCHEMA_DRIFT", "response contains more rows than requested")
     semantic_snapshot = {"dataset": payload.get("dataset"), "total": payload.get("total"), "rows": rows}
     try:
-        snapshot_ref = _sha256_ref(_canonical_bytes(semantic_snapshot))
+        snapshot_ref = sha256_ref(canonical_bytes(semantic_snapshot))
     except (TypeError, ValueError) as exc:
         raise KurateAdapterError("MALFORMED_RESPONSE", "response contains non-canonical values") from exc
     candidates = tuple(
@@ -409,7 +359,7 @@ def normalize_kurate_response(
         query=dict(query),
         candidates=candidates,
         raw_response=bytes(raw),
-        raw_response_ref=_sha256_ref(raw),
+        raw_response_ref=sha256_ref(raw),
         snapshot_ref=snapshot_ref,
     )
 
@@ -442,13 +392,15 @@ def fetch_kurate_candidates(
         offset=offset,
     )
     request_uri = f"{normalized_base}/api/papers-list?{urllib.parse.urlencode(params)}"
+    if len(request_uri) > _MAX_URI_LENGTH:
+        raise KurateAdapterError("INVALID_REQUEST", f"request exceeds {_MAX_URI_LENGTH} characters once encoded")
     raw = _fetch_bytes(request_uri, timeout_seconds=timeout_seconds, opener=opener, user_agent=user_agent)
     return normalize_kurate_response(raw, request_uri=request_uri, query=query, base_url=normalized_base)
 
 
 def build_batch_object(batch: KurateBatch, *, candidate_refs: Sequence[str]) -> dict[str, Any]:
     refs = [str(ref) for ref in candidate_refs]
-    if len(refs) != len(batch.candidates) or any(not _REF_RE.fullmatch(ref) for ref in refs):
+    if len(refs) != len(batch.candidates) or any(not REF_RE.fullmatch(ref) for ref in refs):
         raise ValueError("candidate_refs must bind every candidate with sha256 refs")
     return {
         "schema": DISCOVERY_BATCH_SCHEMA_V1,
@@ -565,7 +517,7 @@ def validate_discovery_candidate(candidate: Mapping[str, Any]) -> None:
     expected_paper_path = "/paper/" + urllib.parse.quote(paper_id, safe="")
     _validate_kurate_uri(provenance.get("paper_uri"), path=expected_paper_path, allow_query=False)
     _validate_kurate_uri(provenance.get("api_uri"), path="/api/papers-list", allow_query=True)
-    if not _REF_RE.fullmatch(str(provenance.get("snapshot_ref", ""))):
+    if not REF_RE.fullmatch(str(provenance.get("snapshot_ref", ""))):
         raise ValueError("discovery candidate snapshot_ref is invalid")
 
     _require_exact_keys(selection, required=("sort_key", "sort_dir", "position"), label="selection")
@@ -576,7 +528,7 @@ def validate_discovery_candidate(candidate: Mapping[str, Any]) -> None:
     position = selection.get("position")
     if isinstance(position, bool) or not isinstance(position, int) or not 0 <= position <= 1_000_040:
         raise ValueError("discovery candidate position is invalid")
-    _canonical_bytes(candidate)
+    canonical_bytes(candidate)
 
 
 def validate_discovery_batch(batch: Mapping[str, Any]) -> None:
@@ -599,16 +551,16 @@ def validate_discovery_batch(batch: Mapping[str, Any]) -> None:
         ),
         label="discovery batch",
     )
-    if not _REF_RE.fullmatch(str(batch.get("snapshot_ref", ""))):
+    if not REF_RE.fullmatch(str(batch.get("snapshot_ref", ""))):
         raise ValueError("discovery batch snapshot_ref is invalid")
-    if not _REF_RE.fullmatch(str(batch.get("raw_response_ref", ""))):
+    if not REF_RE.fullmatch(str(batch.get("raw_response_ref", ""))):
         raise ValueError("discovery batch raw_response_ref is invalid")
     refs = batch.get("candidate_refs")
     if (
         not isinstance(refs, list)
         or len(refs) > KURATE_MAX_LIMIT
         or len({str(ref) for ref in refs}) != len(refs)
-        or any(not _REF_RE.fullmatch(str(ref)) for ref in refs)
+        or any(not REF_RE.fullmatch(str(ref)) for ref in refs)
     ):
         raise ValueError("discovery batch candidate_refs are invalid")
     request = batch.get("request")
@@ -637,7 +589,7 @@ def validate_discovery_batch(batch: Mapping[str, Any]) -> None:
         raise ValueError("discovery batch has more candidates than requested")
     if tuple(batch.get("non_claims", ())) != DISCOVERY_NON_CLAIMS:
         raise ValueError("discovery batch non_claims are invalid")
-    _canonical_bytes(batch)
+    canonical_bytes(batch)
 
 
 def validate_discovery_failure(failure: Mapping[str, Any]) -> None:
@@ -683,7 +635,7 @@ def validate_discovery_failure(failure: Mapping[str, Any]) -> None:
     _bounded_text(failure["error"].get("detail"), "error.detail", maximum=1024)
     if failure.get("non_claim") != DISCOVERY_FAILURE_NON_CLAIM:
         raise ValueError("discovery failure non_claim is invalid")
-    _canonical_bytes(failure)
+    canonical_bytes(failure)
 
 
 __all__ = [

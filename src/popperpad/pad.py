@@ -62,6 +62,7 @@ class PopperPad:
         self._doctor = Doctor(cas=self.cas, log=self.log)
         self._index = PadIndex()
         self._index_built = False
+        self._edge_bytes: dict[str, bytes] = {}
 
     def init(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -172,12 +173,14 @@ class PopperPad:
         )
 
     def _stage_commit_payloads(self, planned: CommitBundle) -> None:
-        for item in planned.objects:
-            stored = self.cas.put_bytes(item.payload)
-            require(stored.ref == item.ref, "planned object ref differs from staged CAS ref")
-        for item in planned.blobs:
-            stored = self.cas.put_bytes(item.payload)
-            require(stored.ref == item.ref, "planned blob ref differs from staged CAS ref")
+        # The payloads must be durable before the log names them, so the batch closes here.
+        with self.cas.batch() as put:
+            for item in planned.objects:
+                stored = put(item.payload)
+                require(stored.ref == item.ref, "planned object ref differs from staged CAS ref")
+            for item in planned.blobs:
+                stored = put(item.payload)
+                require(stored.ref == item.ref, "planned blob ref differs from staged CAS ref")
 
     def put_object(self, obj: Mapping[str, Any]) -> AddResult:
         if _contains_legacy_float(obj):
@@ -213,6 +216,21 @@ class PopperPad:
     def get_blob(self, ref: str) -> bytes:
         require(is_ref(ref), "invalid ref")
         return self.cas.get_bytes(ref)
+
+    def _edge_object(self, ref: str) -> Any:
+        """``get_object`` for an edge, without verifying the same bytes twice.
+
+        The index asks for every edge again after each new one. The file is still read every time, so a missing or
+        damaged edge fails the same query with the same error. Only the hash and the canonical check are skipped, and
+        only when the bytes are those that already passed both.
+        """
+        data = self._edge_bytes.get(ref)
+        if data is not None and self.cas.holds(ref, data):
+            return json.loads(data.decode("utf-8"))
+        data = self.get_blob(ref)
+        edge = self.cas.parse_json(data)
+        self._edge_bytes[ref] = data
+        return edge
 
     def _iter_objects_by_schema(self, schema: str) -> Iterable[tuple[str, Mapping[str, Any]]]:
         return iter_objects_by_schema(self.log.iter_records(), self.get_object, schema)
@@ -276,8 +294,8 @@ class PopperPad:
             str(ref) for ref in hypothesis.get("check_recipe_refs", []) if is_ref(ref)
         )
         self._ensure_index()
-        edge_refs = self._index.edges_by_target(hyp_ref, object_lookup=self.get_object)
-        edges = [(ref, self.get_object(ref)) for ref in edge_refs]
+        edge_refs = self._index.edges_by_target(hyp_ref, object_lookup=self._edge_object)
+        edges = [(ref, self._edge_object(ref)) for ref in edge_refs]
         return {"edges": edges, "hyp_ref": hyp_ref, "context_ref": context_ref,
                 "objects": self._load_status_objects(edges), "accepted_recipe_refs": accepted_recipe_refs}
 
@@ -326,11 +344,11 @@ class PopperPad:
         require_validated: bool = False,
     ) -> list[dict[str, Any]]:
         self._ensure_index()
-        adjacency = self._index.semantic_adjacency(object_lookup=self.get_object)
+        adjacency = self._index.semantic_adjacency(object_lookup=self._edge_object)
         edge_refs: set[str] = set()
         for refs in adjacency.values():
             edge_refs.update(ref for ref, _target in refs)
-        edges = [(ref, self.get_object(ref)) for ref in edge_refs]
+        edges = [(ref, self._edge_object(ref)) for ref in edge_refs]
         return find_transfer_paths(
             edges,
             from_ref=from_ref,

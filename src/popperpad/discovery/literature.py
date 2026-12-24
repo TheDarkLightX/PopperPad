@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
+
+from ..refs import REF_RE
+from .strict_json import canonical_bytes, parse_strict_json, sha256_ref
 
 LITERATURE_CANDIDATE_SCHEMA_V1 = "research-discovery/literature-candidate/v1"
 LITERATURE_RELATION_SCHEMA_V1 = "research-discovery/literature-relation/v1"
@@ -20,7 +22,10 @@ MAX_CANDIDATES = 10_000
 MAX_RELATIONS = 100_000
 
 _ARXIV_VERSION_RE = re.compile(r"v[1-9][0-9]*$", re.IGNORECASE)
-_REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_DOI_PREFIX_RE = re.compile(r"(?:(?:https?://)?(?:dx\.|www\.)?doi\.org/|doi:)\s*", re.IGNORECASE)
+_ARXIV_PREFIX_RE = re.compile(
+    r"(?:(?:https?://)?(?:www\.|export\.)?arxiv\.org/(?:abs|pdf)/|arxiv:)\s*", re.IGNORECASE
+)
 _KEY_RE = re.compile(r"^(citracer|mosaic):[0-9a-f]{64}$")
 LITERATURE_NON_CLAIMS = (
     "Search ranking and citation parsing are discovery signals, not peer review.",
@@ -49,61 +54,10 @@ class LiteratureBatch:
     source_path: str
 
 
-def _sha256_ref(data: bytes) -> str:
-    return "sha256:" + hashlib.sha256(data).hexdigest()
-
-
-def _canonical_value(value: Any) -> Any:
-    if isinstance(value, Decimal):
-        return {"$decimal": format(value, "f")}
-    if isinstance(value, Mapping):
-        return {str(key): _canonical_value(child) for key, child in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_canonical_value(child) for child in value]
-    return value
-
-
-def _canonical_bytes(value: Any) -> bytes:
-    return json.dumps(
-        _canonical_value(value),
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        allow_nan=False,
-    ).encode("utf-8")
-
-
-def _reject_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in out:
-            raise LiteratureAdapterError("MALFORMED_EXPORT", f"duplicate JSON key: {key}")
-        out[key] = value
-    return out
-
-
-def _reject_constant(value: str) -> None:
-    raise LiteratureAdapterError("MALFORMED_EXPORT", f"non-finite JSON number: {value}")
-
-
 def _parse_json(raw: bytes) -> Mapping[str, Any]:
     if len(raw) > MAX_EXPORT_BYTES:
         raise LiteratureAdapterError("EXPORT_TOO_LARGE", "export exceeds 32 MiB")
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise LiteratureAdapterError("MALFORMED_EXPORT", "export is not UTF-8") from exc
-    try:
-        value = json.loads(
-            text,
-            object_pairs_hook=_reject_duplicate_pairs,
-            parse_float=Decimal,
-            parse_constant=_reject_constant,
-        )
-    except LiteratureAdapterError:
-        raise
-    except (json.JSONDecodeError, InvalidOperation, ValueError) as exc:
-        raise LiteratureAdapterError("MALFORMED_EXPORT", "export is not strict JSON") from exc
+    value = parse_strict_json(raw, noun="export", malformed=lambda detail: LiteratureAdapterError("MALFORMED_EXPORT", detail))
     if not isinstance(value, Mapping):
         raise LiteratureAdapterError("SCHEMA_DRIFT", "top-level export must be an object")
     return value
@@ -157,30 +111,29 @@ def _strings(value: Any, field: str, *, maximum_items: int, maximum_text: int) -
     return result
 
 
+def _strip_prefixes(text: str, prefix: re.Pattern[str]) -> str:
+    """Strip every leading prefix, so normalizing a normalized identifier changes nothing."""
+
+    while match := prefix.match(text):
+        text = text[match.end():]
+    return text
+
+
 def _normalize_doi(value: Any) -> str | None:
     text = _text(value, "doi", maximum=512)
     if not text:
         return None
-    lowered = text.lower()
-    for prefix in ("https://doi.org/", "http://doi.org/", "doi:"):
-        if lowered.startswith(prefix):
-            lowered = lowered[len(prefix):]
-            break
-    return lowered or None
+    return _strip_prefixes(text, _DOI_PREFIX_RE).lower() or None
 
 
 def _normalize_arxiv(value: Any) -> str | None:
     text = _text(value, "arxiv_id", maximum=128)
     if not text:
         return None
-    lowered = text.strip()
-    for prefix in ("https://arxiv.org/abs/", "https://arxiv.org/pdf/", "arxiv:"):
-        if lowered.lower().startswith(prefix):
-            lowered = lowered[len(prefix):]
-            break
-    if lowered.lower().endswith(".pdf"):
-        lowered = lowered[:-4]
-    return lowered or None
+    identifier = _strip_prefixes(text, _ARXIV_PREFIX_RE)
+    while identifier.lower().endswith(".pdf"):
+        identifier = identifier[:-4].rstrip()
+    return identifier or None
 
 
 def _work_key(*, doi: str | None, arxiv_id: str | None, title: str) -> str:
@@ -237,7 +190,7 @@ def _candidate(
     retrieval_policy_kind: str,
 ) -> dict[str, Any]:
     paper, work_key = _paper(record, provider_id=provider_id)
-    record_ref = _sha256_ref(_canonical_bytes(record))
+    record_ref = sha256_ref(canonical_bytes(record))
     candidate_key = f"{provider}:{record_ref.removeprefix('sha256:')}"
     return {
         "schema": LITERATURE_CANDIDATE_SCHEMA_V1,
@@ -324,7 +277,7 @@ def _normalize_citracer(payload: Mapping[str, Any], snapshot_ref: str) -> tuple[
             "context": _text(raw_edge.get("context"), "edge.context", maximum=100_000),
             "snapshot_ref": snapshot_ref,
         }
-        relation_ref = _sha256_ref(_canonical_bytes(semantic))
+        relation_ref = sha256_ref(canonical_bytes(semantic))
         relation_key = "citracer:" + relation_ref.removeprefix("sha256:")
         if relation_key in relation_keys:
             continue
@@ -405,11 +358,14 @@ def normalize_literature_export(
     if provider_name not in SUPPORTED_PROVIDERS:
         raise LiteratureAdapterError("INVALID_REQUEST", f"unsupported provider: {provider_name}")
     payload = _parse_json(raw)
-    snapshot_ref = _sha256_ref(raw)
-    if provider_name == "citracer":
-        candidates, relations, warnings = _normalize_citracer(payload, snapshot_ref)
-    else:
-        candidates, relations, warnings = _normalize_mosaic(payload, snapshot_ref)
+    snapshot_ref = sha256_ref(raw)
+    normalize = _normalize_citracer if provider_name == "citracer" else _normalize_mosaic
+    try:
+        candidates, relations, warnings = normalize(payload, snapshot_ref)
+    except LiteratureAdapterError:
+        raise
+    except ValueError as exc:
+        raise LiteratureAdapterError("MALFORMED_EXPORT", "export contains non-canonical values") from exc
     return LiteratureBatch(
         provider=provider_name,
         candidates=tuple(candidates),
@@ -424,7 +380,7 @@ def normalize_literature_export(
 
 def candidate_receipt_ref(candidate: Mapping[str, Any]) -> str:
     validate_literature_candidate(candidate)
-    return _sha256_ref(_canonical_bytes(candidate))
+    return sha256_ref(canonical_bytes(candidate))
 
 
 def build_batch_object(
@@ -435,9 +391,9 @@ def build_batch_object(
 ) -> dict[str, Any]:
     candidates = [str(ref) for ref in candidate_refs]
     relations = [str(ref) for ref in relation_refs]
-    if len(candidates) != len(batch.candidates) or any(not _REF_RE.fullmatch(ref) for ref in candidates):
+    if len(candidates) != len(batch.candidates) or any(not REF_RE.fullmatch(ref) for ref in candidates):
         raise ValueError("candidate_refs must bind every candidate with sha256 refs")
-    if len(relations) != len(batch.relations) or any(not _REF_RE.fullmatch(ref) for ref in relations):
+    if len(relations) != len(batch.relations) or any(not REF_RE.fullmatch(ref) for ref in relations):
         raise ValueError("relation_refs must bind every relation with sha256 refs")
     return {
         "schema": LITERATURE_BATCH_SCHEMA_V1,
@@ -478,7 +434,7 @@ def _exact_keys(value: Mapping[str, Any], expected: set[str], label: str) -> Non
 
 def _require_ref(value: Any, label: str) -> str:
     text = str(value or "")
-    if not _REF_RE.fullmatch(text):
+    if not REF_RE.fullmatch(text):
         raise ValueError(f"{label} must be a sha256 ref")
     return text
 
@@ -521,11 +477,12 @@ def validate_literature_candidate(candidate: Mapping[str, Any]) -> None:
     _integer(paper.get("citation_count"), "paper.citation_count", minimum=0, maximum=2_147_483_647)
     for key, maximum in (("doi", 512), ("arxiv_id", 128), ("abstract", 200_000), ("journal", 2_000), ("url", 4_096), ("source_uri", 4_096)):
         _text(paper.get(key), f"paper.{key}", maximum=maximum)
-    if _work_key(
-        doi=_normalize_doi(paper.get("doi")),
-        arxiv_id=_normalize_arxiv(paper.get("arxiv_id")),
-        title=str(paper["title"]),
-    ) != work_key:
+    title = str(paper["title"])
+    # Candidates stored before every spelling was recognised carry a key built from the spelling they kept.
+    if work_key not in (
+        _work_key(doi=_normalize_doi(paper.get("doi")), arxiv_id=_normalize_arxiv(paper.get("arxiv_id")), title=title),
+        _work_key(doi=paper.get("doi"), arxiv_id=paper.get("arxiv_id"), title=title),
+    ):
         raise ValueError("literature work key does not match paper identity")
 
     expected_context = (
@@ -563,7 +520,7 @@ def validate_literature_candidate(candidate: Mapping[str, Any]) -> None:
         maximum=128,
         required=True,
     )
-    _canonical_bytes(candidate)
+    canonical_bytes(candidate)
 
 
 def validate_literature_relation(relation: Mapping[str, Any]) -> None:
@@ -589,7 +546,7 @@ def validate_literature_relation(relation: Mapping[str, Any]) -> None:
     _integer(relation.get("depth"), "relation.depth", minimum=0, maximum=10_000)
     _text(relation.get("context"), "relation.context", maximum=100_000)
     _require_ref(relation.get("snapshot_ref"), "relation.snapshot_ref")
-    _canonical_bytes(relation)
+    canonical_bytes(relation)
 
 
 def validate_literature_batch(batch: Mapping[str, Any]) -> None:
@@ -618,7 +575,7 @@ def validate_literature_batch(batch: Mapping[str, Any]) -> None:
     _strings(batch.get("warnings"), "batch.warnings", maximum_items=1_000, maximum_text=10_000)
     if tuple(batch.get("non_claims", ())) != LITERATURE_NON_CLAIMS:
         raise ValueError("literature batch non_claims are invalid")
-    _canonical_bytes(batch)
+    canonical_bytes(batch)
 
 
 def validate_literature_failure(failure: Mapping[str, Any]) -> None:
@@ -640,7 +597,7 @@ def validate_literature_failure(failure: Mapping[str, Any]) -> None:
     _exact_keys(error, {"code", "detail"}, "literature failure error")
     _text(error.get("code"), "error.code", maximum=128, required=True)
     _text(error.get("detail"), "error.detail", maximum=2_000, required=True)
-    _canonical_bytes(failure)
+    canonical_bytes(failure)
 
 
 __all__ = [

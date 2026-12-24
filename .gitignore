@@ -8,8 +8,7 @@ __pycache__/
 dist/
 build/
 *.egg-info/
-rust/popperpad-core/Cargo.lock
-rust/popperpad-core/target/
+rust/target/
 
 # Local pads (default CLI)
 popperpad_data/

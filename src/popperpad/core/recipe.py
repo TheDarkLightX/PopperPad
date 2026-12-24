@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
-from typing import Any, Mapping
+from dataclasses import dataclass
+from typing import Any, Iterator, Mapping
 
 from .result import Reject
-from .values import DeeplyImmutable, FrozenDict, JsonValue, freeze_json
+from .values import DeeplyImmutable, FrozenDict, freeze_json
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,7 +231,7 @@ def _expectations(value: Any) -> Expectations | Reject:
         if key.endswith("_regex") and raw is not None:
             try:
                 re.compile(raw)
-            except re.error as exc:
+            except (re.error, OverflowError, RecursionError) as exc:
                 return _reject("INVALID_RECIPE", field=f"expect.{key}", reason=f"invalid regex: {exc}")
         strings[key] = raw
 
@@ -265,6 +265,8 @@ def _expectations(value: Any) -> Expectations | Reject:
 def plan_recipe(recipe: Mapping[str, Any]) -> RecipePlan | Reject:
     """Parse untrusted recipe data once into an owned immutable execution plan."""
 
+    if not isinstance(recipe, Mapping):
+        return _reject("INVALID_RECIPE", field="recipe", reason="must be an object")
     argv = _string_tuple(recipe.get("argv"), "argv")
     if isinstance(argv, Reject):
         return argv
@@ -389,20 +391,24 @@ def evaluate_observation(plan: RecipePlan, observation: ProcessObservation) -> R
     if observation.exit_code != expected.exit_code:
         return RecipeEvaluation("FAIL", f"exit_code {observation.exit_code} != {expected.exit_code}")
 
-    checks = (
-        _contains(observation.stdout_text, expected.stdout_contains, True, "stdout_contains"),
-        _contains(observation.stderr_text, expected.stderr_contains, True, "stderr_contains"),
-        _contains(observation.stdout_text, expected.stdout_not_contains, False, "stdout_not_contains"),
-        _contains(observation.stderr_text, expected.stderr_not_contains, False, "stderr_not_contains"),
-        _regex(observation.stdout_text, expected.stdout_regex, "stdout_regex"),
-        _regex(observation.stderr_text, expected.stderr_regex, "stderr_regex"),
-        _paths(observation.existing_paths, expected.files_exist, True, "files_exist"),
-        _paths(observation.existing_paths, expected.files_not_exist, False, "files_not_exist"),
-    )
-    for ok, reason in checks:
+    for ok, reason in _checks(expected, observation):
         if not ok:
             return RecipeEvaluation("FAIL", reason)
     return RecipeEvaluation("PASS", "pass")
+
+
+def _checks(expected: Expectations, observation: ProcessObservation) -> Iterator[tuple[bool, str]]:
+    """One check at a time, so nothing after the first failure runs, in particular no slow pattern."""
+
+    stdout, stderr = observation.stdout_text, observation.stderr_text
+    yield _contains(stdout, expected.stdout_contains, True, "stdout_contains")
+    yield _contains(stderr, expected.stderr_contains, True, "stderr_contains")
+    yield _contains(stdout, expected.stdout_not_contains, False, "stdout_not_contains")
+    yield _contains(stderr, expected.stderr_not_contains, False, "stderr_not_contains")
+    yield _regex(stdout, expected.stdout_regex, "stdout_regex")
+    yield _regex(stderr, expected.stderr_regex, "stderr_regex")
+    yield _paths(observation.existing_paths, expected.files_exist, True, "files_exist")
+    yield _paths(observation.existing_paths, expected.files_not_exist, False, "files_not_exist")
 
 
 def _contains(text: str, needle: str | None, should_contain: bool, label: str) -> tuple[bool, str]:

@@ -1,16 +1,14 @@
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import ClassVar
 
 from .check import RunIntent
 from .codec import canonical_json_bytes, sha256_bytes
 from .result import Reject
-from .values import ClosedStrEnum, DeeplyImmutable, FrozenDict, JsonValue, freeze_json
+from .values import SHA256_REF_RE, ClosedStrEnum, DeeplyImmutable, FrozenDict, JsonValue, freeze_json
 
 
-_REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
 class ExecutionStatus(ClosedStrEnum):
@@ -143,7 +141,7 @@ def _reject(code: str, field: str, reason: str) -> Reject:
 
 
 def _valid_ref(value: str, *, optional: bool = False) -> bool:
-    return (optional and value == "") or bool(_REF_RE.fullmatch(value))
+    return (optional and value == "") or bool(SHA256_REF_RE.fullmatch(value))
 
 
 def object_ref(value: FrozenDict[JsonValue]) -> str:

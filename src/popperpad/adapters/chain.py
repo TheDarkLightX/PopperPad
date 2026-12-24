@@ -12,6 +12,7 @@ from .base import (
     StorageReceipt,
     VerificationCheck,
     VerificationReport,
+    report,
 )
 
 
@@ -92,11 +93,12 @@ class EvmAnchorAdapter(AnchorAdapter):
     the MVP. See ``docs/blockchain-anchor-spec.md`` contract surface section.
     """
 
-    adapter_id = "evm-anchor-v1"
     kind = "anchor"
 
     def __init__(self, family: ChainFamily, client: EvmClient | None = None) -> None:
         self._family = family
+        # One adapter per chain, so a receipt names the registry entry that can verify it.
+        self.adapter_id = f"evm-anchor-{family.chain_id}"
         self._client = client
 
     @property
@@ -124,14 +126,14 @@ class EvmAnchorAdapter(AnchorAdapter):
         result = client.submit_anchor(
             contract_address=contract,
             bundle_root=storage_receipt.bundle_root,
-            storage_receipt_ref=storage_receipt.content_id,
+            storage_receipt_ref=storage_receipt.ref,
         )
         return AnchorReceipt(
             adapter=self.adapter_id,
             chain_id=self._family.chain_id,
             bundle_root=storage_receipt.bundle_root,
             anchor_ref=anchor_ref,
-            storage_receipt_ref=storage_receipt.content_id,
+            storage_receipt_ref=storage_receipt.ref,
             tx_ref=str(result.get("tx_ref", "")),
             block_ref=str(result.get("block_ref", "")),
             contract_ref=contract,
@@ -156,16 +158,7 @@ class EvmAnchorAdapter(AnchorAdapter):
                 block_ref=receipt.block_ref, required=int(receipt.finality.get("value", 0))
             )
             checks.append(VerificationCheck("finality", "pass" if finalized else "fail"))
-            return _report(receipt.bundle_root, checks, fail=not (event_matches and finalized))
+            return report(receipt.bundle_root, checks)
         except Exception as e:
             checks.append(VerificationCheck("chain_lookup", "fail", str(e)))
-            return _report(receipt.bundle_root, checks, fail=True)
-
-
-def _report(target_ref: str, checks: list[VerificationCheck], *, fail: bool) -> VerificationReport:
-    return VerificationReport(
-        target_ref=target_ref,
-        status="fail" if fail else "pass",
-        checks=checks,
-        verified_at=utc_now_iso(),
-    )
+            return report(receipt.bundle_root, checks)

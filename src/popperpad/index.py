@@ -17,8 +17,11 @@ class PadIndex:
     state to incremental ``on_record`` calls.
 
     Edge target indexing requires an object lookup because log records only
-    store ``obj_ref`` and ``obj_schema``, not the edge's ``to_ref``. The lookup
-    is called once per edge during indexing, then results are cached.
+    store ``obj_ref`` and ``obj_schema``, not the edge's ``to_ref``. Every edge
+    record drops both derived maps, and the next query asks the lookup for every
+    edge again, known ones included. That is deliberate: a lookup that checks its
+    source reports a missing or damaged edge at that query. To save work, make a
+    repeated lookup cheap (``PopperPad._edge_object``) rather than skip it.
     """
 
     def __init__(self) -> None:

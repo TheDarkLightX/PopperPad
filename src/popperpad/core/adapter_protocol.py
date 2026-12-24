@@ -53,12 +53,12 @@ Dependency direction::
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
-from typing import ClassVar, TypeAlias
+from dataclasses import dataclass
+from typing import ClassVar
 
 from .codec import CANONICAL_JSON_VERSION, canonical_hash
 from .values import (
-    Amount,
+    SHA256_REF_RE,
     ClosedStrEnum,
     DeeplyImmutable,
     FrozenDict,
@@ -96,13 +96,12 @@ SOURCE_MANIFEST_HASH_DOMAIN = "popperpad-data-adapter-source-manifest/v1"
 # Strict digest validation — exact sha256:<64 lowercase hex>, nowhere weaker.
 # ---------------------------------------------------------------------------
 
-_SHA256_REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _GIT_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
 def require_sha256_ref(value: object, field_path: str) -> str:
     """Validate that *value* is exactly ``sha256:<64 lowercase hex>``."""
-    if type(value) is not str or _SHA256_REF_RE.fullmatch(value) is None:
+    if type(value) is not str or SHA256_REF_RE.fullmatch(value) is None:
         raise ValueError(f"{field_path} must be sha256:<64 lowercase hex>")
     return value
 
@@ -110,12 +109,6 @@ def require_sha256_ref(value: object, field_path: str) -> str:
 def _require_nonempty_str(value: object, field_path: str) -> str:
     if type(value) is not str or not value:
         raise ValueError(f"{field_path} must be a non-empty string")
-    return value
-
-
-def _require_exact_int(value: object, field_path: str) -> int:
-    if type(value) is not int or isinstance(value, bool):
-        raise TypeError(f"{field_path} must be an exact integer")
     return value
 
 
@@ -531,25 +524,26 @@ class AdapterRequest(DeeplyImmutable):
             raise ValueError("VALIDATE_STATE operation requires a null command")
 
     def hash(self) -> str:
-        return canonical_hash(REQUEST_HASH_DOMAIN, self.as_json())
+        return canonical_hash(REQUEST_HASH_DOMAIN, self._fields())
 
     def as_json(self) -> FrozenDict[JsonValue]:
-        value = freeze_json(
-            {
-                "schema": self.schema,
-                "protocol_version": self.protocol_version,
-                "request_id": self.request_id,
-                "case_id": self.case_id,
-                "binding_hash": self.binding_hash,
-                "operation": self.operation.value,
-                "state": self.state,
-                "command": self.command,
-                "execution_context": self.execution_context.as_json(),
-                "expected_pre_state_hash": self.expected_pre_state_hash,
-            }
-        )
+        value = freeze_json(self._fields())
         assert isinstance(value, FrozenDict)
         return value
+
+    def _fields(self) -> dict[str, object]:
+        return {
+            "schema": self.schema,
+            "protocol_version": self.protocol_version,
+            "request_id": self.request_id,
+            "case_id": self.case_id,
+            "binding_hash": self.binding_hash,
+            "operation": self.operation.value,
+            "state": self.state,
+            "command": self.command,
+            "execution_context": self.execution_context.as_json(),
+            "expected_pre_state_hash": self.expected_pre_state_hash,
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -716,63 +710,37 @@ class AdapterResponse(DeeplyImmutable):
             require_sha256_ref(self.effect_plan_hash, "AdapterResponse.effect_plan_hash")
 
     def _verify_response_commitment(self) -> None:
-        expected = canonical_hash(RESPONSE_HASH_DOMAIN, self._body_json())
+        expected = canonical_hash(RESPONSE_HASH_DOMAIN, self._body())
         if self.response_commitment != expected:
             raise ValueError(
                 "response_commitment does not match recomputed hash; "
                 "use build_response to construct AdapterResponse"
             )
 
-    def _body_json(self) -> FrozenDict[JsonValue]:
-        value = freeze_json(
-            {
-                "schema": self.schema,
-                "protocol_version": self.protocol_version,
-                "request_id": self.request_id,
-                "case_id": self.case_id,
-                "binding_hash": self.binding_hash,
-                "request_hash": self.request_hash,
-                "decision_kind": self.decision_kind.value,
-                "reason_code": self.reason_code,
-                "reason_details": self.reason_details,
-                "pre_state": self.pre_state,
-                "pre_state_hash": self.pre_state_hash,
-                "post_state": self.post_state,
-                "post_state_hash": self.post_state_hash,
-                "effects": self.effects,
-                "effect_plan_hash": self.effect_plan_hash,
-                "receipt": self.receipt,
-                "state_violations": self.state_violations,
-                "projection_warnings": self.projection_warnings,
-            }
-        )
-        assert isinstance(value, FrozenDict)
-        return value
+    def _body(self) -> dict[str, object]:
+        return {
+            "schema": self.schema,
+            "protocol_version": self.protocol_version,
+            "request_id": self.request_id,
+            "case_id": self.case_id,
+            "binding_hash": self.binding_hash,
+            "request_hash": self.request_hash,
+            "decision_kind": self.decision_kind.value,
+            "reason_code": self.reason_code,
+            "reason_details": self.reason_details,
+            "pre_state": self.pre_state,
+            "pre_state_hash": self.pre_state_hash,
+            "post_state": self.post_state,
+            "post_state_hash": self.post_state_hash,
+            "effects": self.effects,
+            "effect_plan_hash": self.effect_plan_hash,
+            "receipt": self.receipt,
+            "state_violations": self.state_violations,
+            "projection_warnings": self.projection_warnings,
+        }
 
     def as_json(self) -> FrozenDict[JsonValue]:
-        value = freeze_json(
-            {
-                "schema": self.schema,
-                "protocol_version": self.protocol_version,
-                "request_id": self.request_id,
-                "case_id": self.case_id,
-                "binding_hash": self.binding_hash,
-                "request_hash": self.request_hash,
-                "decision_kind": self.decision_kind.value,
-                "reason_code": self.reason_code,
-                "reason_details": self.reason_details,
-                "pre_state": self.pre_state,
-                "pre_state_hash": self.pre_state_hash,
-                "post_state": self.post_state,
-                "post_state_hash": self.post_state_hash,
-                "effects": self.effects,
-                "effect_plan_hash": self.effect_plan_hash,
-                "receipt": self.receipt,
-                "state_violations": self.state_violations,
-                "projection_warnings": self.projection_warnings,
-                "response_commitment": self.response_commitment,
-            }
-        )
+        value = freeze_json({**self._body(), "response_commitment": self.response_commitment})
         assert isinstance(value, FrozenDict)
         return value
 
@@ -828,7 +796,7 @@ class BoundaryFailureResponse(DeeplyImmutable):
         )
         if type(self.reason_details.get("detail")) is not str:
             raise TypeError("BoundaryFailureResponse.reason_details.detail must be a string")
-        expected = canonical_hash(BOUNDARY_RESPONSE_HASH_DOMAIN, self._body_json())
+        expected = canonical_hash(BOUNDARY_RESPONSE_HASH_DOMAIN, self._body())
         if self.response_commitment != expected:
             raise ValueError(
                 "boundary response_commitment does not match recomputed hash; "
@@ -836,28 +804,19 @@ class BoundaryFailureResponse(DeeplyImmutable):
             )
         DeeplyImmutable.__post_init__(self)
 
-    def _body_json(self) -> FrozenDict[JsonValue]:
-        value = freeze_json(
-            {
-                "schema": self.schema,
-                "protocol_version": self.protocol_version,
-                "binding_hash": self.binding_hash,
-                "input_bytes_hash": self.input_bytes_hash,
-                "decision_kind": self.decision_kind.value,
-                "reason_code": self.reason_code,
-                "reason_details": self.reason_details,
-            }
-        )
-        assert isinstance(value, FrozenDict)
-        return value
+    def _body(self) -> dict[str, object]:
+        return {
+            "schema": self.schema,
+            "protocol_version": self.protocol_version,
+            "binding_hash": self.binding_hash,
+            "input_bytes_hash": self.input_bytes_hash,
+            "decision_kind": self.decision_kind.value,
+            "reason_code": self.reason_code,
+            "reason_details": self.reason_details,
+        }
 
     def as_json(self) -> FrozenDict[JsonValue]:
-        value = freeze_json(
-            {
-                **self._body_json(),
-                "response_commitment": self.response_commitment,
-            }
-        )
+        value = freeze_json({**self._body(), "response_commitment": self.response_commitment})
         assert isinstance(value, FrozenDict)
         return value
 
@@ -894,14 +853,16 @@ def build_response(
     """
 
     details = reason_details if isinstance(reason_details, FrozenDict) else FrozenDict(reason_details)
-    body = freeze_json(
+    request_hash = request.hash()
+    commitment = canonical_hash(
+        RESPONSE_HASH_DOMAIN,
         {
             "schema": RESPONSE_SCHEMA,
             "protocol_version": ADAPTER_PROTOCOL_VERSION,
             "request_id": request.request_id,
             "case_id": request.case_id,
             "binding_hash": request.binding_hash,
-            "request_hash": request.hash(),
+            "request_hash": request_hash,
             "decision_kind": decision_kind.value,
             "reason_code": reason_code,
             "reason_details": details,
@@ -914,17 +875,15 @@ def build_response(
             "receipt": receipt,
             "state_violations": state_violations,
             "projection_warnings": projection_warnings,
-        }
+        },
     )
-    assert isinstance(body, FrozenDict)
-    commitment = canonical_hash(RESPONSE_HASH_DOMAIN, body)
     return AdapterResponse(
         schema=RESPONSE_SCHEMA,
         protocol_version=ADAPTER_PROTOCOL_VERSION,
         request_id=request.request_id,
         case_id=request.case_id,
         binding_hash=request.binding_hash,
-        request_hash=request.hash(),
+        request_hash=request_hash,
         decision_kind=decision_kind,
         reason_code=reason_code,
         reason_details=details,
@@ -978,7 +937,8 @@ def build_boundary_failure_response(
     if type(invalid) is not InvalidInput:
         raise TypeError("invalid must be an InvalidInput")
     details = invalid.as_json()
-    body = freeze_json(
+    commitment = canonical_hash(
+        BOUNDARY_RESPONSE_HASH_DOMAIN,
         {
             "schema": BOUNDARY_RESPONSE_SCHEMA,
             "protocol_version": ADAPTER_PROTOCOL_VERSION,
@@ -987,10 +947,8 @@ def build_boundary_failure_response(
             "decision_kind": AdapterDecisionKind.INVALID_INPUT.value,
             "reason_code": invalid.code.value,
             "reason_details": details,
-        }
+        },
     )
-    assert isinstance(body, FrozenDict)
-    commitment = canonical_hash(BOUNDARY_RESPONSE_HASH_DOMAIN, body)
     return BoundaryFailureResponse(
         schema=BOUNDARY_RESPONSE_SCHEMA,
         protocol_version=ADAPTER_PROTOCOL_VERSION,
@@ -1001,10 +959,3 @@ def build_boundary_failure_response(
         reason_details=details,
         response_commitment=commitment,
     )
-
-
-# ---------------------------------------------------------------------------
-# Public type aliases.
-# ---------------------------------------------------------------------------
-
-AdapterJsonValue: TypeAlias = JsonValue

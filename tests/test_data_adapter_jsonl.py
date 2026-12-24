@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from popperpad.shells.data_adapter_jsonl import (
+    MAX_REQUEST_DEPTH,
     MAX_REQUEST_BYTES,
     StrictJSONParseError,
     parse_canonical_json,
@@ -30,6 +31,7 @@ from popperpad.shells.data_adapter_jsonl import (
 )
 from popperpad.refinement.profiles.market_single_slot_v1 import load_profile, load_binding
 from popperpad.refinement.finite_state import initial_abstract_state
+from popperpad.refinement import market_adapter
 from popperpad.refinement.market_adapter import abstract_state_hash
 from popperpad.core.adapter_protocol import (
     ADAPTER_PROTOCOL_VERSION,
@@ -137,6 +139,21 @@ def test_parse_rejects_float_and_non_finite_json_with_typed_error(value: bytes) 
     with pytest.raises(StrictJSONParseError) as exc_info:
         parse_canonical_json(value)
     assert exc_info.value.code.value == "float_not_allowed"
+
+
+def test_parse_accepts_nesting_up_to_the_limit_and_ignores_brackets_in_text() -> None:
+    assert parse_canonical_json(b"[" * MAX_REQUEST_DEPTH + b"]" * MAX_REQUEST_DEPTH)
+    text = '["' + "[{" * 500 + '\\"' + "[" * 500 + '",' + ",".join(["[]"] * 100) + "]"
+    assert len(parse_canonical_json(text.encode())) == 101
+
+
+@pytest.mark.parametrize("depth", [MAX_REQUEST_DEPTH + 1, 600, 5_000, 200_000])
+@pytest.mark.parametrize(("opening", "closing"), [(b"[", b"]"), (b'{"a":', b"}")])
+def test_deeply_nested_request_is_one_typed_failure(profile, binding, depth: int, opening: bytes, closing: bytes) -> None:
+    line = (opening * depth + b"1" + closing * depth)[: 1_048_576]
+    response = json.loads(process_line(line, profile, binding))
+    assert response["reason_code"] == "non_canonical_json"
+    assert response["reason_details"]["detail"] == "nested more than 64 levels deep"
 
 
 def test_parse_accepts_canonical_json() -> None:
@@ -329,6 +346,21 @@ def test_run_jsonl_shell_processes_multiple_lines(profile, binding) -> None:
     assert len(responses) == 2
     assert responses[0]["decision_kind"] == "accept"
     assert responses[1]["decision_kind"] == "invalid_input"
+
+
+def test_run_jsonl_shell_answers_each_line_as_process_line_does_and_parses_the_profile_once(
+    profile, binding, monkeypatch
+) -> None:
+    good = _canonical_request_dict(binding_hash=binding.hash())
+    lines = [_canonical_bytes(good), b"not json", _canonical_bytes({**good, "binding_hash": "sha256:" + "0" * 64})] * 3
+    expected = b"".join(process_line(line, profile, binding) + b"\n" for line in lines)
+    parses = []
+    real_parse = market_adapter.parse_market_profile
+    monkeypatch.setattr(market_adapter, "parse_market_profile", lambda value: parses.append(1) or real_parse(value))
+    stdout = io.BytesIO()
+    run_jsonl_shell(io.BytesIO(b"\n".join(lines) + b"\n"), stdout)
+    assert stdout.getvalue() == expected
+    assert len(parses) == 1
 
 
 def test_module_entry_point_reads_stdin_and_writes_stdout() -> None:

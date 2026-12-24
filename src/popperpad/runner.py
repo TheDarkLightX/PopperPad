@@ -18,6 +18,9 @@ from .core.result import Reject
 from .core.values import FrozenDict, JsonValue, freeze_json
 from .refs import CheckStatus, ValidationError
 
+# A killed process closes its pipes at once; only a detached descendant can keep them open longer.
+_PIPE_DRAIN_SECONDS = 1.0
+
 
 @dataclass(frozen=True, slots=True)
 class RunRecipeResult:
@@ -149,14 +152,21 @@ def _check_requires_paths(plan: RecipePlan, repo_root: Path | None) -> RunRecipe
     return None
 
 
-def _resolve_exe_path(executable: str, work: Path) -> str | None:
+def _search_path(env: dict[str, str], work: Path) -> str | None:
+    """Where the child will look for a bare command name: its own PATH, with relative entries under ``work``."""
+    if os.name != "posix":
+        return None
+    return os.pathsep.join(str(work / entry) for entry in os.get_exec_path(env))
+
+
+def _resolve_exe_path(executable: str, work: Path, search_path: str | None) -> str | None:
     candidate = Path(executable)
     if candidate.is_absolute():
         return str(candidate) if candidate.exists() else None
     if "/" in executable or "\\" in executable:
         resolved = (work / executable).resolve()
         return str(resolved) if resolved.exists() else None
-    found = shutil.which(executable)
+    found = shutil.which(executable, path=search_path)
     return str(Path(found).resolve()) if found else None
 
 
@@ -167,11 +177,14 @@ def _toolchain_entry(executable_path: str) -> dict[str, JsonValue]:
         return {"path": executable_path, "error": f"{type(exc).__name__}: {exc}"}
 
 
-def _resolve_toolchain(argv: tuple[str, ...], requires: tuple[str, ...], work: Path) -> FrozenDict[JsonValue]:
+def _resolve_toolchain(
+    argv: tuple[str, ...], requires: tuple[str, ...], work: Path, env: dict[str, str]
+) -> FrozenDict[JsonValue]:
+    search_path = _search_path(env, work)
     executable_names = tuple(dict.fromkeys((argv[0], *requires)))
     entries: dict[str, JsonValue] = {}
     for executable in executable_names:
-        path = _resolve_exe_path(executable, work)
+        path = _resolve_exe_path(executable, work, search_path)
         if path:
             entries[executable] = _frozen_json_map(_toolchain_entry(path))
     return _frozen_json_map({"executables": entries})
@@ -190,6 +203,21 @@ def _kill_process_tree(process: subprocess.Popen[bytes]) -> None:
             process.kill()
         except Exception:
             pass
+
+
+def _stop_process(process: subprocess.Popen[bytes]) -> None:
+    """Kill the process tree and stop reading, even if a detached descendant still holds the pipes."""
+    _kill_process_tree(process)
+    try:
+        process.communicate(timeout=_PIPE_DRAIN_SECONDS)
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        for pipe in (process.stdin, process.stdout, process.stderr):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+        process.wait()
 
 
 def _run_process(
@@ -231,8 +259,7 @@ def _run_process(
     try:
         stdout, stderr = process.communicate(input=stdin_bytes, timeout=timeout_ms / 1000.0)
     except subprocess.TimeoutExpired:
-        _kill_process_tree(process)
-        stdout, stderr = process.communicate()
+        _stop_process(process)
         return _non_pass_result(
             CheckStatus.TIMEOUT,
             f"timeout after {timeout_ms}ms",
@@ -241,8 +268,7 @@ def _run_process(
             argv=argv,
         )
     except Exception as exc:
-        _kill_process_tree(process)
-        process.communicate()
+        _stop_process(process)
         return _non_pass_result(
             CheckStatus.ERROR,
             f"{type(exc).__name__}: {exc}",
@@ -356,11 +382,12 @@ def run_recipe(
             return _non_pass_result(CheckStatus.ERROR, f"input materialization failed: {type(exc).__name__}: {exc}")
 
         argv = tuple(sys.executable if arg == "${PYTHON}" else arg for arg in plan.argv)
-        toolchain = _resolve_toolchain(argv, plan.requires, work)
+        env = _build_env(plan, work)
+        toolchain = _resolve_toolchain(argv, plan.requires, work, env)
         execution = _run_process(
             argv=argv,
             cwd=work,
-            env=_build_env(plan, work),
+            env=env,
             stdin_bytes=stdin_bytes,
             timeout_ms=plan.timeout_ms,
             toolchain=toolchain,

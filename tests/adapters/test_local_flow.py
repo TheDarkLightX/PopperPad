@@ -61,7 +61,7 @@ def test_gather_prepare_export_publish_anchor_round_trip(tmp_path: Path) -> None
     anchor_ref = Ref(sha256_bytes(canonical_json_bytes({"anchor": 1})))
     areceipt = anchor.anchor(receipt, anchor_ref=str(anchor_ref), config={"log_path": tmp_path / "anchors.jsonl"})
     assert areceipt.bundle_root == prepared.bundle_root
-    av = anchor.verify(areceipt, config={})
+    av = anchor.verify(areceipt, config={"log_path": tmp_path / "anchors.jsonl"})
     assert av.ok
 
 

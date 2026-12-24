@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -15,6 +17,7 @@ from popperpad.adapters import (
 )
 from popperpad.adapters.bundle import (
     Bundle,
+    LoadedBundle,
     Manifest,
     build_manifest,
     bundle_root,
@@ -22,18 +25,23 @@ from popperpad.adapters.bundle import (
     unsigned_bundle_root,
 )
 from popperpad.adapters.flow import import_bundle
+from popperpad.adapters.import_receipts import _authenticate, admit_trusted_truth
 from popperpad.canonical import canonical_json_bytes, sha256_bytes
 from popperpad.core.imports import bundle_signature_message
 from popperpad.core.verifier_receipts import (
+    AuthenticatedVerifierReceiptV1,
     ReceiptSignatureAlgorithm,
     TrustedVerifierV1,
     VerifierReceiptV1,
     VerifierResult,
     VerifierStatementV1,
+    parse_verifier_receipt_object,
     verifier_receipt_object,
+    verifier_receipt_root,
     verifier_key_ref,
     verifier_statement_signing_bytes,
 )
+from popperpad.core.result import Reject
 from popperpad.pad import PopperPad
 from popperpad.refs import Ref
 
@@ -297,3 +305,119 @@ def test_import_publication_failure_has_no_partial_authority(
     assert report.status == "rejected"
     assert target.log.stats() == {"event_count": 0, "head": ""}
     assert list(target.log.iter_records()) == []
+
+
+def test_each_receipt_is_checked_against_its_own_trusted_key(tmp_path: Path) -> None:
+    others = []
+    for seed in (1, 2, 3, 4):
+        public_key = (
+            Ed25519PrivateKey.from_private_bytes(bytes([seed]) * 32)
+            .public_key()
+            .public_bytes(
+                encoding=serialization.Encoding.Raw,
+                format=serialization.PublicFormat.Raw,
+            )
+        )
+        others.append(
+            TrustedVerifierV1(
+                key_id=verifier_key_ref(
+                    algorithm=ReceiptSignatureAlgorithm.ED25519,
+                    public_key=public_key,
+                ),
+                algorithm=ReceiptSignatureAlgorithm.ED25519,
+                public_key=public_key,
+            )
+        )
+    key_ids = [value.key_id for value in others]
+    # The signer is neither the first nor the last trusted key.
+    assert min(key_ids) < _VERIFIER_KEY_ID < max(key_ids)
+
+    bundle_dir, manifest, _hypothesis_ref, _edge_ref = _export_signed(tmp_path)
+    policy = _trusted_policy(manifest)
+    for name, verifiers, status in (
+        ("among-others", [*others, _VERIFIER], "imported"),
+        ("not-listed", others, "rejected"),
+    ):
+        target = PopperPad(root=tmp_path / name)
+        target.init()
+        report = import_bundle(
+            bundle_dir,
+            target,
+            replace(
+                policy,
+                trusted_verifiers=tuple(
+                    sorted(verifiers, key=lambda value: value.key_id)
+                ),
+            ),
+        )
+        assert report.status == status
+        if status == "rejected":
+            assert "UNTRUSTED_VERIFIER" in report.checks[-1].detail
+
+
+def test_authenticated_receipt_refuses_a_root_that_is_not_its_own() -> None:
+    objects, _hypothesis_ref, _edge_ref = _truth_objects()
+    raw = next(
+        value
+        for value in map(json.loads, objects.values())
+        if value["schema"] == "popperpad/verifier-receipt/v1"
+    )
+    receipt = parse_verifier_receipt_object(raw)
+    assert isinstance(receipt, VerifierReceiptV1)
+    trusted = {_VERIFIER.key_id: _VERIFIER}
+    authenticated = _authenticate(receipt, raw["receipt_root"], trusted)
+    assert authenticated == AuthenticatedVerifierReceiptV1(
+        receipt=receipt,
+        receipt_root=verifier_receipt_root(receipt),
+    )
+    with pytest.raises(ValueError, match="receipt_root does not identify receipt"):
+        _authenticate(receipt, R("f"), trusted)
+
+
+def test_the_first_bad_receipt_in_ref_order_names_the_rejection() -> None:
+    def receipt_object(claim: str, signer_key_id: str) -> tuple[str, bytes]:
+        statement = VerifierStatementV1(
+            claim_ref=R(claim),
+            context_ref=None,
+            recipe_ref=R("2"),
+            evidence_ref=R("3"),
+            edge_ref=R("4"),
+            input_roots=(),
+            verifier_id=signer_key_id,
+            verifier_version=_VERIFIER_VERSION,
+            result=VerifierResult.SUPPORTS,
+            output_roots=(),
+            policy_hash=_RECEIPT_POLICY_HASH,
+            toolchain_hash=_TOOLCHAIN_HASH,
+        )
+        receipt = VerifierReceiptV1(
+            statement=statement,
+            signer_key_id=signer_key_id,
+            algorithm=ReceiptSignatureAlgorithm.ED25519,
+            signature=b"\x00" * 64,
+        )
+        return _object(dict(verifier_receipt_object(receipt)))
+
+    first_codes = set()
+    for claim in "0123456789":
+        codes = {}
+        objects = {}
+        for signer_key_id, code in (
+            (_VERIFIER_KEY_ID, "INVALID_VERIFIER_SIGNATURE"),
+            (R("a"), "UNTRUSTED_VERIFIER"),
+        ):
+            ref, payload = receipt_object(claim, signer_key_id)
+            objects[ref], codes[ref] = payload, code
+        bundle = Bundle(
+            bundle_id="two-bad-receipts",
+            object_refs=tuple(Ref(ref) for ref in sorted(objects)),
+            blob_refs=(),
+            entry_refs=(),
+        )
+        manifest = build_manifest(bundle, created_at=_CREATED_AT)
+        loaded = LoadedBundle(manifest=manifest, objects=objects, blobs={})  # type: ignore[arg-type]
+        result = admit_trusted_truth(loaded, _trusted_policy(manifest))
+        assert isinstance(result, Reject)
+        assert result.code == codes[min(objects)]
+        first_codes.add(result.code)
+    assert len(first_codes) == 2

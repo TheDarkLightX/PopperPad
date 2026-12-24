@@ -454,8 +454,8 @@ def load_bundle_dir(bundle_dir: Path) -> LoadedBundle:
     _verify_content_root(manifest)
     return LoadedBundle(
         manifest=manifest,
-        objects=FrozenDict(objects),
-        blobs=FrozenDict(blobs),
+        objects=objects,  # type: ignore[arg-type]
+        blobs=blobs,  # type: ignore[arg-type]
     )
 
 

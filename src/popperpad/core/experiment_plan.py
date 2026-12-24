@@ -19,6 +19,12 @@ A failing check settles nothing here, so a check is wasted in every world where 
 ``run_now`` is therefore empty unless a check passes in every world; the regret-bounded
 answers are the useful ones. Outcomes are never assumed independent or probable. Nothing is
 run or recorded.
+
+The answers do not need the chart of ``experiment_chart`` to be solved. In every world, the
+extra cost of having run a set of checks is their total cost, less, for each hypothesis a
+check settled there, the smaller of ``pending_cost`` and its cheapest check with that
+verdict. The order of the runs does not matter. ``plan_from_chart`` still solves the whole
+chart, and the tests hold both to the same answers.
 """
 
 from __future__ import annotations
@@ -85,6 +91,71 @@ def plan_experiments(request: ExperimentRequest) -> ExperimentPlan | Reject:
         return Reject("EXPERIMENT_PENDING_COST_OUT_OF_BOUNDS")
     if type(request.regret_budget) is not int or not 0 <= request.regret_budget <= 1_000:
         return Reject("EXPERIMENT_REGRET_BUDGET_OUT_OF_BOUNDS")
+    if not (type(hypotheses) is tuple and all(type(h) is str for h in hypotheses)
+            and type(checks) is tuple and all(_is_as_constructed(c) for c in checks)):
+        return plan_from_chart(request)  # Unusual parts keep the chart's own answers and errors.
+    pending = request.pending_cost
+    # Side 2h is hypothesis h's support checks and side 2h + 1 its refute checks. In any world
+    # exactly one of the two sides passes, and its first run saves this much.
+    sides = tuple(2 * hypotheses.index(c.hypothesis_ref) + (c.verdict_on_pass == "refute") for c in checks)
+    saving = [pending] * (2 * len(hypotheses))
+    for side, check in zip(sides, checks):
+        saving[side] = min(saving[side], check.cost)
+    within = _longest_commitment(checks, sides, saving, request.regret_budget)
+    ran = {sides[i] for i in within}
+    regrets = (sum(checks[i].cost for i in within),)
+    for support in range(0, len(saving), 2):  # the first hypothesis varies slowest, as in experiment_chart
+        saved = tuple(saving[side] if side in ran else 0 for side in (support, support + 1))
+        regrets = tuple(r - s for r in regrets for s in saved)
+    # A check fails in some world and then its whole cost is extra, so no step is free everywhere
+    # except stopping, and that only when no check is cheaper than leaving its hypothesis pending.
+    first = min(checks, key=lambda c: c.cost)
+    stop_now = pending <= first.cost
+    return ExperimentPlan(
+        worlds=len(regrets),
+        run_now=(),
+        tied_prefixes=2 if stop_now else 1,
+        one_plan_optimal_in_every_world=stop_now,
+        common_plan=() if stop_now else None,
+        within_budget=tuple(checks[i] for i in within),
+        within_budget_regret=regrets,
+        first_check=first,
+        first_check_regret=first.cost,
+    )
+
+
+def _is_as_constructed(check: object) -> bool:
+    """True for a check whose verdict and cost are what its constructor admits. Unpickling skips those tests."""
+
+    return (type(check) is CandidateCheck and type(check.verdict_on_pass) is str
+            and check.verdict_on_pass in ("support", "refute") and type(check.cost) is int and check.cost > 0)
+
+
+def _longest_commitment(checks, sides, saving, budget: int) -> tuple[int, ...]:
+    """The most checks whose extra cost fits the budget in every world, as positions in request order.
+
+    A set's worst world saves, for each hypothesis, the lesser saving of its two sides, and
+    nothing while one side has no run. Bit ``n - 1 - i`` stands for check ``i``, so among sets
+    of one size the greatest number is the one that comes first in request order.
+    """
+    n = len(checks)
+    worst, ran, best = [0] * (1 << n), [0] * (1 << n), 0
+    for chosen in range(1, 1 << n):
+        last = chosen & -chosen
+        i, rest = n - last.bit_length(), chosen ^ last
+        side, before = sides[i], ran[rest]
+        worst[chosen] = worst[rest] + checks[i].cost
+        ran[chosen] = before | 1 << side
+        if before >> (side ^ 1) & 1 and not before >> side & 1:  # this run completes both sides
+            worst[chosen] -= min(saving[side], saving[side ^ 1])
+        if worst[chosen] <= budget and (chosen.bit_count(), chosen) > (best.bit_count(), best):
+            best = chosen
+    return tuple(i for i in range(n) if best >> (n - 1 - i) & 1)
+
+
+def plan_from_chart(request: ExperimentRequest) -> ExperimentPlan:
+    """The plan of an admitted request, solved on the full chart of ``experiment_chart``."""
+    checks = request.checks
     chart, subsets = experiment_chart(request)
     zero = zero_regret(chart)
     within = within_budget(chart, (request.regret_budget,) * chart.worlds)

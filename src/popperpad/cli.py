@@ -31,7 +31,6 @@ from .discovery.literature import (
 from .gamification import aggregate_score_events
 from .pad import PopperPad
 from .schemas import SCHEMA_GAMIFICATION_SCORE_EVENT_V1
-from .tui import print_dashboard, run_tui
 from .validate import validate_object
 
 
@@ -498,11 +497,15 @@ def _configure_literature_import(p: argparse.ArgumentParser) -> None:
 
 
 def _cmd_dashboard(pad: PopperPad, ns: argparse.Namespace) -> int:
+    from .tui import print_dashboard  # loading the UI toolkit takes longer than most commands run
+
     print_dashboard(str(ns.pad))
     return 0
 
 
 def _cmd_tui(pad: PopperPad, ns: argparse.Namespace) -> int:
+    from .tui import run_tui
+
     run_tui(str(ns.pad))
     return 0
 

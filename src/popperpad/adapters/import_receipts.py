@@ -10,12 +10,12 @@ from ..core.verifier import verify_ed25519_signature
 from ..core.verifier_receipts import (
     AuthenticatedVerifierReceiptV1,
     ReceiptSignatureAlgorithm,
+    TrustedVerifierV1,
     TruthReceiptBinding,
     VerifierReceiptV1,
     VerifierResult,
     admit_authenticated_verifier_receipt,
     parse_verifier_receipt_object,
-    verifier_receipt_root,
     verifier_statement_signing_bytes,
 )
 from .bundle import LoadedBundle
@@ -29,7 +29,7 @@ def _reject(code: str, **details: JsonValue) -> Reject:
 
 def _loaded_objects(loaded: LoadedBundle) -> dict[str, dict[str, Any]]:
     result: dict[str, dict[str, Any]] = {}
-    for ref, payload in loaded.objects.items():
+    for ref, payload in loaded.objects.items_tuple():
         parsed = json.loads(payload)
         if type(parsed) is not dict:
             raise TypeError(f"object payload is not an exact object: {ref}")
@@ -39,11 +39,10 @@ def _loaded_objects(loaded: LoadedBundle) -> dict[str, dict[str, Any]]:
 
 def _authenticate(
     receipt: VerifierReceiptV1,
-    policy: TrustPolicy,
+    receipt_root: str,
+    trusted_verifiers: Mapping[str, TrustedVerifierV1],
 ) -> AuthenticatedVerifierReceiptV1 | Reject:
-    trusted = {
-        signer.key_id: signer for signer in policy.trusted_verifiers
-    }.get(receipt.signer_key_id)
+    trusted = trusted_verifiers.get(receipt.signer_key_id)
     if trusted is None:
         return _reject("UNTRUSTED_VERIFIER", verifier_id=receipt.signer_key_id)
     if (
@@ -63,9 +62,10 @@ def _authenticate(
             "INVALID_VERIFIER_SIGNATURE",
             verifier_id=receipt.signer_key_id,
         )
+    # Construction recomputes the root from the receipt and refuses any other.
     return AuthenticatedVerifierReceiptV1(
         receipt=receipt,
-        receipt_root=verifier_receipt_root(receipt),
+        receipt_root=receipt_root,
     )
 
 
@@ -157,6 +157,10 @@ def admit_trusted_truth(
         return ()
 
     objects = _loaded_objects(loaded)
+    trusted_verifiers = {
+        signer.key_id: signer for signer in policy.trusted_verifiers
+    }
+    trusted_verifier_ids = tuple(trusted_verifiers)
     domain_refs = set(loaded.manifest.object_refs) | set(loaded.manifest.blob_refs)
     receipts_by_binding: dict[
         tuple[str, str],
@@ -169,7 +173,11 @@ def admit_trusted_truth(
         parsed = parse_verifier_receipt_object(value)
         if isinstance(parsed, Reject):
             return parsed
-        authenticated = _authenticate(parsed, policy)
+        authenticated = _authenticate(
+            parsed,
+            value["receipt_root"],
+            trusted_verifiers,
+        )
         if isinstance(authenticated, Reject):
             return authenticated
         statement = authenticated.receipt.statement
@@ -237,9 +245,7 @@ def admit_trusted_truth(
             admitted = admit_authenticated_verifier_receipt(
                 candidate,
                 binding=binding,
-                trusted_verifier_ids=tuple(
-                    signer.key_id for signer in policy.trusted_verifiers
-                ),
+                trusted_verifier_ids=trusted_verifier_ids,
                 accepted_versions=policy.accept_verifier_versions,
                 accepted_policy_hashes=policy.accept_receipt_policy_hashes,
                 accepted_toolchain_hashes=policy.accept_toolchain_hashes,

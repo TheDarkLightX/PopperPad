@@ -1,9 +1,8 @@
-//! Write cross-check vectors for Python ports of two Zeno-ADP 0.8.0 queries:
-//! `robust_prefix::{zero_regret, within_budget}` and `common_optimum::common`.
+//! Write cross-check vectors for the Python port of Zeno-ADP 0.8.0's
+//! `robust_prefix::{zero_regret, within_budget}`.
 //! Each case records its inputs and Zeno-ADP's answers. Output is JSON on stdout.
 
 use num_bigint::BigUint;
-use zeno_adp::common_optimum::{common, Costed, ModelSet};
 use zeno_adp::robust_prefix::{state_bound, within_budget, zero_regret, Step};
 use zeno_adp::Chart;
 
@@ -56,64 +55,8 @@ fn plan_case(rng: &mut Lcg, case: usize) -> String {
     }
     let root = n - 1;
     let chart = Chart::new(cells, root).expect("valid chart");
-    let zero = zero_regret(&chart, worlds).expect("zero regret").into_inner();
     let budget: Vec<BigUint> = (0..worlds).map(|_| BigUint::from(rng.below(4))).collect();
-    let limit = usize::try_from(state_bound(&chart, &budget)).expect("small");
-    let within = within_budget(&chart, worlds, &budget, limit).expect("within").into_inner();
-    let common_plan = match &zero.common_plan {
-        Some(plan) => rules_json(plan),
-        None => "null".to_string(),
-    };
-    let completions: Vec<String> = zero.completions.iter().map(|p| rules_json(p)).collect();
-    format!(
-        "{{\"case\":{case},\"worlds\":{worlds},\"root\":{root},\"cells\":[{}],\"budget\":{},\
-         \"zero_regret\":{{\"best_credit\":{},\"count\":\"{}\",\"prefix\":{},\"common_plan\":{},\"completions\":[{}]}},\
-         \"within_budget\":{{\"best\":{},\"count\":\"{}\",\"prefix\":{},\"regret\":{}}}}}",
-        spec.join(","),
-        ints(&budget),
-        zero.best_credit(root),
-        zero.count(root),
-        rules_json(&zero.prefix),
-        common_plan,
-        completions.join(","),
-        within.best,
-        within.count,
-        rules_json(&within.prefix),
-        ints(&within.regret),
-    )
-}
-
-fn common_case(rng: &mut Lcg, case: usize) -> String {
-    let models = 1 + rng.below(4) as usize;
-    let count = 1 + rng.below(6) as usize;
-    let mut rules = Vec::new();
-    let mut spec = Vec::new();
-    for _ in 0..count {
-        let costs: Vec<i64> = (0..models).map(|_| rng.below(5) as i64 - 2).collect();
-        rules.push(Costed::rule(costs.clone(), []));
-        spec.push(ints(&costs));
-    }
-    let chart = Chart::new(vec![rules], 0).expect("valid chart");
-    let mut selections: Vec<Vec<usize>> = vec![(0..models).collect()];
-    let mask = 1 + rng.below((1u64 << models) - 1);
-    selections.push((0..models).filter(|m| mask >> m & 1 == 1).collect());
-    let mut answers = Vec::new();
-    for selection in selections {
-        let set = ModelSet::new(selection.clone(), models).expect("models");
-        let answer = common(&chart, models, &set).expect("common");
-        let answer = answer.as_ref();
-        let first = match answer.witness(&chart, &BigUint::from(0u32)).expect("witness") {
-            Some(w) => w.preorder[0].1.to_string(),
-            None => "null".to_string(),
-        };
-        answers.push(format!(
-            "{{\"models\":{},\"exists\":{},\"count\":\"{}\",\"first\":{first}}}",
-            ints(&selection),
-            answer.exists(),
-            answer.count()
-        ));
-    }
-    format!("{{\"case\":{case},\"models\":{models},\"costs\":[{}],\"answers\":[{}]}}", spec.join(","), answers.join(","))
+    solve(&chart, worlds, root, &spec, &budget, case)
 }
 
 /// Read plan charts as whitespace-separated integers: for each chart `worlds root cells`,
@@ -193,10 +136,8 @@ fn main() {
     }
     let mut rng = Lcg(0x5eed_2026_1125);
     let plans: Vec<String> = (0..120).map(|i| plan_case(&mut rng, i)).collect();
-    let commons: Vec<String> = (0..80).map(|i| common_case(&mut rng, i)).collect();
     println!(
-        "{{\"schema\":\"zeno-adp-vectors/1\",\"zeno_adp\":\"0.8.0\",\"robust_prefix\":[{}],\"common_optimum\":[{}]}}",
-        plans.join(",\n"),
-        commons.join(",\n")
+        "{{\"schema\":\"zeno-adp-vectors/1\",\"zeno_adp\":\"0.8.0\",\"robust_prefix\":[{}]}}",
+        plans.join(",\n")
     );
 }

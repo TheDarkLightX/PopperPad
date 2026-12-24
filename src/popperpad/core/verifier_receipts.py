@@ -5,7 +5,15 @@ from typing import Any, Mapping, TypeAlias
 
 from .codec import canonical_hash, canonical_json_bytes, domain_frame
 from .result import Accept, Reject
-from .values import ClosedStrEnum, DeeplyImmutable, FrozenDict, JsonValue, freeze_json, thaw_json
+from .values import (
+    SHA256_REF_RE,
+    ClosedStrEnum,
+    DeeplyImmutable,
+    FrozenDict,
+    JsonValue,
+    freeze_json,
+    thaw_json,
+)
 
 
 _STATEMENT_SCHEMA = "popperpad/verifier-statement/v1"
@@ -43,12 +51,7 @@ _RECEIPT_FIELDS = frozenset(
 
 
 def _valid_ref(value: object) -> bool:
-    if type(value) is not str or not value.startswith("sha256:"):
-        return False
-    suffix = value[7:]
-    return len(suffix) == 64 and suffix == suffix.lower() and all(
-        character in "0123456789abcdef" for character in suffix
-    )
+    return type(value) is str and bool(SHA256_REF_RE.fullmatch(value))
 
 
 def _require_ref(field_name: str, value: object) -> None:
@@ -61,6 +64,13 @@ def _require_ref_tuple(field_name: str, values: object) -> None:
         raise TypeError(f"{field_name} must be a tuple of sha256 refs")
     if values != tuple(sorted(set(values))):
         raise ValueError(f"{field_name} must be sorted and unique")
+
+
+def _owned_array(field_name: str, value: Any) -> tuple[Any, ...]:
+    """A string, object or set would also turn into a tuple, and the receipt root would still match."""
+    if type(value) not in (list, tuple):
+        raise TypeError(f"{field_name} must be an array")
+    return tuple(value)
 
 
 def _details(**values: JsonValue) -> FrozenDict[JsonValue]:
@@ -313,11 +323,11 @@ def parse_verifier_receipt_object(
             recipe_ref=statement_raw["recipe_ref"],
             evidence_ref=statement_raw["evidence_ref"],
             edge_ref=statement_raw["edge_ref"],
-            input_roots=tuple(statement_raw["input_roots"]),
+            input_roots=_owned_array("input_roots", statement_raw["input_roots"]),
             verifier_id=statement_raw["verifier_id"],
             verifier_version=statement_raw["verifier_version"],
             result=VerifierResult(statement_raw["result"]),
-            output_roots=tuple(statement_raw["output_roots"]),
+            output_roots=_owned_array("output_roots", statement_raw["output_roots"]),
             policy_hash=statement_raw["policy_hash"],
             toolchain_hash=statement_raw["toolchain_hash"],
         )

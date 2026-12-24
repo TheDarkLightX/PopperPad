@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import re
 from enum import Enum
 from typing import Any
 
-
-REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+from .core.values import SHA256_REF_RE as REF_RE
 
 
 class ValidationError(ValueError):
@@ -19,7 +17,7 @@ def require(condition: bool, message: str) -> None:
 
 
 def is_ref(value: Any) -> bool:
-    return isinstance(value, str) and bool(REF_RE.match(value))
+    return isinstance(value, str) and bool(REF_RE.fullmatch(value))
 
 
 def require_ref(value: Any, message: str) -> None:

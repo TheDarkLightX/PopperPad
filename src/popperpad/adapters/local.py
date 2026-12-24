@@ -4,8 +4,7 @@ import shutil
 from pathlib import Path
 from typing import Any, Mapping
 
-from ..canonical import sha256_bytes, stable_sha256
-from ..log import utc_now_iso
+from ..log import AppendOnlyLog, utc_now_iso
 from ..refs import is_ref, require
 from ..schemas import SCHEMA_CHAIN_ANCHOR_V1
 from .base import (
@@ -17,6 +16,7 @@ from .base import (
     StorageReceipt,
     VerificationCheck,
     VerificationReport,
+    report,
 )
 
 
@@ -63,22 +63,27 @@ class LocalStorageAdapter(StorageAdapter):
         path = Path(receipt.retrieval["value"])
         checks.append(VerificationCheck("bundle_present", "pass" if path.exists() else "fail"))
         if not path.exists():
-            return _report(receipt.bundle_root, checks, fail=True)
+            return report(receipt.bundle_root, checks)
         from .bundle import bundle_root, load_bundle_dir
 
-        loaded = load_bundle_dir(path)
+        try:
+            loaded = load_bundle_dir(path)
+        except Exception as e:
+            checks.append(VerificationCheck("bundle_load", "fail", str(e)))
+            return report(receipt.bundle_root, checks)
         root_ok = bundle_root(loaded.manifest) == receipt.bundle_root
         checks.append(VerificationCheck("manifest_root", "pass" if root_ok else "fail"))
         checks.append(VerificationCheck("object_hashes", "pass"))
-        return _report(receipt.bundle_root, checks, fail=not root_ok)
+        return report(receipt.bundle_root, checks)
 
 
 class LocalAnchorAdapter(AnchorAdapter):
     """Appends anchor commitments to a local hash-chained anchor log.
 
-    A development stand-in for a chain: it records ``anchor`` objects in a
-    JSONL file keyed by ``bundle_root`` so history is hard to rewrite locally.
-    It does not provide real finality or economic security.
+    A development stand-in for a chain: every anchor is one record of an
+    append-only log at ``config["log_path"]``, and ``tx_ref`` is that record's
+    hash. Verification reads the verifier's own log, never a path taken from the
+    receipt. It does not provide real finality or economic security.
     """
 
     adapter_id = "local-anchor-v1"
@@ -90,45 +95,52 @@ class LocalAnchorAdapter(AnchorAdapter):
 
     def anchor(self, storage_receipt: StorageReceipt, *, anchor_ref: str, config: Mapping[str, Any]) -> AnchorReceipt:
         require(is_ref(anchor_ref), "anchor_ref must be a sha256 ref")
-        log_path = Path(config.get("log_path", ".popperpad/anchors.jsonl"))
-        log_path.parent.mkdir(parents=True, exist_ok=True)
+        created_at = utc_now_iso()
         anchor_obj = {
             "schema": SCHEMA_CHAIN_ANCHOR_V1,
             "bundle_root": storage_receipt.bundle_root,
             "anchor_ref": anchor_ref,
-            "storage_receipt_ref": _receipt_ref(storage_receipt),
+            "storage_receipt_ref": storage_receipt.ref,
             "previous_anchor_refs": [],
             "publisher_ref": storage_receipt.publisher_ref,
             "purpose": "bundle_publication",
             "metadata": {},
         }
-        record_hash = stable_sha256(anchor_obj)
-        with log_path.open("a", encoding="utf-8") as f:
-            f.write(anchor_obj["schema"] + "\n")
+        record_hash = _anchor_log(config).append(
+            {"schema": "popperpad/log_record/v1", "op": "anchor", "created_at": created_at, "anchor": anchor_obj}
+        ).record_hash
         return AnchorReceipt(
             adapter=self.adapter_id,
             chain_id=str(config.get("chain_id", "local:anchor")),
             bundle_root=storage_receipt.bundle_root,
             anchor_ref=anchor_ref,
-            storage_receipt_ref=_receipt_ref(storage_receipt),
+            storage_receipt_ref=anchor_obj["storage_receipt_ref"],
             tx_ref=record_hash,
             block_ref=record_hash,
             contract_ref="",
             event_name="PopperPadBundleAnchored",
             finality={"policy": "local_append_only", "value": 1},
-            created_at=utc_now_iso(),
+            created_at=created_at,
         )
 
     def verify(self, receipt: AnchorReceipt, *, config: Mapping[str, Any]) -> VerificationReport:
-        checks = [VerificationCheck("anchor_recorded", "pass")]
-        checks.append(VerificationCheck("anchor_matches_bundle", "pass" if receipt.bundle_root else "fail"))
-        return _report(receipt.bundle_root, checks, fail=False)
+        checks: list[VerificationCheck] = []
+        log = _anchor_log(config)
+        try:
+            log.verify()
+            recorded = [r.get("anchor") for r in log.iter_raw_records() if r["record_hash"] == receipt.tx_ref]
+        except Exception as e:
+            checks.append(VerificationCheck("anchor_log_intact", "fail", str(e)))
+            return report(receipt.bundle_root, checks)
+        checks.append(VerificationCheck("anchor_log_intact", "pass"))
+        checks.append(VerificationCheck("anchor_recorded", "pass" if recorded else "fail"))
+        matches = bool(recorded) and isinstance(recorded[0], Mapping) and all(
+            recorded[0].get(name) == getattr(receipt, name)
+            for name in ("bundle_root", "anchor_ref", "storage_receipt_ref")
+        )
+        checks.append(VerificationCheck("anchor_matches_bundle", "pass" if matches else "fail"))
+        return report(receipt.bundle_root, checks)
 
 
-def _receipt_ref(receipt: StorageReceipt) -> str:
-    return stable_sha256(receipt.as_dict())
-
-
-def _report(target_ref: str, checks: list[VerificationCheck], *, fail: bool) -> VerificationReport:
-    status = "fail" if fail else "pass"
-    return VerificationReport(target_ref=target_ref, status=status, checks=checks, verified_at=utc_now_iso())
+def _anchor_log(config: Mapping[str, Any]) -> AppendOnlyLog:
+    return AppendOnlyLog(path=Path(config.get("log_path", ".popperpad/anchors.jsonl")))

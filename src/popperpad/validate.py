@@ -130,7 +130,7 @@ def _require_tags(tags: Any, message: str) -> None:
     require_list(tags, message)
     for tag in tags:
         require_str(tag, message)
-        require(bool(_TAG_RE.match(tag)), message)
+        require(bool(_TAG_RE.fullmatch(tag)), message)
 
 
 def _optional_ref(obj: Mapping[str, Any], key: str, message: str) -> None:

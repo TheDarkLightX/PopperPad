@@ -4,7 +4,15 @@ from dataclasses import dataclass
 
 from ..log import utc_now_iso
 from ..refs import is_ref, require
-from .base import AdapterCapability, AnchorAdapter, AnchorReceipt, StorageReceipt, VerificationCheck, VerificationReport
+from .base import (
+    AdapterCapability,
+    AnchorAdapter,
+    AnchorReceipt,
+    StorageReceipt,
+    VerificationCheck,
+    VerificationReport,
+    report,
+)
 
 
 @dataclass(frozen=True)
@@ -85,7 +93,9 @@ class TauNetAnchorAdapter(AnchorAdapter):
 
     Tau Net does not yet expose a stable production PopperPad API. This adapter
     records anchor receipts using the Tau policy boundary so the integration
-    surface is fixed and fail-closed; live anchoring is deferred until Tau Net
+    surface is fixed and fail-closed: the host states the checked facts in
+    ``config["policy_inputs"]``, a missing fact denies, and no anchor verifies
+    until one can be looked up. Live anchoring is deferred until Tau Net
     tooling is available. See ``docs/tau-net-adapter-spec.md`` MVP section.
     """
 
@@ -98,16 +108,16 @@ class TauNetAnchorAdapter(AnchorAdapter):
 
     def anchor(self, storage_receipt: StorageReceipt, *, anchor_ref: str, config: dict) -> AnchorReceipt:
         require(is_ref(anchor_ref), "anchor_ref must be a sha256 ref")
-        policy = evaluate_tau_policy(
-            TauPolicyInputs(bundle_root_matches=True, required_signatures_present=True)
-        )
+        facts = config.get("policy_inputs", TauPolicyInputs())
+        require(type(facts) is TauPolicyInputs, "policy_inputs must be TauPolicyInputs")
+        policy = evaluate_tau_policy(facts)
         require(policy.allow_anchor, "tau policy denies anchor")
         return AnchorReceipt(
             adapter=self.adapter_id,
             chain_id=str(config.get("chain_id", "tau-net:main")),
             bundle_root=storage_receipt.bundle_root,
             anchor_ref=anchor_ref,
-            storage_receipt_ref=storage_receipt.content_id,
+            storage_receipt_ref=storage_receipt.ref,
             tx_ref="",
             block_ref="",
             contract_ref="",
@@ -117,11 +127,5 @@ class TauNetAnchorAdapter(AnchorAdapter):
         )
 
     def verify(self, receipt: AnchorReceipt, *, config: dict) -> VerificationReport:
-        checks = [VerificationCheck("tau_anchor_recorded", "pass" if receipt.bundle_root else "fail")]
-        ok = bool(receipt.bundle_root)
-        return VerificationReport(
-            target_ref=receipt.bundle_root,
-            status="pass" if ok else "fail",
-            checks=checks,
-            verified_at=utc_now_iso(),
-        )
+        check = VerificationCheck("tau_anchor_recorded", "fail", "no Tau Net lookup is available to confirm this anchor")
+        return report(receipt.bundle_root, [check])
