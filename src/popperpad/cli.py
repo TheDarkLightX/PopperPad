@@ -120,7 +120,9 @@ def _cmd_status(pad: PopperPad, ns: argparse.Namespace) -> int:
 
 
 def _cmd_provenance(pad: PopperPad, ns: argparse.Namespace) -> int:
-    rep = pad.provenance(str(ns.hypothesis_ref), context_ref=ns.context)
+    rep = pad.provenance(
+        str(ns.hypothesis_ref), context_ref=ns.context, coalesce_receipt_reads=ns.coalesce_receipt_reads,
+    )
 
     def side(value: Any) -> dict[str, Any]:
         return {
@@ -443,6 +445,8 @@ def _configure_status(p: argparse.ArgumentParser) -> None:
 def _configure_provenance(p: argparse.ArgumentParser) -> None:
     p.add_argument("hypothesis_ref", help="Hypothesis ref (sha256:<64hex>)")
     p.add_argument("--context", default=None, help="Optional context ref (sha256:<64hex>)")
+    p.add_argument("--coalesce-receipt-reads", action="store_true",
+                   help="Read a resolved receipt once per provenance query")
 
 
 def _configure_plan_checks(p: argparse.ArgumentParser) -> None:

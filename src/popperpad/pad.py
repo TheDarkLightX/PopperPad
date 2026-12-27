@@ -241,9 +241,13 @@ class PopperPad:
     def status(self, hyp_ref: str, *, context_ref: str | None) -> StatusResult:
         return compute_status(**self._status_inputs(hyp_ref, context_ref))
 
-    def provenance(self, hyp_ref: str, *, context_ref: str | None) -> ProvenanceResult:
+    def provenance(
+        self, hyp_ref: str, *, context_ref: str | None, coalesce_receipt_reads: bool = False,
+    ) -> ProvenanceResult:
         """Every derivation of the hypothesis's status, its cuts, and the removals that change it."""
-        return compute_provenance(**self._status_inputs(hyp_ref, context_ref))
+        return compute_provenance(
+            **self._status_inputs(hyp_ref, context_ref, coalesce_receipt_reads=coalesce_receipt_reads)
+        )
 
     def plan_checks(
         self,
@@ -284,7 +288,9 @@ class PopperPad:
                                     pending_cost=pending_cost, regret_budget=regret_budget)
         return tuple(pending), plan_experiments(request)
 
-    def _status_inputs(self, hyp_ref: str, context_ref: str | None) -> dict[str, Any]:
+    def _status_inputs(
+        self, hyp_ref: str, context_ref: str | None, *, coalesce_receipt_reads: bool = False,
+    ) -> dict[str, Any]:
         hypothesis = self.get_object(hyp_ref)
         require(
             isinstance(hypothesis, Mapping) and hypothesis.get("schema") == SCHEMA_HYPOTHESIS_V1,
@@ -297,14 +303,16 @@ class PopperPad:
         edge_refs = self._index.edges_by_target(hyp_ref, object_lookup=self._edge_object)
         edges = [(ref, self._edge_object(ref)) for ref in sorted(edge_refs)]
         return {"edges": edges, "hyp_ref": hyp_ref, "context_ref": context_ref,
-                "objects": self._load_status_objects(edges), "accepted_recipe_refs": accepted_recipe_refs}
+                "objects": self._load_status_objects(edges, coalesce_receipt_reads=coalesce_receipt_reads),
+                "accepted_recipe_refs": accepted_recipe_refs}
 
     def _load_status_objects(
-        self, edges: Iterable[tuple[str, Mapping[str, Any]]]
+        self, edges: Iterable[tuple[str, Mapping[str, Any]]], *, coalesce_receipt_reads: bool = False,
     ) -> dict[str, Mapping[str, Any]]:
         """Load the immutable evidence/recipe view consumed by the pure status core."""
 
         objects: dict[str, Mapping[str, Any]] = {}
+        resolved: set[str] | None = set() if coalesce_receipt_reads else None
         for _edge_ref, edge in edges:
             evidence_refs = edge.get("evidence_refs", [])
             if not isinstance(evidence_refs, (list, tuple)) or isinstance(evidence_refs, (str, bytes)):
@@ -313,6 +321,8 @@ class PopperPad:
                 if not is_ref(raw_evidence_ref):
                     continue
                 evidence_ref = str(raw_evidence_ref)
+                if resolved is not None and evidence_ref in resolved:
+                    continue
                 try:
                     evidence = self.get_object(evidence_ref)
                 except Exception:
@@ -325,14 +335,18 @@ class PopperPad:
                 if not is_ref(recipe_ref):
                     continue
                 recipe_key = str(recipe_ref)
-                if recipe_key in objects:
-                    continue
-                try:
-                    recipe = self.get_object(recipe_key)
-                except Exception:
-                    continue
-                if isinstance(recipe, Mapping):
+                if recipe_key not in objects:
+                    try:
+                        recipe = self.get_object(recipe_key)
+                    except Exception:
+                        continue
+                    if not isinstance(recipe, Mapping):
+                        continue
                     objects[recipe_key] = recipe
+                if resolved is not None:
+                    # This receipt and its recipe are available to this query.
+                    # Keep retrying unresolved objects on subsequent references.
+                    resolved.add(evidence_ref)
         return objects
 
     def transfer_paths(

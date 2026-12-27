@@ -136,3 +136,14 @@ To regenerate the vectors, or to confirm they still match:
 ```bash
 python3 tools/zeno_adp_vectors/regenerate.py --check
 ```
+
+## Shared receipt reads
+
+When many edges cite the same receipt, pass `--coalesce-receipt-reads` to
+`popperpad provenance`. The corresponding Python keyword is
+`coalesce_receipt_reads=True`. A query reads a receipt through the content
+store and shares that observation only after its recipe is available. A later
+reference in the same query can retry an unresolved receipt or recipe, and
+the next query reads the store again. The default uses ordinary receipt
+reads. Either path uses the same provenance reducer and returns the same
+status, derivations and cuts.
