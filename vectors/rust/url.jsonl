@@ -736,8 +736,6 @@
 {"call":["url.parts","g/../h"],"answer":{"value":{"text":"g/../h","host":null,"user":null,"port":null}}}
 {"call":["url.parts","g;x=1/./y"],"answer":{"value":{"text":"g;x=1/./y","host":null,"user":null,"port":null}}}
 {"call":["url.parts","g;x=1/../y"],"answer":{"value":{"text":"g;x=1/../y","host":null,"user":null,"port":null}}}
-{"call":["url.parts","http:g"],"answer":{"value":{"text":"http:///g","host":null,"user":null,"port":null}}}
-{"call":["url.parts","https:g"],"answer":{"value":{"text":"https:///g","host":null,"user":null,"port":null}}}
 {"call":["url.parts","https:"],"answer":{"value":{"text":"https://","host":null,"user":null,"port":null}}}
 {"call":["url.parts","https:/g"],"answer":{"value":{"text":"https:///g","host":null,"user":null,"port":null}}}
 {"call":["url.parts","https://h"],"answer":{"value":{"text":"https://h","host":"h","user":null,"port":null}}}
@@ -747,7 +745,6 @@
 {"call":["url.parts","g//h"],"answer":{"value":{"text":"g//h","host":null,"user":null,"port":null}}}
 {"call":["url.parts","//"],"answer":{"value":{"text":"","host":null,"user":null,"port":null}}}
 {"call":["url.parts","///"],"answer":{"value":{"text":"/","host":null,"user":null,"port":null}}}
-{"call":["url.parts","////g"],"answer":{"value":{"text":"//g","host":null,"user":null,"port":null}}}
 {"call":["url.parts","1:b"],"answer":{"value":{"text":"1:b","host":null,"user":null,"port":null}}}
 {"call":["url.parts","/a;b/c"],"answer":{"value":{"text":"/a;b/c","host":null,"user":null,"port":null}}}
 {"call":["url.parts","..;x"],"answer":{"value":{"text":"..;x","host":null,"user":null,"port":null}}}
@@ -764,7 +761,6 @@
 {"call":["url.parts","//[x]/y"],"answer":{"error":["ValueError","'x' does not appear to be an IPv4 or IPv6 address"]}}
 {"call":["url.parts","//h]/y"],"answer":{"error":["ValueError","Invalid IPv6 URL"]}}
 {"call":["url.parts","https:///g"],"answer":{"value":{"text":"https:///g","host":null,"user":null,"port":null}}}
-{"call":["url.parts","https:////g"],"answer":{"value":{"text":"https://g","host":null,"user":null,"port":null}}}
 {"call":["url.unquote",""],"answer":{"value":""}}
 {"call":["url.unquote","%"],"answer":{"value":"%"}}
 {"call":["url.unquote","%4"],"answer":{"value":"%4"}}

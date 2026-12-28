@@ -246,9 +246,11 @@ def _receipts() -> Iterator[bytes]:
     yield from (json.dumps({**RECEIPT, **more}).encode() for more in ({"extra": 1}, {"bundle_root": "sha256:x"}, {"retrieval": {"x": 1.5}}, {"retrieval": {"x": [2**70]}}, {"content_id": "a b&c=é/\n?"}))
 
 
+# No good address in brackets: what a computer says about one that nobody answers at depends on whether it has IPv6.
+# `rust/popperpad/tests/network.rs` tries one.
 APIS = (
     "", "HOST", "127.0.0.1:5001", "ftp://HOST", "http://", "http:///", "http://h:port", "http://h:65536", "http://h:-1", "http://HOST/api", "http://HOST/", "HTTP://HOST", "http://HOST?x=1", "http://HOST?", "http://HOST#x", "http://HOST#", "http://user@HOST",
-    "http://@HOST", "http://:p@HOST", "http://user:p@HOST", "http://127.0.0.1:1", "http://[::1]:1", "http://[::1", "http://[x]", "http://[127.0.0.1]:1", " http://HOST", "http://a b:1", "http://a\x7fb:1", "http://HOST:", "http://127.0.0.1:٣", "http:HOST", "http://HOST;x", "http://localhost:1",
+    "http://@HOST", "http://:p@HOST", "http://user:p@HOST", "http://127.0.0.1:1", "http://[::1", "http://[x]", "http://[127.0.0.1]:1", " http://HOST", "http://a b:1", "http://a\x7fb:1", "http://HOST:", "http://127.0.0.1:٣", "http:HOST", "http://HOST;x", "http://localhost:1",
 )  # fmt: skip
 
 

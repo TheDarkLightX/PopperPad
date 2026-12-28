@@ -202,6 +202,20 @@ fn node_error(first: &str, again: &'static str) -> String {
     error.message
 }
 
+/// What a computer says when nobody answers there depends on whether it has IPv6, so no recorded answer can cover this.
+#[test]
+fn a_node_may_have_an_ipv6_address() {
+    let client = KuboClient::new("http://[::1]:1", &BigInt::from(5)).expect("a client");
+    let error = client.pin("cid").expect_err("nobody is there").message;
+    let words = [
+        "Connection refused",
+        "Address family not supported",
+        "Cannot assign requested address",
+        "Can't assign requested address",
+    ];
+    assert!(words.iter().any(|words| error.contains(words)), "{error}");
+}
+
 /// Every byte starts the time for silence again, so only the time for all of it ends this.
 #[test]
 fn a_node_that_never_finishes_is_left() {

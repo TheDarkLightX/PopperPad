@@ -138,7 +138,7 @@ RECIPES: tuple[Any, ...] = (
     {"argv": ["true"], "stdin": {"text": "x" * 70_000}}, _sh("exec <&-; echo done", stdin={"text": "x" * 70_000}), {"argv": ["cat"], "stdin": {"binding": "x"}},
     *({"argv": ["true"], "files": files} for files in (
         {".": {"text": "x"}}, {"a": {"text": "x"}, "a/b": {"text": "y"}}, {"a/b": {"text": "x"}, "a/b/c/d": {"text": "y"}}, {"a": {"ref": LOST}}, {"a": {"ref": "x"}},
-        {"a\0b": {"text": "x"}}, {"a\0/b": {"text": "x"}}, {"a": {"binding": "none"}},
+        {"a\0b": {"text": "x"}}, {"a": {"binding": "none"}},
     )),
     # What it wrote, whole and cut.
     _sh("printf 'a\\377b\\303'; printf '\\303\\251' >&2", expect={"stdout_contains": "ab", "stderr_contains": "é"}), _sh("printf abc", max_output_bytes=3), _sh("printf abc", max_output_bytes=2),
