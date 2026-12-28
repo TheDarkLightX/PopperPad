@@ -23,7 +23,7 @@ const MOST_POSITIONS: u64 = 16;
 /// Groups of settings times rows. A check looks at each once, in well under a tenth of a second, and a search keeps six
 /// bytes for each combination of a group, of which there are at most as many as rows.
 const MOST_LOOKS: u64 = 10_000_000;
-/// Positions in one answer. Written with commas they stay below the size of an answer.
+/// Positions in one answer. The size of an answer is checked as well, see [`Cell::new`].
 const MOST_PLACES: u64 = 120_000;
 /// The settings of a game travel in one short line.
 const MOST_CELLS: usize = 256;
@@ -57,6 +57,11 @@ impl Cell {
         if beat > MOST_LOOKS / groups(settings, strength) || beat * settings > MOST_PLACES {
             return bad("this list would be too long to check quickly");
         }
+        // Each row is written with brackets, and a position may take two digits and a comma.
+        let digits = if positions > 10 { 3 } else { 2 };
+        if beat * (settings * digits + 2) + 2 > crate::MAX_ANSWER as u64 {
+            return bad("a list this long could not be sent");
+        }
         Ok(Self {
             strength: strength as usize,
             settings: settings as usize,
@@ -88,7 +93,7 @@ fn one(params: &Json) -> Result<Cell> {
 
 fn cells(params: &Json) -> Result<Vec<Cell>> {
     let fields = Fields::of(params, &["cells"], "library of test lists")?;
-    items(fields.at("cells"), 1..=MOST_CELLS)?
+    let cells = items(fields.at("cells"), 1..=MOST_CELLS)?
         .iter()
         .map(|cell| {
             let row = items(cell, 4..=4)?;
@@ -98,7 +103,21 @@ fn cells(params: &Json) -> Result<Vec<Cell>> {
             }
             Cell::new(numbers)
         })
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    // A list for more settings, or for more of them meeting, with no more tests, answers a smaller cell as well: drop
+    // columns. Such a cell, or the same one twice, would pay twice for one list.
+    for (i, a) in cells.iter().enumerate() {
+        let implied = |b: &Cell| {
+            b.positions == a.positions
+                && b.strength >= a.strength
+                && b.settings >= a.settings
+                && b.beat <= a.beat
+        };
+        if cells.iter().enumerate().any(|(j, b)| j != i && implied(b)) {
+            return bad("one cell of this library follows from another one");
+        }
+    }
+    Ok(cells)
 }
 
 fn cell(params: &Json, shard: Option<u64>) -> Result<Cell> {
@@ -970,6 +989,15 @@ mod tests {
             .check(&library, Some(2), &Json::Array(vec![]), None)
             .is_err());
         assert!(Covering.cut(&library).is_err());
+        // A cell that a wider one answers, or a repeated one, is refused.
+        for cells in [
+            vec![vec![2_u64, 5, 3, 13], vec![2, 6, 3, 13]],
+            vec![vec![2, 5, 3, 13], vec![2, 5, 3, 13]],
+            vec![vec![2, 5, 2, 8], vec![3, 5, 2, 8]],
+        ] {
+            assert!(Library.admit(&object! {"cells" => cells}).is_err());
+        }
+        assert!(Covering.admit(&params(4, 4, 13, 28_561)).is_err());
     }
 
     #[test]

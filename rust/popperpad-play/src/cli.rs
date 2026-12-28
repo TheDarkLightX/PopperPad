@@ -9,7 +9,7 @@ use crate::node::{Node, Pace};
 use crate::people;
 use crate::say::{Desk, Refuse};
 use clap::{Args, Subcommand};
-use popperpad_commons::name::Ref;
+use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::{object, Error, Json, Result};
 use popperpad_core::json::{dumps, Layout};
 use popperpad_kernels::templates;
@@ -30,7 +30,10 @@ pub struct Home {
 impl Home {
     fn path(&self) -> Result<PathBuf> {
         let usual = || std::env::home_dir().map(|home| home.join(".popperpad").join("commons"));
-        self.home.clone().or_else(usual).ok_or_else(|| Error::value("no home folder: give one with --home"))
+        self.home
+            .clone()
+            .or_else(usual)
+            .ok_or_else(|| Error::value("no home folder: give one with --home"))
     }
 }
 
@@ -116,6 +119,9 @@ pub enum Commons {
         view: View1,
         /// Name of a ready-made problem, or a file with the body of a game
         what: Option<String>,
+        /// Key of somebody who keeps time, three times for three people. People you know if left out
+        #[arg(long = "witness", value_name = "KEY")]
+        witnesses: Vec<String>,
     },
     /// A sheet of what a game owes, for settling outside PopperPad
     Payouts {
@@ -178,14 +184,21 @@ fn line(out: Out<'_>, text: &str) -> Result<()> {
 /// Runs until the terminal is closed or interrupted.
 pub fn play(options: &Play, out: Out<'_>) -> Result<()> {
     let home = options.home.path()?;
-    let home = if options.demo { home.join("practice") } else { home };
+    let home = if options.demo {
+        home.join("practice")
+    } else {
+        home
+    };
     if let Some(url) = crate::app::find_running(&home) {
         return line(out, &format!("PopperPad is already open: {url}"));
     }
     let (pond, node);
     let engine: Arc<Engine> = if options.demo {
         pond = Pond::open(&home)?;
-        line(out, "A practice pond with made-up birds. Nothing leaves this computer.")?;
+        line(
+            out,
+            "A practice pond with made-up birds. Nothing leaves this computer.",
+        )?;
         pond.mine.engine.clone()
     } else {
         node = Node::start(&home, Pace::real(), None)?;
@@ -193,16 +206,25 @@ pub fn play(options: &Play, out: Out<'_>) -> Result<()> {
     };
     let desk = Arc::new(LocalDesk::new(engine, options.demo));
     if let Err(error) = desk.resume_meeting() {
-        line(out, &format!("The meeting place could not be opened: {error}"))?;
+        line(
+            out,
+            &format!("The meeting place could not be opened: {error}"),
+        )?;
     }
     let app = App::start(desk, &home, options.port)?;
     if options.no_browser {
-        line(out, &format!("Open {} and type this code: {}", app.url(), app.code()))?;
+        line(
+            out,
+            &format!("Open {} and type this code: {}", app.url(), app.code()),
+        )?;
     } else {
         open_page(&app, &home)?;
         line(out, &format!("PopperPad is open at {}", app.url()))?;
     }
-    line(out, "Press Ctrl+C to stop. Closing the page stops the helper.")?;
+    line(
+        out,
+        "Press Ctrl+C to stop. Closing the page stops the helper.",
+    )?;
     app.wait();
     Ok(())
 }
@@ -263,13 +285,22 @@ pub fn commons(command: &Commons, out: Out<'_>) -> Result<()> {
             let view = read(engine, &Ref::parse(game)?)?;
             Ok(verdict(engine, &view))
         }),
-        Commons::Host { view, what: None } => view.show(out, |_| {
+        Commons::Host { view, what: None, .. } => view.show(out, |_| {
             let rows = templates::all().into_iter().map(|item| object! {"name" => item.name, "title" => item.title});
             Ok(object! {"templates" => rows.collect::<Vec<_>>()})
         }),
-        Commons::Host { view, what: Some(what) } => view.act(out, |engine| {
+        Commons::Host { view, what: Some(what), witnesses } => view.act(out, |engine| {
             let body = match templates::all().into_iter().find(|template| template.name == what) {
-                Some(template) => template.body(engine.now(), &[])?,
+                Some(template) => {
+                    let named = match witnesses.is_empty() {
+                        true => LocalDesk::new(engine.clone(), false).witnesses()?,
+                        false => witnesses.iter().map(|key| Key::parse(key)).collect::<Result<_>>()?,
+                    };
+                    template.body(engine.now(), &named).map_err(|error| match named.is_empty() {
+                        true => Error::value(format!("{}. Invite a friend, or name somebody with --witness", error.message)),
+                        false => error,
+                    })?
+                }
                 None => {
                     let raw = std::fs::read(what).map_err(|error| io(&error))?;
                     popperpad_core::json::loads_utf8(&raw)?
@@ -325,10 +356,18 @@ fn help_out(engine: &Engine, out: Out<'_>) -> Result<()> {
         line(out, sentence)?;
     }
     if let Some(missing) = look.cannot {
-        let hint = if missing.unwatched_helps() { " Add --gently to help anyway." } else { "" };
+        let hint = if missing.unwatched_helps() {
+            " Add --gently to help anyway."
+        } else {
+            ""
+        };
         line(out, &format!("{}{hint}", missing.say()))?;
     }
-    if !engine.followed().iter().any(|known| engine.joined(&known.terms.id)) {
+    if !engine
+        .followed()
+        .iter()
+        .any(|known| engine.joined(&known.terms.id))
+    {
         line(out, "You have not joined a problem yet. See `popperpad commons games` and `popperpad commons join`.")?;
     }
     line(out, "Press Ctrl+C to stop.")?;
@@ -340,7 +379,12 @@ fn help_out(engine: &Engine, out: Out<'_>) -> Result<()> {
         for part in look.state.why.as_deref().into_iter().chain(jobs) {
             now = format!("{now}. {part}");
         }
-        let news = engine.events.latest(1).first().map(|event| event.text.clone()).unwrap_or_default();
+        let news = engine
+            .events
+            .latest(1)
+            .first()
+            .map(|event| event.text.clone())
+            .unwrap_or_default();
         let now = format!("{now}\n{news}");
         if now != last {
             line(out, now.trim_end())?;
@@ -353,8 +397,15 @@ fn help_out(engine: &Engine, out: Out<'_>) -> Result<()> {
 
 /// A text for a cell of comma-separated values. A leading sign could make a spreadsheet run it as a formula.
 fn quoted(text: &str) -> String {
-    let guard = if text.starts_with(['=', '+', '-', '@']) { "'" } else { "" };
-    format!("\"{guard}{}\"", text.replace('"', "\"\"").replace('\n', " "))
+    let guard = if text.starts_with(['=', '+', '-', '@']) {
+        "'"
+    } else {
+        ""
+    };
+    format!(
+        "\"{guard}{}\"",
+        text.replace('"', "\"\"").replace('\n', " ")
+    )
 }
 
 fn plain(refuse: Refuse) -> Error {
@@ -365,12 +416,19 @@ fn plain(refuse: Refuse) -> Error {
 fn read(engine: &Engine, id: &Ref) -> Result<Arc<View>> {
     engine.follow(id)?;
     engine.tick()?;
-    engine.game(id).and_then(|known| known.view.clone()).ok_or_else(|| Error::value("this game can't be read yet"))
+    engine
+        .game(id)
+        .and_then(|known| known.view.clone())
+        .ok_or_else(|| Error::value("this game can't be read yet"))
 }
 
 fn verdict(engine: &Engine, view: &View) -> Json {
     let name = |who| people::name(&engine.store, who);
-    let owed = view.game.owed.iter().map(|(who, amount)| object! {"who" => *who, "name" => name(who), "amount" => *amount});
+    let owed = view
+        .game
+        .owed
+        .iter()
+        .map(|(who, amount)| object! {"who" => *who, "name" => name(who), "amount" => *amount});
     let faults = view.game.faults.iter().map(|fault| {
         object! {
             "who" => fault.who, "name" => name(&fault.who), "what" => broke(fault.what), "round" => fault.round,
@@ -388,7 +446,11 @@ fn verdict(engine: &Engine, view: &View) -> Json {
 /// What a host pays outside PopperPad, with the lines that prove each amount.
 fn payouts(engine: &Engine, view: &View) -> Json {
     let settles: Vec<Ref> = view.facts.host.values().map(|said| said.mark.id).collect();
-    let paid = view.game.owed.iter().map(|(who, amount)| object! {"to" => *who, "amount" => *amount});
+    let paid = view
+        .game
+        .owed
+        .iter()
+        .map(|(who, amount)| object! {"to" => *who, "amount" => *amount});
     let body = object! {
         "schema" => "popperpad/commons/payouts/1", "game" => view.facts.terms.id, "host" => view.facts.terms.host,
         "unit" => view.facts.terms.unit.as_str(), "paid" => paid.collect::<Vec<_>>(), "pages" => settles,
@@ -409,7 +471,10 @@ impl View1 {
         engine.crew.page(false);
         let began = Instant::now();
         engine.tick()?;
-        debug_assert!(began.elapsed() < ONE_LOOK, "reading what is on the disk is quick");
+        debug_assert!(
+            began.elapsed() < ONE_LOOK,
+            "reading what is on the disk is quick"
+        );
         Ok(engine)
     }
 
@@ -417,7 +482,9 @@ impl View1 {
     fn act(&self, out: Out<'_>, make: impl FnOnce(&Arc<Engine>) -> Result<Json>) -> Result<()> {
         let engine = self.engine()?;
         if !engine.acts() {
-            return Err(Error::value("PopperPad is open with this folder. Do it on its page, or close it first"));
+            return Err(Error::value(
+                "PopperPad is open with this folder. Do it on its page, or close it first",
+            ));
         }
         show(out, &make(&engine)?, self.json)
     }
@@ -427,19 +494,43 @@ impl View1 {
     }
 
     fn games(&self, out: Out<'_>) -> Result<()> {
-        let list = LocalDesk::new(self.engine()?, false).get("/api/games", &[]).map_err(plain)?;
+        let list = LocalDesk::new(self.engine()?, false)
+            .get("/api/games", &[])
+            .map_err(plain)?;
         if self.json {
             return show(out, &list, true);
         }
-        let games = list.get("games").and_then(Json::as_array).unwrap_or_default();
+        let games = list
+            .get("games")
+            .and_then(Json::as_array)
+            .unwrap_or_default();
         if games.is_empty() {
-            return line(out, "No problems yet. Connect to a relay, accept an invitation, or post one yourself.");
+            return line(
+                out,
+                "No problems yet. Connect to a relay, accept an invitation, or post one yourself.",
+            );
         }
         for game in games {
             let text = |name: &str| game.get(name).map_or_else(String::new, scalar);
-            let host = game.get("host").and_then(|host| host.get("name")).map_or_else(String::new, scalar);
-            let mine = if game.get("joined") == Some(&Json::Bool(true)) { ", joined" } else { "" };
-            line(out, &format!("{}\n  {}, {}{mine}. From {host}. {}.", text("title"), text("play"), text("state"), text("pay_text")))?;
+            let host = game
+                .get("host")
+                .and_then(|host| host.get("name"))
+                .map_or_else(String::new, scalar);
+            let mine = if game.get("joined") == Some(&Json::Bool(true)) {
+                ", joined"
+            } else {
+                ""
+            };
+            line(
+                out,
+                &format!(
+                    "{}\n  {}, {}{mine}. From {host}. {}.",
+                    text("title"),
+                    text("play"),
+                    text("state"),
+                    text("pay_text")
+                ),
+            )?;
             line(out, &format!("  {}", text("ref")))?;
         }
         Ok(())
@@ -494,7 +585,10 @@ fn scalar(value: &Json) -> String {
         Json::Null => "none".into(),
         Json::Bool(yes) => if *yes { "yes" } else { "no" }.into(),
         Json::Int(number) => value.as_u64().map_or_else(|| number.to_string(), grouped),
-        Json::Str(words) => words.chars().map(|c| if c.is_control() { ' ' } else { c }).collect(),
+        Json::Str(words) => words
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect(),
         Json::Array(_) | Json::Object(_) => "none".into(),
         Json::Float(number) => number.to_string(),
     }

@@ -392,7 +392,7 @@ def _random_command(rng: random.Random) -> list[Any]:
 
 def _random_option(rng: random.Random, option: str, values: tuple[str, ...] | None) -> list[str]:
     if rng.random() < 0.05:
-        option = option[: rng.randrange(2, len(option) + 1)]
+        option = option[: rng.randrange(3, len(option) + 1)]
     if values is None:
         return [option]
     return [f"{option}={rng.choice(values)}"] if rng.random() < 0.1 else [option, rng.choice(values)]

@@ -39,10 +39,11 @@ impl LocalDesk {
         let at = settled.map(|round| popperpad_commons::rounds::window(terms, round.n).due).max()?;
         let checks = view.game.history.earned.len();
         let (state, rests_on) = match terms.play {
+            // Whether a finished search proves more than its own cases is for its text to say, so the stamp does not.
             Play::Sweep => {
                 let done = view.game.history.low + view.game.history.done.len() as u64;
                 let whole = done == terms.count;
-                let state = if view.game.halted { "not settled" } else if whole { "proved" } else { "stands so far" };
+                let state = if view.game.halted { "not settled" } else if whole { "all checked" } else { "stands so far" };
                 (state, format!("{} of {} patches checked", grouped(done), grouped(terms.count)))
             }
             Play::Duel => match best_answer(view).filter(|(_, score, _)| *score > 0) {

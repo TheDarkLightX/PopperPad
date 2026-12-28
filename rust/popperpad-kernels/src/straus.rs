@@ -183,7 +183,8 @@ impl Family for Straus {
     fn about(&self) -> &'static str {
         "In 1948 Paul Erdős and Ernst Straus guessed that 4 divided by any whole number above 1 is three unit fractions \
          added together. It is still open, and has been checked by others up to 10^18. Below that this is practice. Above \
-         it, each checked number is new, but no pile of checked numbers can prove the guess. One without an answer would \
+         it, most numbers still follow from smaller ones or from known formulas, and about one in ten of the hard ones is \
+         a prime that nobody has checked. No pile of checked numbers can prove the guess. One without an answer would \
          break it."
     }
 
@@ -320,7 +321,7 @@ impl Family for Straus {
                 "Which numbers",
                 &[
                     ("all", "Every number"),
-                    ("hard", "Only those without a known formula"),
+                    ("hard", "Only those that Mordell's formulas leave"),
                 ],
             ),
         ])

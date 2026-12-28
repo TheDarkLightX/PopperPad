@@ -168,10 +168,16 @@ const NIST_ROWS: [Record; 6] = rows!(
 );
 
 /// Charles Colbourn's tables of the shortest lists known, as they stood in November 2024, kept by Ulrike Grömping.
-const COLBOURN_1: [Record; 3] = rows!("covering-array", "tests", COLBOURN_23, [
-    ("2 of 10 settings with 3 positions", best(14)), ("2 of 20 settings with 3 positions", best(15)),
-    ("2 of 29 settings with 3 positions", best(17)),
-]);
+const COLBOURN_1: [Record; 3] = rows!(
+    "covering-array",
+    "tests",
+    COLBOURN_23,
+    [
+        ("2 of 10 settings with 3 positions", best(14)),
+        ("2 of 20 settings with 3 positions", best(15)),
+        ("2 of 29 settings with 3 positions", best(17)),
+    ]
+);
 const COLBOURN_2: [Record; 3] = rows!(
     "covering-array",
     "tests",

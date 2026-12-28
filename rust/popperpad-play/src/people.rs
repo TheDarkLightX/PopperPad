@@ -6,22 +6,83 @@ use popperpad_commons::{object, Json};
 use popperpad_net::{identity, Store};
 
 const MANNERS: [&str; 32] = [
-    "Amber", "Brisk", "Calm", "Careful", "Clever", "Cosy", "Curious", "Dappled", "Early", "Eager", "Gentle", "Golden",
-    "Hasty", "Humble", "Jolly", "Keen", "Kindly", "Late", "Lively", "Lucky", "Merry", "Misty", "Nimble", "Patient",
-    "Plucky", "Quiet", "Rosy", "Silver", "Steady", "Sunny", "Wandering", "Witty",
+    "Amber",
+    "Brisk",
+    "Calm",
+    "Careful",
+    "Clever",
+    "Cosy",
+    "Curious",
+    "Dappled",
+    "Early",
+    "Eager",
+    "Gentle",
+    "Golden",
+    "Hasty",
+    "Humble",
+    "Jolly",
+    "Keen",
+    "Kindly",
+    "Late",
+    "Lively",
+    "Lucky",
+    "Merry",
+    "Misty",
+    "Nimble",
+    "Patient",
+    "Plucky",
+    "Quiet",
+    "Rosy",
+    "Silver",
+    "Steady",
+    "Sunny",
+    "Wandering",
+    "Witty",
 ];
 /// Each bird belongs to one of the eight outlines that the page can draw.
 const BIRDS: [(&str, u8); 32] = [
-    ("Heron", 0), ("Teal", 1), ("Grebe", 2), ("Kingfisher", 3), ("Owl", 4), ("Curlew", 5), ("Tern", 6), ("Wren", 7),
-    ("Egret", 0), ("Mallard", 1), ("Coot", 2), ("Bee-eater", 3), ("Kestrel", 4), ("Snipe", 5), ("Gull", 6), ("Robin", 7),
-    ("Stork", 0), ("Goose", 1), ("Diver", 2), ("Dipper", 3), ("Falcon", 4), ("Godwit", 5), ("Swift", 6), ("Finch", 7),
-    ("Crane", 0), ("Eider", 1), ("Moorhen", 2), ("Roller", 3), ("Buzzard", 4), ("Avocet", 5), ("Swallow", 6), ("Dunnock", 7),
+    ("Heron", 0),
+    ("Teal", 1),
+    ("Grebe", 2),
+    ("Kingfisher", 3),
+    ("Owl", 4),
+    ("Curlew", 5),
+    ("Tern", 6),
+    ("Wren", 7),
+    ("Egret", 0),
+    ("Mallard", 1),
+    ("Coot", 2),
+    ("Bee-eater", 3),
+    ("Kestrel", 4),
+    ("Snipe", 5),
+    ("Gull", 6),
+    ("Robin", 7),
+    ("Stork", 0),
+    ("Goose", 1),
+    ("Diver", 2),
+    ("Dipper", 3),
+    ("Falcon", 4),
+    ("Godwit", 5),
+    ("Swift", 6),
+    ("Finch", 7),
+    ("Crane", 0),
+    ("Eider", 1),
+    ("Moorhen", 2),
+    ("Roller", 3),
+    ("Buzzard", 4),
+    ("Avocet", 5),
+    ("Swallow", 6),
+    ("Dunnock", 7),
 ];
 
 #[must_use]
 pub fn made_up_name(key: &Key) -> String {
     let [manner, bird, ..] = key.0;
-    format!("{} {}", MANNERS[usize::from(manner) % 32], BIRDS[usize::from(bird) % 32].0)
+    format!(
+        "{} {}",
+        MANNERS[usize::from(manner) % 32],
+        BIRDS[usize::from(bird) % 32].0
+    )
 }
 
 #[must_use]

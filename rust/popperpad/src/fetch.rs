@@ -137,6 +137,8 @@ fn ask(url: &str, page: &Page, variable: Variable, limits: Limits) -> Result<Res
 
 /// The server in a text like `host:port`, as Python's `http.client` reads it.
 fn server(host_and_port: &str, is_https: bool) -> Result<Server> {
+    // All of the text goes into a header, and a number for a port may have space around it.
+    check_host(host_and_port)?;
     let usual = if is_https { 443 } else { 80 };
     let bracket = host_and_port.rfind(']');
     let colon = host_and_port.rfind(':').filter(|at| Some(*at) > bracket);
@@ -160,7 +162,6 @@ fn server(host_and_port: &str, is_https: bool) -> Result<Server> {
         .strip_prefix('[')
         .and_then(|host| host.strip_suffix(']'));
     let host = inner.unwrap_or(host).to_owned();
-    check_host(&host)?;
     Ok(Server {
         is_https,
         host,

@@ -302,7 +302,7 @@ impl Scene {
             item(
                 "vdw",
                 "Any 9 beads in 2 colours have three of one colour evenly spaced.",
-                "proved",
+                "all checked",
                 CURLEW,
                 7,
                 "all 512 ways checked",
@@ -320,7 +320,7 @@ impl Scene {
             item(
                 "squares",
                 "4,225 can be written as two squares in at least four ways.",
-                "proved",
+                "all checked",
                 SAM,
                 3,
                 "16² + 63², 25² + 60², 33² + 56², 39² + 52²",
@@ -347,7 +347,7 @@ impl Scene {
             item(
                 "sum65",
                 "13 is the smallest number above 10 that is two different squares added together.",
-                "proved",
+                "all checked",
                 HERON,
                 1,
                 "11 and 12 don't work, and 13 is 4 + 9",

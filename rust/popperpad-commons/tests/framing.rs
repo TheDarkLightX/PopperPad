@@ -245,6 +245,31 @@ fn a_witness_who_tells_two_stories() {
     assert_eq!((got.owed, got.faults), (want.owed, want.faults));
 }
 
+/// The honest first witness is slow. Without it one stamp proves nothing against the host. The dishonest third witness
+/// hides from the host that it confirmed the same line, and tells the others later.
+#[test]
+fn a_hidden_story_of_a_witness_proves_nothing() {
+    let mut world = World::new();
+    let game = world.open("host", &three(sweep()));
+    let (entry, _) = eve_answers(&mut world, &game);
+    world.stamp(&game, &["wit", "wit3"]);
+    let slow = world.person("wit").feed.pop().unwrap();
+    let hidden = world.person("wit3").feed.pop().unwrap();
+    world.person("eve").feed.pop();
+    let nothing = object! {"game" => game.id, "seen" => Vec::<Ref>::new()};
+    world.say("wit3", "stamp", nothing);
+    world.now = window(&game, 0).due;
+    world.check_in(&game, &["wit2", "wit3"]);
+    assert!(settles(&mut world, &game, 0));
+    let before = world.read(&game);
+    world.person("wit").feed.push(slow);
+    world.person("eve").feed.push(entry);
+    let lines = world.lines().chain([&hidden]);
+    let after = replay(&gather(game.clone(), lines, &world.split), &world);
+    assert_eq!((broke(&after), after.halted), (vec![Broke::Unheard], false));
+    assert_eq!(before.owed, after.owed);
+}
+
 /// Whatever a reader lacks, it never blames anybody, and what it accepts is what everybody accepts.
 #[test]
 fn a_reader_who_lacks_lines_blames_nobody() {

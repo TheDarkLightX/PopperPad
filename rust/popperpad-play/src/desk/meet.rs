@@ -21,8 +21,12 @@ impl LocalDesk {
                 "fails" => peer.fails,
             }
         });
-        let here = lock(&self.relay).as_ref().and_then(|relay| here(relay.address().port()));
-        Ok(object! {"here" => here.map(|address| address.to_string()), "relays" => rows.collect::<Vec<_>>()})
+        let here = lock(&self.relay)
+            .as_ref()
+            .and_then(|relay| here(relay.address().port()));
+        Ok(
+            object! {"here" => here.map(|address| address.to_string()), "relays" => rows.collect::<Vec<_>>()},
+        )
     }
 
     /// Add the address of a relay, or take one off the list.
@@ -30,16 +34,27 @@ impl LocalDesk {
         let store = &self.engine.store;
         if body.get("drop").is_some() {
             store.drop_peer(&text_of(body, "drop")?)?;
-            return Ok(object! {"ok" => true, "say" => "Taken off the list.", "meeting" => self.meeting()?});
+            return Ok(
+                object! {"ok" => true, "say" => "Taken off the list.", "meeting" => self.meeting()?},
+            );
         }
         let text = text_of(body, "address")?;
-        let text = if text.contains("://") { text } else { format!("http://{text}") };
+        let text = if text.contains("://") {
+            text
+        } else {
+            format!("http://{text}")
+        };
         let address: Address = text.parse().map_err(|_| {
-            Refuse::new("address", "That doesn't look like an address. It should be like lake.example:4747.")
+            Refuse::new(
+                "address",
+                "That doesn't look like an address. It should be like lake.example:4747.",
+            )
         })?;
         store.add_peer(&address.to_string(), "hand", self.engine.now())?;
         self.engine.hurry();
-        Ok(object! {"ok" => true, "say" => "Saved. This computer now meets others there.", "meeting" => self.meeting()?})
+        Ok(
+            object! {"ok" => true, "say" => "Saved. This computer now meets others there.", "meeting" => self.meeting()?},
+        )
     }
 
     /// Make this computer a meeting place, or stop.
@@ -49,10 +64,15 @@ impl LocalDesk {
             drop(lock(&self.relay).take());
             // Links made from now on must not lead here.
             sync::announce(&self.engine.store, None, self.engine.now())?;
-            return Ok(object! {"ok" => true, "say" => "Closed. Others can't meet here any more.", "meeting" => self.meeting()?});
+            return Ok(
+                object! {"ok" => true, "say" => "Closed. Others can't meet here any more.", "meeting" => self.meeting()?},
+            );
         }
         if self.practice {
-            return Err(Refuse::new("practice", "This is a practice pond. Start PopperPad without --demo to meet real people."));
+            return Err(Refuse::new(
+                "practice",
+                "This is a practice pond. Start PopperPad without --demo to meet real people.",
+            ));
         }
         self.open_meeting()?;
         self.engine.store.set_setting(SLOT, Some("1"))?;
@@ -66,20 +86,30 @@ impl LocalDesk {
         if self.practice || self.engine.store.setting(SLOT)?.is_none() {
             return Ok(());
         }
-        self.open_meeting().map_err(|refuse| popperpad_commons::Error::value(refuse.say))
+        self.open_meeting()
+            .map_err(|refuse| popperpad_commons::Error::value(refuse.say))
     }
 
     fn open_meeting(&self) -> Result<(), Refuse> {
         let mut relay = lock(&self.relay);
         if relay.is_none() {
             let store = &self.engine.store;
-            let start = |port| Relay::start(store.clone(), SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)), Limits::default());
+            let start = |port| {
+                Relay::start(
+                    store.clone(),
+                    SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
+                    Limits::default(),
+                )
+            };
             *relay = Some(start(PORT).or_else(|_| start(0))?);
         }
         let port = relay.as_ref().expect("just started").address().port();
         let Some(address) = here(port) else {
             *relay = None;
-            return Err(Refuse::new("network", "This computer isn't on a network right now."));
+            return Err(Refuse::new(
+                "network",
+                "This computer isn't on a network right now.",
+            ));
         };
         sync::announce(&self.engine.store, Some(&address), self.engine.now())?;
         Ok(())

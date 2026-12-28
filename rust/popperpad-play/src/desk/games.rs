@@ -438,6 +438,9 @@ impl LocalDesk {
         let known = self.known(id)?;
         let terms = &known.terms;
         let family = popperpad_kernels::admit(terms)?;
+        if terms.dealt() {
+            return Err(Refuse::new("dealt", "Here everybody works on the patches they are given.").act("Join instead"));
+        }
         // A slip in what somebody typed is an answer like any other, and the page shows it next to the text.
         let no = |error: Error| {
             let say = Refuse::from(error).say;

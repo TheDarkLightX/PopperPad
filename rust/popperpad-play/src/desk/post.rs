@@ -139,7 +139,7 @@ impl LocalDesk {
     }
 
     /// People who know me both ways and were here last, at most three and an odd number.
-    fn witnesses(&self) -> popperpad_commons::Result<Vec<Key>> {
+    pub(crate) fn witnesses(&self) -> popperpad_commons::Result<Vec<Key>> {
         let mut friends = self.friends()?;
         let seen = |key: &Key| self.engine.store.head(key).ok().flatten().map_or(0, |head| head.at);
         friends.sort_by_key(|key| std::cmp::Reverse(seen(key)));

@@ -15,9 +15,13 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+// The reference has the same limits. A bundle that one of the two writes must be small enough for the other.
+/// Besides its payloads, all of a bundle's manifest is in memory at once.
 pub const MAX_MANIFEST_BYTES: u64 = 1_048_576;
+/// The largest object or blob, and all of them together. They are in memory at once too.
 const MAX_PAYLOAD_BYTES: u64 = 67_108_864;
 pub const MAX_TOTAL_PAYLOAD_BYTES: u64 = 268_435_456;
+/// How many refs a list may have. The limit for the bytes of a manifest is reached sooner.
 const MAX_BUNDLE_REFS: usize = 100_000;
 const CONTENT_DOMAIN: &str = "bundle-content/v1";
 const MANIFEST_DOMAIN: &str = "bundle-manifest/v1";
@@ -474,18 +478,12 @@ fn decode_manifest(raw: &[u8]) -> Result<Map> {
         }
         _ => error,
     })?;
-    require(
-        parsed.as_object().is_some(),
-        "manifest.json must contain an object",
-    )?;
-    require(
-        canonical_json_bytes(&parsed)? == raw,
-        "manifest.json must use canonical bytes",
-    )?;
-    match parsed {
-        Json::Object(fields) => Ok(fields),
-        _ => Ok(Map::new()),
-    }
+    let canonical = canonical_json_bytes(&parsed);
+    let Json::Object(fields) = parsed else {
+        return Err(refused("manifest.json must contain an object"));
+    };
+    require(canonical? == raw, "manifest.json must use canonical bytes")?;
+    Ok(fields)
 }
 
 /// Read a bundle that anybody can have made. All of it is checked before anything is returned.

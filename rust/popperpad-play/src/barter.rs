@@ -4,7 +4,9 @@
 //! own, and closes circles that everybody agreed to.
 
 use crate::engine::{lock, Engine};
-use popperpad_commons::credit::{self, duties, Circle, Duty, Give, Judge, Ledger, Memo, Offer, Order, State, Task, Trust};
+use popperpad_commons::credit::{
+    self, duties, Circle, Duty, Give, Judge, Ledger, Memo, Offer, Order, State, Task, Trust,
+};
 use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::rounds::World;
 use popperpad_commons::seed::Bytes;
@@ -56,7 +58,13 @@ impl World for Reader<'_> {
         found
     }
 
-    fn score(&self, terms: &Terms, shard: Option<u64>, answer: &[u8], seed: Option<&Bytes>) -> Result<u64> {
+    fn score(
+        &self,
+        terms: &Terms,
+        shard: Option<u64>,
+        answer: &[u8],
+        seed: Option<&Bytes>,
+    ) -> Result<u64> {
         self.engine.score(terms, shard, answer, seed)
     }
 }
@@ -64,7 +72,9 @@ impl World for Reader<'_> {
 impl Judge for Reader<'_> {
     fn check(&self, order: &Order, answer: &[u8]) -> Option<Result<u64>> {
         // What this version cannot check is nobody's mistake.
-        popperpad_kernels::get(&order.family)?.admit(&order.params).ok()?;
+        popperpad_kernels::get(&order.family)?
+            .admit(&order.params)
+            .ok()?;
         let left = self.left.get().checked_sub(1)?;
         self.left.set(left);
         Some(judge(order, answer))
@@ -73,7 +83,9 @@ impl Judge for Reader<'_> {
 
 /// Check an answer to a request on its own.
 pub fn judge(order: &Order, answer: &[u8]) -> Result<u64> {
-    let Some(family) = popperpad_kernels::get(&order.family) else { return bad("we can't check this kind of problem") };
+    let Some(family) = popperpad_kernels::get(&order.family) else {
+        return bad("we can't check this kind of problem");
+    };
     family.admit(&order.params)?;
     match family.check(&order.params, order.shard, &read_answer(answer)?, None)? {
         0 => bad("this answer settles nothing"),
@@ -108,11 +120,18 @@ impl Engine {
     /// Everybody's lines about swaps, and when each of them last wrote anything. That date decides what is late.
     fn swap_feeds(&self, lines: &BTreeMap<Ref, Arc<Entry>>) -> Result<BTreeMap<Key, credit::Feed>> {
         let heads = self.store.heads()?;
-        let whole = heads.iter().filter(|head| head.split.is_none()).map(|head| (head.feed, head.at));
+        let whole = heads
+            .iter()
+            .filter(|head| head.split.is_none())
+            .map(|head| (head.feed, head.at));
         let mut feeds = credit::checked(lines.values().cloned(), whole);
         // Somebody who told two stories is read up to the point where they part, for which every line is needed.
         for head in heads.iter().filter(|head| head.split.is_some()) {
-            feeds.extend(credit::feeds(self.store.feed(&head.feed, 0, usize::MAX >> 1)?));
+            feeds.extend(credit::feeds(self.store.feed(
+                &head.feed,
+                0,
+                usize::MAX >> 1,
+            )?));
         }
         Ok(feeds)
     }
@@ -133,17 +152,34 @@ impl Engine {
             }
         };
         let games = self.games();
-        let read: Vec<_> = games.iter().filter_map(|known| Some((&known.terms, known.view.as_deref()?))).collect();
-        let games = read.iter().filter(|(_, view)| !view.game.rounds.is_empty()).map(|(terms, view)| (*terms, &view.game));
-        let reader = Reader { engine: self, left: Cell::new(CHECKS), lacking: RefCell::default() };
+        let read: Vec<_> = games
+            .iter()
+            .filter_map(|known| Some((&known.terms, known.view.as_deref()?)))
+            .collect();
+        let games = read
+            .iter()
+            .filter(|(_, view)| !view.game.rounds.is_empty())
+            .map(|(terms, view)| (*terms, &view.game));
+        let reader = Reader {
+            engine: self,
+            left: Cell::new(CHECKS),
+            lacking: RefCell::default(),
+        };
         let book = Arc::new(credit::fold_feeds(feeds, games, &reader, &mut books.memo));
         // Whatever was left unchecked is looked at in the next turn.
         books.stale = reader.left.get() == 0;
         books.lacking = reader.lacking.into_inner();
-        books.people = book.deals.values().flat_map(|deal| [Some(deal.order.author), deal.order.to]).flatten().collect();
+        books.people = book
+            .deals
+            .values()
+            .flat_map(|deal| [Some(deal.order.author), deal.order.to])
+            .flatten()
+            .collect();
         for ring in book.circles.values().map(|ring| &ring.circle) {
             books.people.insert(ring.closer);
-            books.people.extend(ring.debts.iter().map(|debt| debt.debtor));   // everybody in it owes somebody
+            books
+                .people
+                .extend(ring.debts.iter().map(|debt| debt.debtor)); // everybody in it owes somebody
         }
         books.book = Some(book.clone());
         book
@@ -165,18 +201,41 @@ impl Engine {
         let mut names = BTreeSet::new();
         for (id, deal) in &book.deals {
             if deal.order.author == me && deal.order.to.is_none() && deal.state == State::Waiting {
-                for line in self.store.of_order(id)?.iter().filter(|line| line.kind == "deliver") {
-                    let name = line.body.get("answer").and_then(Json::as_str).and_then(|text| Ref::parse(text).ok());
-                    names.extend(name.filter(|name| self.store.has_blob(name).is_ok_and(|here| !here)));
+                for line in self
+                    .store
+                    .of_order(id)?
+                    .iter()
+                    .filter(|line| line.kind == "deliver")
+                {
+                    let name = line
+                        .body
+                        .get("answer")
+                        .and_then(Json::as_str)
+                        .and_then(|text| Ref::parse(text).ok());
+                    names.extend(
+                        name.filter(|name| self.store.has_blob(name).is_ok_and(|here| !here)),
+                    );
                 }
             }
         }
         let skip = usize::try_from(now / 60).unwrap_or(0) * CHECKS % names.len().max(1);
-        let chosen: BTreeSet<Ref> = names.iter().cycle().skip(skip).take(CHECKS.min(names.len())).copied().collect();
+        let chosen: BTreeSet<Ref> = names
+            .iter()
+            .cycle()
+            .skip(skip)
+            .take(CHECKS.min(names.len()))
+            .copied()
+            .collect();
         let old = std::mem::replace(&mut lock(&self.books).wanted, chosen.clone());
         if old != chosen {
-            self.store.release(&old.difference(&chosen).copied().collect::<Vec<_>>())?;
-            self.store.want(&chosen.into_iter().map(|name| (name, MAX_ANSWER)).collect::<Vec<_>>())?;
+            self.store
+                .release(&old.difference(&chosen).copied().collect::<Vec<_>>())?;
+            self.store.want(
+                &chosen
+                    .into_iter()
+                    .map(|name| (name, MAX_ANSWER))
+                    .collect::<Vec<_>>(),
+            )?;
         }
         Ok(())
     }
@@ -186,7 +245,9 @@ impl Engine {
     /// Do the work of a request with this computer's helper, or keep the file it names.
     pub fn take_order(&self, id: &Ref) -> Result<()> {
         let book = self.book();
-        let Some(deal) = book.deals.get(id) else { return bad("we don't know this request yet") };
+        let Some(deal) = book.deals.get(id) else {
+            return bad("we don't know this request yet");
+        };
         if let Some(keep) = &deal.order.keep {
             let sizes = keep.blobs.iter().map(|name| (*name, PIECE));
             self.store.want(&sizes.collect::<Vec<_>>())?;
@@ -206,23 +267,42 @@ impl Engine {
     /// Whether the helper should go on with a request.
     #[must_use]
     pub fn wants_order(&self, id: &Ref) -> bool {
-        self.took(id) && self.order_choices(self.now()).iter().any(|choice| choice.1 == *id)
+        self.took(id)
+            && self
+                .order_choices(self.now())
+                .iter()
+                .any(|choice| choice.1 == *id)
     }
 
     /// Requests that were accepted and need a search, with their deadlines.
     #[must_use]
     pub fn order_choices(&self, now: u64) -> Vec<Choice> {
         let (book, me) = (self.book(), self.me());
-        let mine = duties(&book, me, now).into_iter().filter(|duty| duty.task == Task::Work).map(|duty| duty.id);
+        let mine = duties(&book, me, now)
+            .into_iter()
+            .filter(|duty| duty.task == Task::Work)
+            .map(|duty| duty.id);
         // A request to anybody gives nobody a duty. Whoever said yes to it may work on it.
         let anybody = book.deals.iter().filter(|(_, deal)| {
             let order = &deal.order;
-            order.to.is_none() && order.author != me && now < order.due && deal.helps.iter().all(|help| help.by != me)
+            order.to.is_none()
+                && order.author != me
+                && now < order.due
+                && deal.helps.iter().all(|help| help.by != me)
         });
-        let ids: BTreeSet<Ref> = mine.chain(anybody.map(|(id, _)| *id)).filter(|id| self.took(id)).collect();
+        let ids: BTreeSet<Ref> = mine
+            .chain(anybody.map(|(id, _)| *id))
+            .filter(|id| self.took(id))
+            .collect();
         let order = |id: Ref| {
             let order = &book.deals[&id].order;
-            (order.due, id, order.family.clone(), order.params.clone(), order.shard)
+            (
+                order.due,
+                id,
+                order.family.clone(),
+                order.params.clone(),
+                order.shard,
+            )
         };
         ids.into_iter().map(order).collect()
     }
@@ -237,7 +317,12 @@ impl Engine {
     /// Hand in an answer, or say no with `None`.
     pub fn deliver(&self, id: &Ref, answer: Option<Vec<u8>>, window: Option<u64>) -> Result<()> {
         let body = object! {"order" => *id, "answer" => answer.as_deref().map(Ref::of), "window" => window};
-        self.say("deliver", body, &answer.into_iter().collect::<Vec<_>>(), &[])?;
+        self.say(
+            "deliver",
+            body,
+            &answer.into_iter().collect::<Vec<_>>(),
+            &[],
+        )?;
         Ok(())
     }
 
@@ -266,20 +351,29 @@ impl Engine {
 
     fn do_duty(&self, duty: &Duty) -> Result<()> {
         match duty.task {
-            Task::Work => Ok(()),                       // the crew does it
+            Task::Work => Ok(()), // the crew does it
             Task::Show | Task::Answer => self.show_file(duty),
             Task::Ask => {
                 let mut nonce = [0; 32];
-                getrandom::fill(&mut nonce).map_err(|error| popperpad_commons::Error::new("OSError", error.to_string()))?;
+                getrandom::fill(&mut nonce)
+                    .map_err(|error| popperpad_commons::Error::new("OSError", error.to_string()))?;
                 let body = object! {"order" => duty.id, "window" => duty.window, "nonce" => hex::encode(nonce)};
                 self.say("challenge", body, &[], &[]).map(|_| ())
             }
-            Task::Close => self.say("circle", object! {"close" => duty.id, "done" => true}, &[], &[]).map(|_| ()),
+            Task::Close => self
+                .say(
+                    "circle",
+                    object! {"close" => duty.id, "done" => true},
+                    &[],
+                    &[],
+                )
+                .map(|_| ()),
             // The owner of a kept file has gone quiet. It stays for one more whole window, in case they come back.
             Task::Stop => {
                 let slot = format!("quiet:{}", duty.id);
                 if self.store.setting(&slot)?.is_none() {
-                    self.store.set_setting(&slot, Some(&self.now().to_string()))?;
+                    self.store
+                        .set_setting(&slot, Some(&self.now().to_string()))?;
                 }
                 Ok(())
             }
@@ -290,16 +384,34 @@ impl Engine {
     fn clear_shelf(&self, book: &Ledger, now: u64) -> Result<()> {
         let me = self.me();
         let (mut needed, mut over) = (BTreeSet::new(), BTreeSet::new());
-        for (id, deal) in book.deals.iter().filter(|(id, deal)| deal.order.to == Some(me) && self.took(id)) {
-            let Some(keep) = &deal.order.keep else { continue };
+        for (id, deal) in book
+            .deals
+            .iter()
+            .filter(|(id, deal)| deal.order.to == Some(me) && self.took(id))
+        {
+            let Some(keep) = &deal.order.keep else {
+                continue;
+            };
             let end = deal.order.due + (keep.times + 1) * keep.every;
-            let quiet = self.store.setting(&format!("quiet:{id}"))?.and_then(|since| since.parse::<u64>().ok());
+            let quiet = self
+                .store
+                .setting(&format!("quiet:{id}"))?
+                .and_then(|since| since.parse::<u64>().ok());
             let left = quiet.is_some_and(|since| now >= since + 2 * keep.every);
             let lost = matches!(deal.state, State::Refused | State::Missed);
-            if now >= end || left || lost { &mut over } else { &mut needed }.extend(keep.blobs.iter().copied());
+            if now >= end || left || lost {
+                &mut over
+            } else {
+                &mut needed
+            }
+            .extend(keep.blobs.iter().copied());
         }
         let mut books = lock(&self.books);
-        let free: Vec<Ref> = over.difference(&needed).filter(|name| !books.released.contains(*name)).copied().collect();
+        let free: Vec<Ref> = over
+            .difference(&needed)
+            .filter(|name| !books.released.contains(*name))
+            .copied()
+            .collect();
         if !free.is_empty() {
             self.store.release(&free)?;
             books.released.extend(free);
@@ -313,11 +425,17 @@ impl Engine {
             return Ok(());
         }
         let book = self.book();
-        let (Some(keep), Some(nonce)) = (book.deals.get(&duty.id).and_then(|deal| deal.order.keep.as_ref()), duty.nonce)
-        else {
+        let (Some(keep), Some(nonce)) = (
+            book.deals
+                .get(&duty.id)
+                .and_then(|deal| deal.order.keep.as_ref()),
+            duty.nonce,
+        ) else {
             return Ok(());
         };
-        let Some(data) = self.kept_file(keep) else { return Ok(()) };
+        let Some(data) = self.kept_file(keep) else {
+            return Ok(());
+        };
         let tree = shelf::Tree::of(&data)?;
         if tree.root() != keep.root {
             // The owner named pieces that do not make up the promised file. Nobody could ever answer for it.
@@ -344,6 +462,11 @@ impl Engine {
     /// When each person last wrote something.
     #[must_use]
     pub fn last_seen(&self) -> BTreeMap<Key, u64> {
-        self.store.heads().unwrap_or_default().into_iter().map(|head| (head.feed, head.at)).collect()
+        self.store
+            .heads()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|head| (head.feed, head.at))
+            .collect()
     }
 }

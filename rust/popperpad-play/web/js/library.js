@@ -7,7 +7,7 @@ import { many, num, when } from "./words.js";
 
 const LOOK = {
   "stands so far": ["stands", () => swan("white", "claim-swan"), "Stands so far"],
-  proved: ["proved", () => h("span", { class: "claim-swan stamp" }, icon("check")), "Proved"],
+  "all checked": ["proved", () => h("span", { class: "claim-swan stamp" }, icon("check")), "All checked"],
   "proved wrong": ["fell", () => swan("black", "claim-swan"), "Proved wrong"],
   settled: ["proved", () => h("span", { class: "claim-swan stamp" }, icon("check")), "Settled"],
   "best so far": ["leads", () => h("span", { class: "claim-swan stamp" }, icon("up")), "Best so far"],

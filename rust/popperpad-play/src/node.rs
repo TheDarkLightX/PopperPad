@@ -43,7 +43,11 @@ pub struct Pace {
 impl Pace {
     #[must_use]
     pub fn real() -> Self {
-        Self { clock: Clock::real(), quiet: QUIET, turn: Duration::from_secs(1) }
+        Self {
+            clock: Clock::real(),
+            quiet: QUIET,
+            turn: Duration::from_secs(1),
+        }
     }
 
     /// Everything `speed` times faster, down to what threads can do. The clock starts now, or at `least` if that is later.
@@ -67,15 +71,25 @@ impl Node {
         if !engine.acts() {
             return bad("another PopperPad is running with this folder. Close it first");
         }
-        let relay = listen.map(|address| Relay::start(store.clone(), address, RelayLimits::default())).transpose()?;
+        let relay = listen
+            .map(|address| Relay::start(store.clone(), address, RelayLimits::default()))
+            .transpose()?;
         let stop = Arc::new(AtomicBool::new(false));
         let mut threads = Vec::new();
         let (theirs, quit, turn) = (engine.clone(), stop.clone(), pace.turn);
         threads.push(std::thread::spawn(move || work(&theirs, &quit, turn)));
         let sync = Arc::new(Sync::new(store.clone()));
         let (theirs, line, quit, quiet) = (engine.clone(), sync.clone(), stop.clone(), pace.quiet);
-        threads.push(std::thread::spawn(move || exchange(&theirs, &store, &line, &quit, quiet)));
-        Ok(Self { engine, relay, sync, stop, threads })
+        threads.push(std::thread::spawn(move || {
+            exchange(&theirs, &store, &line, &quit, quiet)
+        }));
+        Ok(Self {
+            engine,
+            relay,
+            sync,
+            stop,
+            threads,
+        })
     }
 
     /// Where others reach this relay, if it is one.
@@ -90,7 +104,7 @@ impl Node {
 
     fn halt(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        self.sync.stop();                     // or a silent relay could hold up the end
+        self.sync.stop(); // or a silent relay could hold up the end
         self.engine.ring();
         for thread in self.threads.drain(..) {
             let _ = thread.join();
@@ -127,7 +141,11 @@ fn exchange(engine: &Engine, store: &Store, sync: &Sync, stop: &AtomicBool, quie
         if report.is_ok_and(|report| report.added > 0 || report.blobs > 0) {
             engine.ring();
         }
-        pause = if met { quiet } else { (pause * 2).min(LONGEST.max(quiet)) };
+        pause = if met {
+            quiet
+        } else {
+            (pause * 2).min(LONGEST.max(quiet))
+        };
         let reached = || {
             let _ = store.set_setting("last-sync", Some(&engine.now().to_string()));
         };
@@ -139,7 +157,12 @@ fn exchange(engine: &Engine, store: &Store, sync: &Sync, stop: &AtomicBool, quie
         let until = Instant::now() + pause;
         let brought = || store.latest().is_ok_and(|now| now != row);
         while !stop.load(Ordering::SeqCst) && Instant::now() < until && engine.said() == own {
-            seen = engine.wait(seen, until.saturating_duration_since(Instant::now()).min(LOOK.min(quiet)));
+            seen = engine.wait(
+                seen,
+                until
+                    .saturating_duration_since(Instant::now())
+                    .min(LOOK.min(quiet)),
+            );
             if engine.said() == own && brought() {
                 reached();
                 engine.ring();

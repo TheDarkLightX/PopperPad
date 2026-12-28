@@ -11,10 +11,10 @@ use popperpad_commons::rounds::World;
 use popperpad_commons::terms::Terms;
 use popperpad_commons::value::encode;
 use popperpad_commons::{object, Json, Result};
+use popperpad_core::json::loads;
 use popperpad_helper::policy::{decide, unable, Hold, Rules, Situation, State, Unable};
 use popperpad_helper::sensors::{second_of_day, sensors, Sensors};
 use popperpad_helper::worker::{End, Job, Limits, Note, Report, Workers};
-use popperpad_core::json::loads;
 use popperpad_kernels::read_answer;
 use popperpad_net::Store;
 use std::collections::BTreeMap;
@@ -37,7 +37,10 @@ const WATTS_PER_CORE: u64 = 15;
 pub enum Purpose {
     Shard(Task),
     /// Looking for a better answer in a game with sealed answers, until its round closes.
-    Record { game: Ref, until: u64 },
+    Record {
+        game: Ref,
+        until: u64,
+    },
     /// Help that somebody asked this person for.
     Order(Ref),
 }
@@ -104,12 +107,17 @@ impl Inside {
 impl Crew {
     pub fn new(store: &Store) -> Result<Self> {
         let saved = store.setting("helper")?.and_then(|text| loads(&text).ok());
-        let rules = saved.and_then(|value| Rules::read(&value).ok()).unwrap_or_default();
-        let seconds = store.setting("seconds")?.and_then(|text| text.parse::<u64>().ok()).unwrap_or(0);
+        let rules = saved
+            .and_then(|value| Rules::read(&value).ok())
+            .unwrap_or_default();
+        let seconds = store
+            .setting("seconds")?
+            .and_then(|text| text.parse::<u64>().ok())
+            .unwrap_or(0);
         let inside = Inside {
             rules,
             state: State::default(),
-            sensors: Sensors::default(),
+            sensors: sensors(),
             jobs: BTreeMap::new(),
             page_open: false,
             fruitless: BTreeMap::new(),
@@ -127,7 +135,10 @@ impl Crew {
             edit(&mut inside.rules);
             encode(&inside.rules.json())?
         };
-        store.set_setting("helper", Some(&String::from_utf8(text).expect("JSON is text")))
+        store.set_setting(
+            "helper",
+            Some(&String::from_utf8(text).expect("JSON is text")),
+        )
     }
 
     /// The helper stops with the page unless its owner chose otherwise.
@@ -240,7 +251,14 @@ impl Crew {
             if inside.jobs.contains_key(&choice.id) {
                 continue;
             }
-            inside.workers.start(choice.job.clone(), Limits { cpu_seconds: LONGEST, memory: MEMORY, share })?;
+            inside.workers.start(
+                choice.job.clone(),
+                Limits {
+                    cpu_seconds: LONGEST,
+                    memory: MEMORY,
+                    share,
+                },
+            )?;
             let running = Running {
                 purpose: choice.purpose.clone(),
                 title: choice.title.clone(),
@@ -265,13 +283,21 @@ impl Crew {
                 progress(done, total);
                 Ok(())
             }
-            Report::Answer { done, total, answer, .. } => {
+            Report::Answer {
+                done,
+                total,
+                answer,
+                ..
+            } => {
                 progress(done, total);
                 self.weigh(engine, &id, answer)
             }
             Report::Ended(end) => {
                 if !matches!(end, End::Over | End::Time) {
-                    engine.trouble(&popperpad_commons::Error::value(format!("a search stopped: {}", end.say())));
+                    engine.trouble(&popperpad_commons::Error::value(format!(
+                        "a search stopped: {}",
+                        end.say()
+                    )));
                 }
                 self.finish(engine, &id)
             }
@@ -280,42 +306,67 @@ impl Crew {
 
     /// Check an answer from the helper and keep it if it is better than what is here.
     fn weigh(&self, engine: &Engine, id: &str, raw: Vec<u8>) -> Result<()> {
-        let Some(purpose) = lock(&self.0).jobs.get(id).map(|job| job.purpose.clone()) else { return Ok(()) };
+        let Some(purpose) = lock(&self.0).jobs.get(id).map(|job| job.purpose.clone()) else {
+            return Ok(());
+        };
         let score = match &purpose {
-            Purpose::Shard(task) => {
-                engine.game(&task.game).map(|known| engine.score(&known.terms, Some(task.shard), &raw, None))
-            }
-            Purpose::Record { game, .. } => {
-                engine.game(game).map(|known| popperpad_kernels::score(&known.terms, None, &raw, None))
-            }
+            Purpose::Shard(task) => engine
+                .game(&task.game)
+                .map(|known| engine.score(&known.terms, Some(task.shard), &raw, None)),
+            Purpose::Record { game, .. } => engine
+                .game(game)
+                .map(|known| popperpad_kernels::score(&known.terms, None, &raw, None)),
             Purpose::Order(order) => Some(engine.check_order(order, &raw)),
         };
         let score = match score {
             Some(Ok(score)) if score > 0 => score,
             Some(Err(_)) => {
-                let text = "The answer our tool gave didn't pass our own check, so we threw it away.".to_owned();
-                let event = Event { at: engine.now(), kind: "trouble".into(), text, about: None, big: false };
+                let text =
+                    "The answer our tool gave didn't pass our own check, so we threw it away."
+                        .to_owned();
+                let event = Event {
+                    at: engine.now(),
+                    kind: "trouble".into(),
+                    text,
+                    about: None,
+                    big: false,
+                };
                 return engine.events.tell(&engine.store, event);
             }
             _ => return Ok(()),
         };
         if let Purpose::Record { game, .. } = &purpose {
             let answer = read_answer(&raw)?;
-            engine.offer(game, &Best { score, by_hand: false, answer })?;
+            engine.offer(
+                game,
+                &Best {
+                    score,
+                    by_hand: false,
+                    answer,
+                },
+            )?;
         }
         let whole = {
             let mut inside = lock(&self.0);
-            let Some(job) = inside.jobs.get_mut(id) else { return Ok(()) };
+            let Some(job) = inside.jobs.get_mut(id) else {
+                return Ok(());
+            };
             if job.best.as_ref().is_none_or(|(old, _)| score > *old) {
                 job.best = Some((score, raw));
             }
             match &purpose {
-                Purpose::Shard(task) => engine.game(&task.game).is_some_and(|known| score >= known.terms.size),
+                Purpose::Shard(task) => engine
+                    .game(&task.game)
+                    .is_some_and(|known| score >= known.terms.size),
                 Purpose::Order(_) => true,
                 Purpose::Record { .. } => false,
             }
         };
-        if whole { self.finish(engine, id) } else { Ok(()) }
+        if whole {
+            self.finish(engine, id)
+        } else {
+            Ok(())
+        }
     }
 
     /// Stop a job and publish what it found.
@@ -325,7 +376,9 @@ impl Crew {
             inside.workers.stop(id);
             inside.jobs.remove(id)
         };
-        engine.store.set_setting("seconds", Some(&self.effort().0.to_string()))?;
+        engine
+            .store
+            .set_setting("seconds", Some(&self.effort().0.to_string()))?;
         let Some(job) = job else { return Ok(()) };
         match (job.purpose, job.best) {
             (Purpose::Shard(task), Some((_, raw))) if engine.now() < task.due => {
@@ -351,8 +404,12 @@ impl Crew {
         let mut dealt: Vec<(u64, Choice)> = Vec::new();
         let mut open: Vec<Choice> = Vec::new();
         for known in engine.games() {
-            let (Some(view), true) = (&known.view, engine.joined(&known.terms.id)) else { continue };
-            let Ok(family) = popperpad_kernels::admit(&known.terms) else { continue };
+            let (Some(view), true) = (&known.view, engine.joined(&known.terms.id)) else {
+                continue;
+            };
+            let Ok(family) = popperpad_kernels::admit(&known.terms) else {
+                continue;
+            };
             let terms = &known.terms;
             for task in plan::work(&view.facts, &view.game, me, now) {
                 if task.due <= now + LAST_CALL {
@@ -360,20 +417,56 @@ impl Crew {
                 }
                 let id = format!("shard {} {} {}", task.game, task.round, task.shard);
                 let title = family.describe(&terms.params, Some(task.shard));
-                let job = job(&id, terms, Some(task.shard), None, task.shard ^ u64::from(me.0[0]));
-                dealt.push((task.due, Choice { id, purpose: Purpose::Shard(task), title, job }));
+                let job = job(
+                    &id,
+                    terms,
+                    Some(task.shard),
+                    None,
+                    task.shard ^ u64::from(me.0[0]),
+                );
+                dealt.push((
+                    task.due,
+                    Choice {
+                        id,
+                        purpose: Purpose::Shard(task),
+                        title,
+                        job,
+                    },
+                ));
             }
             open.extend(self.record_choice(engine, terms, view));
         }
-        dealt.extend(engine.order_choices(now).into_iter().map(|(due, order, family, params, shard)| {
-            let id = format!("order {order}");
-            let title = popperpad_kernels::get(&family).map_or_else(String::new, |kernel| kernel.describe(&params, shard));
-            let seed = u64::from_be_bytes(order.0[..8].try_into().expect("8 bytes"));
-            let job = Job { id: id.clone(), family, params, shard, start: None, seed };
-            (due, Choice { id, purpose: Purpose::Order(order), title, job })
-        }));
+        dealt.extend(engine.order_choices(now).into_iter().map(
+            |(due, order, family, params, shard)| {
+                let id = format!("order {order}");
+                let title = popperpad_kernels::get(&family)
+                    .map_or_else(String::new, |kernel| kernel.describe(&params, shard));
+                let seed = u64::from_be_bytes(order.0[..8].try_into().expect("8 bytes"));
+                let job = Job {
+                    id: id.clone(),
+                    family,
+                    params,
+                    shard,
+                    start: None,
+                    seed,
+                };
+                (
+                    due,
+                    Choice {
+                        id,
+                        purpose: Purpose::Order(order),
+                        title,
+                        job,
+                    },
+                )
+            },
+        ));
         dealt.sort_by_key(|(due, _)| *due);
-        dealt.into_iter().map(|(_, choice)| choice).chain(open).collect()
+        dealt
+            .into_iter()
+            .map(|(_, choice)| choice)
+            .chain(open)
+            .collect()
     }
 
     fn record_choice(&self, engine: &Engine, terms: &Terms, view: &View) -> Option<Choice> {
@@ -384,23 +477,52 @@ impl Crew {
         let round = plan::sealing(&view.facts, &view.game, engine.me(), engine.now())?;
         let until = crate::engine::seal_from(terms, round);
         let done = lock(&self.0).fruitless.get(&terms.id) == Some(&until);
-        let over = view.game.history.record.is_some_and(|record| engine.goal(terms) <= record);
+        let over = view
+            .game
+            .history
+            .record
+            .is_some_and(|record| engine.goal(terms) <= record);
         if done || over || engine.now() + LAST_CALL >= until {
             return None;
         }
         let family = popperpad_kernels::admit(terms).ok()?;
-        let published = best_answer(view).and_then(|(_, _, name)| read_answer(&engine.blob(&name)?).ok());
+        let published =
+            best_answer(view).and_then(|(_, _, name)| read_answer(&engine.blob(&name)?).ok());
         let start = engine.best(&terms.id).map(|best| best.answer).or(published);
         let id = format!("record {} {round}", terms.id);
         // Every computer searches from its own seed, so that many of them do not do the same work.
-        let mine = engine.store.me().private(&format!("search {} {round}", terms.id));
-        let job = job(&id, terms, None, start, u64::from_be_bytes(mine[..8].try_into().expect("8 bytes")));
+        let mine = engine
+            .store
+            .me()
+            .private(&format!("search {} {round}", terms.id));
+        let job = job(
+            &id,
+            terms,
+            None,
+            start,
+            u64::from_be_bytes(mine[..8].try_into().expect("8 bytes")),
+        );
         let title = family.describe(&terms.params, None);
-        Some(Choice { id, purpose: Purpose::Record { game: terms.id, until }, title, job })
+        Some(Choice {
+            id,
+            purpose: Purpose::Record {
+                game: terms.id,
+                until,
+            },
+            title,
+            job,
+        })
     }
 }
 
 fn job(id: &str, terms: &Terms, shard: Option<u64>, start: Option<Json>, seed: u64) -> Job {
     let (family, params) = (terms.family.clone(), terms.params.clone());
-    Job { id: id.to_owned(), family, params, shard, start, seed }
+    Job {
+        id: id.to_owned(),
+        family,
+        params,
+        shard,
+        start,
+        seed,
+    }
 }

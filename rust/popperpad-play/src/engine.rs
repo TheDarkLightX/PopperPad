@@ -7,6 +7,7 @@ use crate::barter::Books;
 use crate::clock::Clock;
 use crate::crew::Crew;
 use crate::events::Events;
+use popperpad_commons::entry::Draft;
 use popperpad_commons::moves::{self, Desk as HostDesk, Move};
 use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::pages::{First, Settle};
@@ -15,7 +16,6 @@ use popperpad_commons::rounds::{gather, window, Facts, Invited, Seal, Step, Worl
 use popperpad_commons::seed::Bytes;
 use popperpad_commons::terms::{self, Reward, Terms};
 use popperpad_commons::value::{bad, encode};
-use popperpad_commons::entry::Draft;
 use popperpad_commons::{object, plan, Entry, Error, Json, Result};
 use popperpad_core::json::{dumps, loads, Layout};
 use popperpad_kernels::write_answer;
@@ -112,7 +112,13 @@ impl World for Engine {
     }
 
     /// The same question about the same answer has the same result for ever.
-    fn score(&self, terms: &Terms, shard: Option<u64>, answer: &[u8], seed: Option<&Bytes>) -> Result<u64> {
+    fn score(
+        &self,
+        terms: &Terms,
+        shard: Option<u64>,
+        answer: &[u8],
+        seed: Option<&Bytes>,
+    ) -> Result<u64> {
         let question = Sha256::new()
             .chain_update(terms.id.0)
             .chain_update(shard.map_or([0xff; 8], u64::to_be_bytes))
@@ -138,7 +144,9 @@ impl Engine {
     pub fn new(store: Arc<Store>, clock: Clock, crew: Crew) -> Result<Self> {
         let claim = claim(store.folder())?;
         let events = Events::load(&store)?;
-        let parts = store.setting("parts")?.map_or_else(BTreeMap::new, |text| read_parts(&text));
+        let parts = store
+            .setting("parts")?
+            .map_or_else(BTreeMap::new, |text| read_parts(&text));
         Ok(Self {
             store,
             clock,
@@ -177,12 +185,21 @@ impl Engine {
 
     #[must_use]
     pub fn games(&self) -> Vec<Arc<Known>> {
-        self.games.read().unwrap_or_else(PoisonError::into_inner).values().cloned().collect()
+        self.games
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect()
     }
 
     #[must_use]
     pub fn game(&self, id: &Ref) -> Option<Arc<Known>> {
-        self.games.read().unwrap_or_else(PoisonError::into_inner).get(id).cloned()
+        self.games
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .cloned()
     }
 
     fn put(&self, known: Known) {
@@ -192,22 +209,32 @@ impl Engine {
 
     #[must_use]
     pub fn part(&self, id: &Ref) -> Option<Part> {
-        self.parts.read().unwrap_or_else(PoisonError::into_inner).get(id).copied()
+        self.parts
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .copied()
     }
 
     fn set_part(&self, id: &Ref, edit: impl FnOnce(&mut Part)) -> Result<()> {
         if !self.acts() {
-            return Ok(());                    // the engine that acts keeps this list, and would not see a change
+            return Ok(()); // the engine that acts keeps this list, and would not see a change
         }
         let text = {
             let mut parts = self.parts.write().unwrap_or_else(PoisonError::into_inner);
             edit(parts.entry(*id).or_default());
             let rows = parts.iter().map(|(id, part)| {
-                (id.to_string(), object! {"shards" => part.shards, "watch" => part.watch})
+                (
+                    id.to_string(),
+                    object! {"shards" => part.shards, "watch" => part.watch},
+                )
             });
             encode(&Json::Object(rows.collect()))?
         };
-        self.store.set_setting("parts", Some(&String::from_utf8(text).expect("JSON is text")))
+        self.store.set_setting(
+            "parts",
+            Some(&String::from_utf8(text).expect("JSON is text")),
+        )
     }
 
     /// Whether this computer has a part in a game or its owner asked to see it. Only such games are read in full.
@@ -221,7 +248,12 @@ impl Engine {
     #[must_use]
     pub fn speaks(&self, terms: &Terms) -> bool {
         let me = self.me();
-        let contact = |who: &Key| self.contacts.read().unwrap_or_else(PoisonError::into_inner).contains(who);
+        let contact = |who: &Key| {
+            self.contacts
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(who)
+        };
         let agreed = || self.part(&terms.id).is_some_and(|part| part.watch);
         terms.host == me || (terms.witnesses.contains(&me) && (contact(&terms.host) || agreed()))
     }
@@ -240,7 +272,9 @@ impl Engine {
 
     /// Read a game in full from now on, with everything it needs from other computers.
     pub fn follow(&self, id: &Ref) -> Result<()> {
-        let Some(known) = self.game(id) else { return bad("we do not know this problem yet") };
+        let Some(known) = self.game(id) else {
+            return bad("we do not know this problem yet");
+        };
         if !self.follows(&known.terms) {
             self.set_part(id, |_| ())?;
         }
@@ -253,7 +287,11 @@ impl Engine {
     /// Take part from the next round on. A game that is still on its way is joined when it arrives.
     pub fn join(&self, id: &Ref, shards: u64) -> Result<()> {
         self.set_part(id, |part| part.shards = shards.max(1))?;
-        if self.game(id).is_some() { self.follow(id) } else { Ok(()) }
+        if self.game(id).is_some() {
+            self.follow(id)
+        } else {
+            Ok(())
+        }
     }
 
     /// Work that was dealt already still counts, so it is finished.
@@ -266,7 +304,11 @@ impl Engine {
     /// Agree to keep time for a stranger's game, or stop doing so.
     pub fn watch(&self, id: &Ref, yes: bool) -> Result<()> {
         self.set_part(id, |part| part.watch = yes)?;
-        if self.game(id).is_some() { self.follow(id) } else { Ok(()) }
+        if self.game(id).is_some() {
+            self.follow(id)
+        } else {
+            Ok(())
+        }
     }
 
     /// Open a game of my own.
@@ -279,7 +321,11 @@ impl Engine {
 
     /// People whose lines decide this game keep their place on the disk.
     fn meet(&self, terms: &Terms) -> Result<()> {
-        let people: Vec<Key> = terms.stampers().into_iter().chain(terms.honors.iter().copied()).collect();
+        let people: Vec<Key> = terms
+            .stampers()
+            .into_iter()
+            .chain(terms.honors.iter().copied())
+            .collect();
         self.store.know(&people, "host", self.now())
     }
 
@@ -302,8 +348,11 @@ impl Engine {
             }
         }
         let value = object! {"score" => best.score, "hand" => best.by_hand, "answer" => best.answer.clone()};
-        write_answer(&best.answer)?;                  // an answer that cannot be sent is not worth keeping
-        self.store.set_setting(&format!("best:{id}"), Some(&dumps(&value, Layout::Canonical)?))?;
+        write_answer(&best.answer)?; // an answer that cannot be sent is not worth keeping
+        self.store.set_setting(
+            &format!("best:{id}"),
+            Some(&dumps(&value, Layout::Canonical)?),
+        )?;
         lock(&self.work).next.remove(id);
         self.ring();
         Ok(true)
@@ -327,7 +376,10 @@ impl Engine {
     #[must_use]
     pub fn wait(&self, seen: u64, patience: Duration) -> u64 {
         let guard = lock(&self.bell.0);
-        let waited = self.bell.1.wait_timeout_while(guard, patience, |now| *now <= seen);
+        let waited = self
+            .bell
+            .1
+            .wait_timeout_while(guard, patience, |now| *now <= seen);
         *waited.unwrap_or_else(PoisonError::into_inner).0
     }
 
@@ -344,7 +396,7 @@ impl Engine {
         }
         let entry = self.store.append(kind, body, self.now(), blobs, private)?;
         self.said.fetch_add(1, Ordering::SeqCst);
-        self.note_swap(&entry);               // the owner looks at the result before the next turn
+        self.note_swap(&entry); // the owner looks at the result before the next turn
         self.ring();
         Ok(entry)
     }
@@ -356,7 +408,10 @@ impl Engine {
     /// Trouble with one game stops nothing else. The first error is returned when everything had its turn.
     pub fn tick(&self) -> Result<()> {
         let contacts = self.store.known(Some("contact"))?.into_iter().collect();
-        *self.contacts.write().unwrap_or_else(PoisonError::into_inner) = contacts;
+        *self
+            .contacts
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = contacts;
         let mut done = Ok(());
         let mut keep = |result: Result<()>| {
             if done.is_ok() {
@@ -382,7 +437,11 @@ impl Engine {
     #[must_use]
     pub fn followed(&self) -> Vec<Arc<Known>> {
         let games = self.games.read().unwrap_or_else(PoisonError::into_inner);
-        games.values().filter(|known| self.follows(&known.terms)).cloned().collect()
+        games
+            .values()
+            .filter(|known| self.follows(&known.terms))
+            .cloned()
+            .collect()
     }
 
     /// Take in the lines that arrived and note which games they touch.
@@ -398,7 +457,12 @@ impl Engine {
                 self.touch(work, entry, &followed)?;
             }
         }
-        let here: Vec<Ref> = work.lacking.iter().filter(|id| self.has_what_it_lacked(id)).copied().collect();
+        let here: Vec<Ref> = work
+            .lacking
+            .iter()
+            .filter(|id| self.has_what_it_lacked(id))
+            .copied()
+            .collect();
         for id in here {
             work.lacking.remove(&id);
             work.stale.insert(id);
@@ -414,18 +478,29 @@ impl Engine {
                 if self.follows(&terms) {
                     self.meet(&terms)?;
                 }
-                self.put(Known { terms, announced: entry.at, view: None });
+                self.put(Known {
+                    terms,
+                    announced: entry.at,
+                    view: None,
+                });
             }
             return Ok(());
         }
-        let named = entry.body.get("game").and_then(Json::as_str).and_then(|text| Ref::parse(text).ok());
+        let named = entry
+            .body
+            .get("game")
+            .and_then(Json::as_str)
+            .and_then(|text| Ref::parse(text).ok());
         if let Some(id) = named {
             work.stale.insert(id);
         }
         for known in followed {
             let terms = &known.terms;
             let speaks = terms.host == entry.feed || terms.witnesses.contains(&entry.feed);
-            if speaks || entry.kind == "vouch" || (entry.kind == "settle" && terms.honors.contains(&entry.feed)) {
+            if speaks
+                || entry.kind == "vouch"
+                || (entry.kind == "settle" && terms.honors.contains(&entry.feed))
+            {
                 work.stale.insert(terms.id);
             }
         }
@@ -434,14 +509,18 @@ impl Engine {
 
     /// Whether bytes arrived that a page needs. Missing lines name their game, so they make it stale by themselves.
     fn has_what_it_lacked(&self, id: &Ref) -> bool {
-        let Some(view) = self.game(id).and_then(|known| known.view.clone()) else { return true };
+        let Some(view) = self.game(id).and_then(|known| known.view.clone()) else {
+            return true;
+        };
         let needed = view.game.needs.iter().filter_map(|need| match need {
             Need::Bytes(name) => Some(*name),
             Need::Line(_) | Need::Vouch(..) => None,
         });
         let waiting = view.game.rounds.iter().flat_map(|round| &round.waiting_for);
         let arrived = |name: Ref| self.store.has_blob(&name).unwrap_or(false);
-        needed.chain(waiting.filter_map(|line| answer_of(&view.facts, line))).any(arrived)
+        needed
+            .chain(waiting.filter_map(|line| answer_of(&view.facts, line)))
+            .any(arrived)
     }
 
     /// A game read again from its lines, if something about it changed.
@@ -456,14 +535,23 @@ impl Engine {
         let split = self.store.forked()?.into_iter().collect();
         let facts = gather(terms.clone(), lines.iter().map(AsRef::as_ref), &split);
         let game = replay(&facts, self);
-        if !game.needs.is_empty() || game.rounds.iter().any(|round| !round.waiting_for.is_empty()) {
+        if !game.needs.is_empty()
+            || game
+                .rounds
+                .iter()
+                .any(|round| !round.waiting_for.is_empty())
+        {
             work.lacking.insert(terms.id);
         }
         self.meet_players(work, &facts)?;
         let view = Arc::new(View { facts, game });
         let announced = known.as_ref().map_or(0, |known| known.announced);
         self.events.compare(self, &view)?;
-        self.put(Known { terms: terms.clone(), announced, view: Some(view.clone()) });
+        self.put(Known {
+            terms: terms.clone(),
+            announced,
+            view: Some(view.clone()),
+        });
         work.next.remove(&terms.id);
         Ok(view)
     }
@@ -489,18 +577,31 @@ impl Engine {
         let mut last = String::new();
         for _ in 0..MOST_STEPS {
             let now = self.now();
-            if !work.stale.contains(&terms.id) && work.next.get(&terms.id).is_some_and(|next| now < *next) {
+            if !work.stale.contains(&terms.id)
+                && work.next.get(&terms.id).is_some_and(|next| now < *next)
+            {
                 return Ok(());
             }
             let view = self.view(work, terms)?;
-            let moves = if self.acts() { self.due(&view, now) } else { Vec::new() };
+            let moves = if self.acts() {
+                self.due(&view, now)
+            } else {
+                Vec::new()
+            };
             if moves.is_empty() {
                 work.next.insert(terms.id, self.next_moment(terms, now));
                 return Ok(());
             }
-            last = moves.iter().map(|(step, ..)| format!("{} {:?}", step.kind, step.body)).collect::<Vec<_>>().join("; ");
+            last = moves
+                .iter()
+                .map(|(step, ..)| format!("{} {:?}", step.kind, step.body))
+                .collect::<Vec<_>>()
+                .join("; ");
             for (step, blobs, private) in moves {
-                let private: Vec<_> = private.iter().map(|(kind, name, value)| (*kind, name.as_str(), value.clone())).collect();
+                let private: Vec<_> = private
+                    .iter()
+                    .map(|(kind, name, value)| (*kind, name.as_str(), value.clone()))
+                    .collect();
                 self.say(step.kind, step.body, &blobs, &private)?;
             }
             self.learn(work)?;
@@ -528,7 +629,10 @@ impl Engine {
                 span.due,
                 span.due + PATIENCE,
             ];
-            next = moments.into_iter().filter(|at| *at > now).fold(next, u64::min);
+            next = moments
+                .into_iter()
+                .filter(|at| *at > now)
+                .fold(next, u64::min);
         }
         next
     }
@@ -542,16 +646,26 @@ impl Engine {
         let mut plain = |step: Move| out.push((step, Vec::new(), Vec::new()));
         if self.speaks(terms) {
             let secret = self.store.me().private(&format!("draw {}", terms.id));
-            moves::pledge(facts, me, &secret, now).into_iter().for_each(&mut plain);
-            moves::stamps(facts, &view.game, me, now, self).into_iter().for_each(&mut plain);
-            moves::drops(facts, &view.game, me, &secret, now).into_iter().for_each(&mut plain);
-            moves::check_in(facts, &view.game, me, now).into_iter().for_each(&mut plain);
+            moves::pledge(facts, me, &secret, now)
+                .into_iter()
+                .for_each(&mut plain);
+            moves::stamps(facts, &view.game, me, now, self)
+                .into_iter()
+                .for_each(&mut plain);
+            moves::drops(facts, &view.game, me, &secret, now)
+                .into_iter()
+                .for_each(&mut plain);
+            moves::check_in(facts, &view.game, me, now)
+                .into_iter()
+                .for_each(&mut plain);
         }
         if self.joined(&terms.id) {
-            plan::ask(facts, me, self.shards(&terms.id), now).into_iter().for_each(&mut plain);
+            plan::ask(facts, me, self.shards(&terms.id), now)
+                .into_iter()
+                .for_each(&mut plain);
         }
         if !out.is_empty() {
-            return out;                       // these change what a host's page is based on, so read again first
+            return out; // these change what a host's page is based on, so read again first
         }
         out.extend(self.sealed(view, now));
         if terms.host == me {
@@ -564,7 +678,12 @@ impl Engine {
         let facts = &view.facts;
         let invited = invitations(facts, &view.game);
         let settlements = self.settlements(&facts.terms);
-        let desk = HostDesk { now, invited: &invited, settlements: &settlements, patience: PATIENCE };
+        let desk = HostDesk {
+            now,
+            invited: &invited,
+            settlements: &settlements,
+            patience: PATIENCE,
+        };
         let mut page = moves::host_move(facts, &view.game, &desk, self)?;
         let blobs = page.page.take().into_iter().collect();
         Some((page, blobs, Vec::new()))
@@ -573,15 +692,27 @@ impl Engine {
     /// Settled work at other hosts that these terms count toward a seat.
     fn settlements(&self, terms: &Terms) -> Settlements {
         let mut out = Settlements::new();
-        for known in self.games().iter().filter(|known| terms.honors.contains(&known.terms.host)) {
-            let Some(view) = known.view.as_ref().filter(|view| !view.game.halted) else { continue };
+        for known in self
+            .games()
+            .iter()
+            .filter(|known| terms.honors.contains(&known.terms.host))
+        {
+            let Some(view) = known.view.as_ref().filter(|view| !view.game.halted) else {
+                continue;
+            };
             for round in &view.game.rounds {
                 let (Some(Settle::Paid(page)), Some(line)) =
                     (&round.settle, view.facts.host.get(&(Step::Settle, round.n)))
                 else {
                     continue;
                 };
-                for who in page.results.iter().filter(|row| row.3 > 0).map(|row| row.0).collect::<BTreeSet<_>>() {
+                for who in page
+                    .results
+                    .iter()
+                    .filter(|row| row.3 > 0)
+                    .map(|row| row.0)
+                    .collect::<BTreeSet<_>>()
+                {
                     out.entry(who).or_default().push(line.mark.id);
                 }
             }
@@ -597,8 +728,17 @@ impl Engine {
     fn sealed(&self, view: &View, now: u64) -> Option<Due> {
         let (facts, me) = (&view.facts, self.me());
         let terms = &facts.terms;
-        let salt = |round: u64, answer: &Ref| self.store.me().private(&format!("salt {} {round} {answer}", terms.id));
-        let answer_of = |seal: &Seal| self.store.private("sealed", &seal.commit.to_string()).ok().flatten();
+        let salt = |round: u64, answer: &Ref| {
+            self.store
+                .me()
+                .private(&format!("salt {} {round} {answer}", terms.id))
+        };
+        let answer_of = |seal: &Seal| {
+            self.store
+                .private("sealed", &seal.commit.to_string())
+                .ok()
+                .flatten()
+        };
         let kept = |line: &Ref| {
             let seal = facts.sealed.get(line)?.what;
             let answer = Ref::of(&answer_of(&seal)?);
@@ -606,20 +746,29 @@ impl Engine {
         };
         if let Some(step) = plan::opening(facts, &view.game, me, now, kept) {
             let mine = facts.sealed.values().filter(|said| said.mark.by == me);
-            let blobs = mine.filter_map(|said| answer_of(&said.what)).filter(|raw| names(&step, raw)).take(1).collect();
+            let blobs = mine
+                .filter_map(|said| answer_of(&said.what))
+                .filter(|raw| names(&step, raw))
+                .take(1)
+                .collect();
             return Some((step, blobs, Vec::new()));
         }
         let round = plan::sealing(facts, &view.game, me, now)?;
-        let best = self.best(&terms.id).filter(|best| best.score > self.record(view))?;
+        let best = self
+            .best(&terms.id)
+            .filter(|best| best.score > self.record(view))?;
         let raw = write_answer(&best.answer).ok()?;
         let answer = Ref::of(&raw);
         let step = plan::seal(facts, me, round, &answer, &salt(round, &answer));
         let commit = step.body.get("commit")?.as_str()?.to_owned();
-        let mine = facts.sealed.values().filter(|said| said.mark.by == me && said.what.round == round);
+        let mine = facts
+            .sealed
+            .values()
+            .filter(|said| said.mark.by == me && said.what.round == round);
         let (mut count, mut last) = (0, 0);
         for said in mine {
             if said.what.commit.to_string() == commit {
-                return None;                  // this very answer is sealed already
+                return None; // this very answer is sealed already
             }
             (count, last) = (count + 1, last.max(said.mark.at));
         }
@@ -635,7 +784,9 @@ impl Engine {
     #[must_use]
     pub fn record(&self, view: &View) -> u64 {
         match view.facts.terms.reward {
-            Reward::Sealed(prices) if !view.facts.terms.drawn() => view.game.history.record.unwrap_or(prices.start),
+            Reward::Sealed(prices) if !view.facts.terms.drawn() => {
+                view.game.history.record.unwrap_or(prices.start)
+            }
             _ => 0,
         }
     }
@@ -643,8 +794,13 @@ impl Engine {
 
 /// The right to write for the person of this folder. `None` if another program has it.
 fn claim(folder: &Path) -> Result<Option<File>> {
-    let failed = |error: std::io::Error| Error::new("OSError", format!("the folder of PopperPad: {error}"));
-    let file = File::options().create(true).append(true).open(folder.join("engine.lock")).map_err(failed)?;
+    let failed =
+        |error: std::io::Error| Error::new("OSError", format!("the folder of PopperPad: {error}"));
+    let file = File::options()
+        .create(true)
+        .append(true)
+        .open(folder.join("engine.lock"))
+        .map_err(failed)?;
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
         Err(TryLockError::WouldBlock) => Ok(None),
@@ -654,9 +810,16 @@ fn claim(folder: &Path) -> Result<Option<File>> {
 
 fn read_parts(text: &str) -> BTreeMap<Ref, Part> {
     let saved = loads(text).ok();
-    let rows = saved.as_ref().and_then(Json::as_object).into_iter().flatten();
+    let rows = saved
+        .as_ref()
+        .and_then(Json::as_object)
+        .into_iter()
+        .flatten();
     rows.filter_map(|(id, part)| {
-        let part = Part { shards: part.get("shards")?.as_u64()?, watch: part.get("watch")?.as_bool()? };
+        let part = Part {
+            shards: part.get("shards")?.as_u64()?,
+            watch: part.get("watch")?.as_bool()?,
+        };
         Some((Ref::parse(id).ok()?, part))
     })
     .collect()
@@ -670,7 +833,11 @@ fn names(step: &Move, raw: &[u8]) -> bool {
 }
 
 fn plan_round(terms: &Terms, now: u64) -> u64 {
-    popperpad_commons::rounds::round_at(terms, now).unwrap_or(if now < terms.clock.opens { 0 } else { terms.clock.rounds })
+    popperpad_commons::rounds::round_at(terms, now).unwrap_or(if now < terms.clock.opens {
+        0
+    } else {
+        terms.clock.rounds
+    })
 }
 
 /// From here on the best answer is sealed whatever it is. The last tenth of the working time is kept for the way to the
@@ -684,8 +851,17 @@ pub fn seal_from(terms: &Terms, n: u64) -> u64 {
 /// Who brought whom, among the people of one game. A guest who knows several takes the one with a seat.
 fn invitations(facts: &Facts, game: &Game) -> Invited {
     let mut out = Invited::new();
-    for (by, guest) in facts.vouches.iter().filter(|(by, guest)| facts.invited(*guest, *by)) {
-        let seated = |who: &Key| game.history.earned.get(who).is_some_and(|units| *units >= facts.terms.bar);
+    for (by, guest) in facts
+        .vouches
+        .iter()
+        .filter(|(by, guest)| facts.invited(*guest, *by))
+    {
+        let seated = |who: &Key| {
+            game.history
+                .earned
+                .get(who)
+                .is_some_and(|units| *units >= facts.terms.bar)
+        };
         match out.get(guest) {
             Some(old) if seated(old) || !seated(by) => {}
             _ => {
@@ -699,11 +875,17 @@ fn invitations(facts: &Facts, game: &Game) -> Invited {
 /// The best opened answer so far: (who, score, name of the answer).
 #[must_use]
 pub fn best_answer(view: &View) -> Option<(Key, u64, Ref)> {
-    let scored = view.game.rounds.iter().filter_map(|round| match &round.settle {
-        Some(Settle::Scored(page)) => Some(page),
-        _ => None,
-    });
-    let best = scored.flat_map(|page| &page.scores).max_by(|a, b| a.2.cmp(&b.2).then(b.3.cmp(&a.3)))?;
+    let scored = view
+        .game
+        .rounds
+        .iter()
+        .filter_map(|round| match &round.settle {
+            Some(Settle::Scored(page)) => Some(page),
+            _ => None,
+        });
+    let best = scored
+        .flat_map(|page| &page.scores)
+        .max_by(|a, b| a.2.cmp(&b.2).then(b.3.cmp(&a.3)))?;
     Some((best.0, best.2, answer_of(&view.facts, &best.3)?))
 }
 
@@ -712,14 +894,26 @@ pub fn best_answer(view: &View) -> Option<(Key, u64, Ref)> {
 pub fn answer_of(facts: &Facts, line: &Ref) -> Option<Ref> {
     let results = facts.results.values().flat_map(BTreeMap::values).flatten();
     let opened = facts.opened.values().flat_map(BTreeMap::values).flatten();
-    let found = results.filter(|said| said.mark.id == *line).map(|said| said.what).next();
-    found.or_else(|| opened.filter(|said| said.mark.id == *line).map(|said| said.what.answer).next())
+    let found = results
+        .filter(|said| said.mark.id == *line)
+        .map(|said| said.what)
+        .next();
+    found.or_else(|| {
+        opened
+            .filter(|said| said.mark.id == *line)
+            .map(|said| said.what.answer)
+            .next()
+    })
 }
 
 /// The shards of one person in a round that is not settled.
 #[must_use]
 pub fn dealt_to(view: &View, who: Key) -> BTreeSet<u64> {
-    let open = view.game.rounds.iter().filter(|round| round.settle.is_none());
+    let open = view
+        .game
+        .rounds
+        .iter()
+        .filter(|round| round.settle.is_none());
     open.filter_map(|round| match &round.first {
         First::Deal(page) => Some(page),
         First::Lock(_) => None,
@@ -749,19 +943,40 @@ impl Engine {
     /// Whether somebody was reached lately.
     #[must_use]
     pub fn online(&self) -> bool {
-        let last = self.store.setting("last-sync").ok().flatten().and_then(|text| text.parse::<u64>().ok());
+        let last = self
+            .store
+            .setting("last-sync")
+            .ok()
+            .flatten()
+            .and_then(|text| text.parse::<u64>().ok());
         last.is_some_and(|last| self.now() <= last + RECENT)
     }
 
     /// Read a game body the way every other computer will, without writing anything.
     pub fn rehearse(&self, body: &Json) -> Result<Terms> {
-        let draft = Draft { feed: self.me(), seq: 0, prev: None, at: self.now(), kind: "game", body: body.clone() };
-        terms::read(&popperpad_commons::entry::write(draft, |message| self.store.me().sign(message))?)
+        let draft = Draft {
+            feed: self.me(),
+            seq: 0,
+            prev: None,
+            at: self.now(),
+            kind: "game",
+            body: body.clone(),
+        };
+        terms::read(&popperpad_commons::entry::write(draft, |message| {
+            self.store.me().sign(message)
+        })?)
     }
 
     /// Read any line the way every other computer will, without writing anything.
     pub fn read_back(&self, kind: &str, body: &Json) -> Result<()> {
-        let draft = Draft { feed: self.me(), seq: 0, prev: None, at: self.now(), kind, body: body.clone() };
+        let draft = Draft {
+            feed: self.me(),
+            seq: 0,
+            prev: None,
+            at: self.now(),
+            kind,
+            body: body.clone(),
+        };
         let line = popperpad_commons::entry::write(draft, |message| self.store.me().sign(message))?;
         crate::barter::valid(&line)
     }

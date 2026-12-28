@@ -150,9 +150,10 @@ impl Family for Matmul {
 
     fn about(&self) -> &'static str {
         "Multiplying two 2 by 2 matrices takes 8 multiplications the school way, and 7 with Volker Strassen's trick of \
-         1969. Every multiplication saved for a small size makes large multiplications faster. For 3 by 3 the best known \
-         way needs 23, and nobody knows whether 22 are enough. Mod 2 is where searches usually start, a way over the \
-         integers is the one people can use."
+         1969. Every multiplication saved for a small size makes large multiplications faster. For 3 by 3, 23 are proved \
+         to be the fewest with whole numbers and mod 2 (2026), while with fractions it is open between 19 and 23. For \
+         most larger sizes nobody knows the fewest. Mod 2 is where searches usually start, a way over the integers is \
+         the one people can use."
     }
 
     fn uses(&self) -> &'static [Use] {

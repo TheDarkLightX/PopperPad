@@ -4,10 +4,11 @@ The Python code in `src/popperpad` is the reference for the pad. These crates im
 
 - `popperpad-core`: the functional core. It has no files, clocks, processes, environment or threads, and
   `clippy.toml` refuses the types that would bring them in.
-- `popperpad`: the shell around it. So far the object store, the log, the journal of acknowledgements, the pad that
-  joins them, the market, signing keys and the programs `popperpad` and `popperpad-literature-importer`. A pad on disk
-  belongs to neither language: both can write it at the same time. `popperpad` does not have these commands yet:
-  `prove`, `refute`, `doctor`, `kurate-discover`, `bundle`, `adapter`, `dashboard` and `tui`.
+- `popperpad`: the shell around it: the object store, the log, the journal of acknowledgements, the pad that joins
+  them, the market, signing keys, the runner of recipes, bundles, the clients for IPFS and Kurate, and the programs
+  `popperpad` and `popperpad-literature-importer`. A pad on disk belongs to neither language: both can write it at the
+  same time. `popperpad` has every command of the Python program. What no command of that program reaches is not here:
+  the adapters for a local folder, a registry, a chain and Tau, and imports that take over what a bundle proves.
 - `popperpad-parity`: named calls that both implementations answer. For a pad, a call is a list of steps on a new
   folder, and an answer has a digest of every file's name, mode and content after each step. Its test
   replays the reference's recorded answers from `vectors/rust`. See `tools/rust_parity` for how they are recorded, and
@@ -61,8 +62,28 @@ The [compute commons](../docs/commons/README.md) has no Python counterpart. Rust
 - Where Python answers in the order of a set, which differs between runs, Rust answers in the order of the text.
 - The sums of floats in `mechanism::legacy` are those of Python 3.12. Earlier versions do not make up for rounding.
 - A position in a plan chart or a rule is never negative. Python counts a negative rule position from the end.
-- `recipe` has no regular expressions. It names the pattern that it needs answered, and its caller asks an engine with
-  Python's dialect and calls again.
+- `recipe` has no regular expressions. It names the pattern that it needs answered, and its caller asks `pyre` and
+  calls again. `pyre` is Python's dialect with the answers of Python's engine, with these differences: a pattern may
+  nest 490 groups, `\N{...}` is refused, and no warning is printed. Python gives another answer where its engine has a
+  fault: for a pattern that begins with a group which changes `a` or `u`, and up to 3.12 for some possessive repeats of
+  a group.
+- `${PYTHON}` in a recipe is the first `python3`, or else `python`, on the `PATH`. In Python it is the interpreter that
+  runs PopperPad.
+- A program that a recipe names must have a format that the system knows, or begin with `#!`. Python's gives any other
+  file to a shell if the C library does.
+- The runner keeps no more output in memory than a recipe allows, and reads past the rest. Python keeps all of it.
+- `doctor` reads the log once. Python reads it several times, so a pad that somebody writes to at that moment can show
+  Python two states.
+- Of several files that do not belong in a bundle, the first in the order of the text is named. In Python it depends on
+  the file system.
+- The clients for IPFS and Kurate refuse a reply with two lengths that contradict each other, and signs or spaces in
+  the size of a chunk. Not every release of Python does. If `SSL_CERT_FILE` or `SSL_CERT_DIR` is set, only
+  the certificates that it names are trusted. Python also trusts the usual ones of the other kind.
+- `kurate-discover` gives up after an hour in all, and does not follow a server to an `ftp` address.
+- `dashboard` prints what Python's `rich` prints for the same screen, and always in UTF-8. How wide a character of an
+  uncommon script is depends on the version of a table in both.
+- `tui` shows the same as Python's and has the same keys, in another design. It has no mouse, no command palette and
+  no themes, and shows one line for each object in the list. It needs a terminal. Ctrl+C ends it too.
 - An exit code that was observed is an `i64`. Byte sizes and durations are `u64`.
 - A frozen value and a plain one are the same `Json`, so an error text shows a frozen array as a list, not as a tuple.
   The texts of `refinement` show Python's tuples and `FrozenDict`s, because answers commit to them.
@@ -87,4 +108,5 @@ The [compute commons](../docs/commons/README.md) has no Python counterpart. Rust
 - A standard stream that is closed counts as an empty file. An output that nobody reads ends the program with exit
   code 1, not 120.
 - A path that begins with two slashes is shown with one.
-- `plan-checks` takes hypothesis refs that an option stands between. Python's parser refuses the later ones.
+- `plan-checks` and `bundle export` take refs that an option stands between. Python's parser refuses the later ones.
+  `--pad` can also stand between `adapter`, `ipfs` and what follows.

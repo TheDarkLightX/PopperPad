@@ -44,6 +44,10 @@ fn settings(params: &Json) -> Result<Settings> {
         return bad("words of one weight always differ in an even number of places, so the distance is even");
     }
     let beat = fields.between("beat", 1, MOST_WORDS)?;
+    // A word is written with brackets and up to three characters for each one, and the answer has more words than this.
+    if (beat + 1) * (3 * u64::from(w) + 2) + 2 > crate::MAX_ANSWER as u64 {
+        return bad("a code this large could not be sent");
+    }
     Ok(Settings { n, d, w, beat })
 }
 

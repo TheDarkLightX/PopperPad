@@ -40,7 +40,10 @@ impl Event {
             at: value.get("at")?.as_u64()?,
             kind: value.get("kind")?.as_str()?.to_owned(),
             text: value.get("text")?.as_str()?.to_owned(),
-            about: value.get("ref")?.as_str().and_then(|text| Ref::parse(text).ok()),
+            about: value
+                .get("ref")?
+                .as_str()
+                .and_then(|text| Ref::parse(text).ok()),
             big: value.get("big")?.as_bool()?,
         })
     }
@@ -49,7 +52,12 @@ impl Event {
 impl Events {
     pub fn load(store: &Store) -> Result<Self> {
         let saved = store.setting("events")?.and_then(|text| loads(&text).ok());
-        let events = saved.as_ref().and_then(Json::as_array).unwrap_or_default().iter().filter_map(Event::read);
+        let events = saved
+            .as_ref()
+            .and_then(Json::as_array)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(Event::read);
         Ok(Self(Mutex::new(events.collect())))
     }
 
@@ -65,7 +73,10 @@ impl Events {
         let extra = events.len().saturating_sub(MOST);
         events.drain(..extra);
         let text = encode(&Json::Array(events.iter().map(Event::json).collect()))?;
-        store.set_setting("events", Some(&String::from_utf8(text).expect("JSON is text")))
+        store.set_setting(
+            "events",
+            Some(&String::from_utf8(text).expect("JSON is text")),
+        )
     }
 
     /// Tell what is new in a game since the last time, also across restarts.
@@ -73,25 +84,54 @@ impl Events {
         let (store, terms) = (&engine.store, &view.facts.terms);
         let slot = format!("told:{}", terms.id);
         let told = store.setting(&slot)?.unwrap_or_default();
-        let mut told = told.split(' ').map(|part| part.parse::<usize>().unwrap_or(0));
+        let mut told = told
+            .split(' ')
+            .map(|part| part.parse::<usize>().unwrap_or(0));
         let (rounds, faults) = (told.next().unwrap_or(0), told.next().unwrap_or(0));
-        let settled = view.game.rounds.iter().filter(|round| round.settle.is_some()).count();
+        let settled = view
+            .game
+            .rounds
+            .iter()
+            .filter(|round| round.settle.is_some())
+            .count();
         for round in view.game.rounds.iter().take(settled).skip(rounds) {
-            if let Some(event) = round.settle.as_ref().and_then(|settle| sentence(engine, view, round.n, settle)) {
+            if let Some(event) = round
+                .settle
+                .as_ref()
+                .and_then(|settle| sentence(engine, view, round.n, settle))
+            {
                 self.tell(store, event)?;
             }
         }
-        for fault in view.game.faults.iter().skip(faults).filter(|fault| fault.what.stops()) {
+        for fault in view
+            .game
+            .faults
+            .iter()
+            .skip(faults)
+            .filter(|fault| fault.what.stops())
+        {
             let text = format!(
                 "{} broke a rule in \"{}\": {}. The rounds before it still count.",
                 people::name(store, &fault.who),
                 terms.title,
                 broke(fault.what)
             );
-            self.tell(store, Event { at: engine.now(), kind: "trouble".into(), text, about: Some(terms.id), big: false })?;
+            self.tell(
+                store,
+                Event {
+                    at: engine.now(),
+                    kind: "trouble".into(),
+                    text,
+                    about: Some(terms.id),
+                    big: false,
+                },
+            )?;
         }
         if (settled, view.game.faults.len()) != (rounds, faults) {
-            store.set_setting(&slot, Some(&format!("{settled} {}", view.game.faults.len())))?;
+            store.set_setting(
+                &slot,
+                Some(&format!("{settled} {}", view.game.faults.len())),
+            )?;
         }
         Ok(())
     }
@@ -114,23 +154,44 @@ pub const fn broke(what: Broke) -> &'static str {
 fn sentence(engine: &Engine, view: &View, n: u64, settle: &Settle) -> Option<Event> {
     let (me, terms) = (engine.me(), &view.facts.terms);
     let at = popperpad_commons::rounds::window(terms, n).due;
-    let event = |kind: &str, text: String, big| Some(Event { at, kind: kind.into(), text, about: Some(terms.id), big });
+    let event = |kind: &str, text: String, big| {
+        Some(Event {
+            at,
+            kind: kind.into(),
+            text,
+            about: Some(terms.id),
+            big,
+        })
+    };
     let host = people::name(&engine.store, &terms.host);
     match settle {
         Settle::Paid(page) => {
-            let units: u64 = page.results.iter().filter(|row| row.0 == me).map(|row| row.3).sum();
+            let units: u64 = page
+                .results
+                .iter()
+                .filter(|row| row.0 == me)
+                .map(|row| row.3)
+                .sum();
             let wrong = page.missed.iter().filter(|(who, _)| *who == me).count();
             if wrong > 0 {
-                return event("trouble", format!("{wrong} of your answers for {host} did not pass the check."), false);
+                return event(
+                    "trouble",
+                    format!("{wrong} of your answers for {host} did not pass the check."),
+                    false,
+                );
             }
             if units == 0 {
                 return None;
             }
-            let piece = popperpad_kernels::get(&terms.family).map_or("case", popperpad_kernels::Family::piece);
+            let piece = popperpad_kernels::get(&terms.family)
+                .map_or("case", popperpad_kernels::Family::piece);
             let text = if units == 1 {
                 format!("Your computer checked 1 {piece} for {host}. It holds.")
             } else {
-                format!("Your computer checked {} {piece}s for {host}. All of them hold.", grouped(units))
+                format!(
+                    "Your computer checked {} {piece}s for {host}. All of them hold.",
+                    grouped(units)
+                )
             };
             event("checked", text, false)
         }
@@ -138,11 +199,19 @@ fn sentence(engine: &Engine, view: &View, n: u64, settle: &Settle) -> Option<Eve
             let (winner, _) = page.paid.first()?;
             let mine = page.paid.iter().any(|(who, _)| *who == me);
             let title = &terms.title;
-            let who = if mine { "You".to_owned() } else { people::name(&engine.store, winner) };
+            let who = if mine {
+                "You".to_owned()
+            } else {
+                people::name(&engine.store, winner)
+            };
             if terms.play == Play::Duel {
                 return event("find", format!("{who} settled \"{title}\"."), mine);
             }
-            event("record", format!("{who} moved the record in \"{title}\"."), mine)
+            event(
+                "record",
+                format!("{who} moved the record in \"{title}\"."),
+                mine,
+            )
         }
     }
 }

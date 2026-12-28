@@ -23,10 +23,22 @@ pub struct Pond {
 impl Pond {
     pub fn open(home: &Path) -> Result<Self> {
         // The last visit ran ahead of the real time, and nobody can write lines that are older than their last.
-        let latest = open_home(&home.join("host"))?.heads()?.iter().map(|head| head.at).max().unwrap_or(0);
+        let latest = open_home(&home.join("host"))?
+            .heads()?
+            .iter()
+            .map(|head| head.at)
+            .max()
+            .unwrap_or(0);
         let pace = Pace::fast(SPEED, latest + 1);
-        let host = Node::start(&home.join("host"), pace.clone(), Some(([127, 0, 0, 1], 0).into()))?;
-        let address = format!("http://{}", host.address().expect("the host was started as a relay"));
+        let host = Node::start(
+            &home.join("host"),
+            pace.clone(),
+            Some(([127, 0, 0, 1], 0).into()),
+        )?;
+        let address = format!(
+            "http://{}",
+            host.address().expect("the host was started as a relay")
+        );
         let mut others = vec![host];
         for name in WITNESSES.iter().chain(&HELPERS) {
             others.push(Node::start(&home.join(name), pace.clone(), None)?);
@@ -34,12 +46,16 @@ impl Pond {
         let mine = Node::start(&home.join("mine"), pace, None)?;
         for node in others[1..].iter().chain([&mine]) {
             for old in node.engine.store.peers()? {
-                node.engine.store.drop_peer(&old.address.to_string())?;      // the host gets another port each time
+                node.engine.store.drop_peer(&old.address.to_string())?; // the host gets another port each time
             }
-            node.engine.store.add_peer(&address, "hand", node.engine.now())?;
+            node.engine
+                .store
+                .add_peer(&address, "hand", node.engine.now())?;
         }
         // The clock runs fast here, so quiet hours would come round every few minutes.
-        mine.engine.crew.change(&mine.engine.store, |rules| rules.quiet = None)?;
+        mine.engine
+            .crew
+            .change(&mine.engine.store, |rules| rules.quiet = None)?;
         let pond = Self { mine, others };
         pond.meet()?;
         pond.play()?;
@@ -58,7 +74,10 @@ impl Pond {
 
     fn play(&self) -> Result<()> {
         let host = &self.others[0].engine;
-        let mut witnesses: Vec<Key> = self.others[1..=WITNESSES.len()].iter().map(|node| node.engine.me()).collect();
+        let mut witnesses: Vec<Key> = self.others[1..=WITNESSES.len()]
+            .iter()
+            .map(|node| node.engine.me())
+            .collect();
         witnesses.sort_unstable();
         let mut games = Vec::new();
         for template in templates::club_night() {
@@ -83,7 +102,11 @@ impl Pond {
 }
 
 fn greet(store: &Store, who: &Key, now: u64) -> Result<()> {
-    if store.vouches(&store.me().id)?.iter().any(|entry| entry.body.get("key") == Some(&(*who).into())) {
+    if store
+        .vouches(&store.me().id)?
+        .iter()
+        .any(|entry| entry.body.get("key") == Some(&(*who).into()))
+    {
         return Ok(());
     }
     store.append("vouch", object! {"key" => *who}, now, &[], &[])?;

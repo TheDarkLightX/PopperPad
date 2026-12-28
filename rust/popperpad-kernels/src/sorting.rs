@@ -81,7 +81,8 @@ impl Family for Sorting {
 
     fn about(&self) -> &'static str {
         "A fixed list of compare-and-swap steps that sorts any input. Chips and fast libraries use such networks for \
-         small sorts. The fewest steps are proved for up to 12 inputs and open from 13 on. Below that, this is practice."
+         small sorts. The fewest steps are proved for up to 12 inputs, and for 13 and 16 a proof was reported in 2026 that \
+         the list used here does not show yet. Up to 12, this is practice."
     }
 
     fn uses(&self) -> &'static [Use] {

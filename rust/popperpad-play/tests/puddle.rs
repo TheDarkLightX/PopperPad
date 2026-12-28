@@ -50,15 +50,26 @@ impl Puddle {
         }
         let clock = self.clock.clone();
         let crew = Crew::new(&store).expect("a crew");
-        crew.change(&store, |rules| (rules.on, rules.unwatched, rules.quiet) = (true, true, None)).expect("settings");
+        crew.change(&store, |rules| {
+            (rules.on, rules.unwatched, rules.quiet) = (true, true, None)
+        })
+        .expect("settings");
         crew.page(true);
-        let engine = Engine::new(store, Clock::of(move || clock.load(Ordering::SeqCst)), crew).expect("an engine");
-        engine.store.set_setting("last-sync", Some("99999999999")).expect("a store");
+        let engine = Engine::new(store, Clock::of(move || clock.load(Ordering::SeqCst)), crew)
+            .expect("an engine");
+        engine
+            .store
+            .set_setting("last-sync", Some("99999999999"))
+            .expect("a store");
         self.awake.insert(name, engine);
     }
 
     fn sleep(&mut self, name: &str) {
-        self.awake.remove(name).expect("somebody who is awake").crew.close();
+        self.awake
+            .remove(name)
+            .expect("somebody who is awake")
+            .crew
+            .close();
     }
 
     fn now(&self) -> u64 {
@@ -84,16 +95,28 @@ impl Puddle {
                     continue;
                 }
                 for head in other.store.heads().expect("heads") {
-                    let next = engine.store.head(&head.feed).expect("a head").map_or(0, |mine| mine.seq + 1);
+                    let next = engine
+                        .store
+                        .head(&head.feed)
+                        .expect("a head")
+                        .map_or(0, |mine| mine.seq + 1);
                     if next <= head.seq {
                         let raws = other.store.raws(&head.feed, next, 4 << 20).expect("lines");
-                        let taken = engine.store.take(raws.iter().map(Vec::as_slice), self.now()).expect("valid lines");
+                        let taken = engine
+                            .store
+                            .take(raws.iter().map(Vec::as_slice), self.now())
+                            .expect("valid lines");
                         news += taken.added.len();
                     }
                 }
                 for name in engine.store.missing(1_000).expect("a list") {
                     if let Some(data) = other.store.blob(&name).expect("a store") {
-                        news += usize::from(engine.store.put_blob(&name, &data, self.now()).expect("a store"));
+                        news += usize::from(
+                            engine
+                                .store
+                                .put_blob(&name, &data, self.now())
+                                .expect("a store"),
+                        );
                     }
                 }
             }
@@ -107,13 +130,17 @@ impl Puddle {
             assert!(self.began.elapsed() < PATIENCE, "the helpers take too long");
             let before: u64 = self.awake.values().map(Engine::said).sum();
             for (name, engine) in &self.awake {
-                engine.tick().unwrap_or_else(|error| panic!("{name}: {error}"));
+                engine
+                    .tick()
+                    .unwrap_or_else(|error| panic!("{name}: {error}"));
             }
             let said = self.awake.values().map(Engine::said).sum::<u64>() - before;
             // A search for a record goes on until its round closes, so only its first find is waited for.
             let busy = self.awake.values().any(|engine| {
                 let look = engine.crew.look();
-                look.jobs.iter().any(|job| !matches!(job.purpose, Purpose::Record { .. }) || job.best.is_none())
+                look.jobs
+                    .iter()
+                    .any(|job| !matches!(job.purpose, Purpose::Record { .. }) || job.best.is_none())
             });
             if said == 0 && self.mix() == 0 {
                 if !busy {
@@ -145,18 +172,37 @@ impl Puddle {
     }
 
     fn view(&self, name: &str, game: &Ref) -> Arc<View> {
-        self.awake[name].game(game).and_then(|known| known.view.clone()).expect("a game that was read")
+        self.awake[name]
+            .game(game)
+            .and_then(|known| known.view.clone())
+            .expect("a game that was read")
     }
 
     fn settled(&self, name: &str, game: &Ref) -> usize {
-        let view = self.awake[name].game(game).and_then(|known| known.view.clone());
-        view.map_or(0, |view| view.game.rounds.iter().filter(|round| round.settle.is_some()).count())
+        let view = self.awake[name]
+            .game(game)
+            .and_then(|known| known.view.clone());
+        view.map_or(0, |view| {
+            view.game
+                .rounds
+                .iter()
+                .filter(|round| round.settle.is_some())
+                .count()
+        })
     }
 
     fn honest(&self, name: &str, game: &Ref) {
         let view = self.view(name, game);
-        assert!(view.game.faults.iter().all(|fault| !fault.what.stops()), "{name} sees {:?}", view.game.faults);
-        assert!(view.game.needs.is_empty(), "{name} lacks {:?}", view.game.needs);
+        assert!(
+            view.game.faults.iter().all(|fault| !fault.what.stops()),
+            "{name} sees {:?}",
+            view.game.faults
+        );
+        assert!(
+            view.game.needs.is_empty(),
+            "{name} lacks {:?}",
+            view.game.needs
+        );
     }
 }
 
@@ -194,7 +240,15 @@ fn sweep(count: u64, budget: u64, rounds: u64, witnesses: Vec<Key>) -> Body {
     let family = family("erdos-straus");
     let cut = family.cut(&family.example()).expect("it can be dealt");
     let reward = object! {"unit" => "credits", "rate" => 1_u64, "budget" => budget};
-    Body { play: "sweep", family, size: cut.size, count: cut.count.min(count), reward, witnesses, rounds }
+    Body {
+        play: "sweep",
+        family,
+        size: cut.size,
+        count: cut.count.min(count),
+        reward,
+        witnesses,
+        rounds,
+    }
 }
 
 const WITNESSES: [&str; 3] = ["wit1", "wit2", "wit3"];
@@ -209,57 +263,96 @@ fn a_frontier_is_shared_and_everybody_agrees() {
         puddle.awake[name].join(&game, 3).expect("joined");
     }
     puddle.until("a dealt round", |puddle| {
-        puddle.awake["ben"].game(&game).and_then(|known| known.view.clone()).is_some_and(|view| !view.game.rounds.is_empty())
+        puddle.awake["ben"]
+            .game(&game)
+            .and_then(|known| known.view.clone())
+            .is_some_and(|view| !view.game.rounds.is_empty())
     });
     puddle.sleep("ben");
     puddle.sleep("wit2");
     puddle.step();
     puddle.wake("ben");
     puddle.wake("wit2");
-    puddle.until("four settled rounds", |puddle| puddle.settled("host", &game) == 4);
+    puddle.until("four settled rounds", |puddle| {
+        puddle.settled("host", &game) == 4
+    });
     puddle.step();
 
     let reference = puddle.view("host", &game);
     for name in ["host", "ana", "ben", "cleo", "wit1"] {
         puddle.honest(name, &game);
-        assert_eq!(puddle.view(name, &game).game.owed, reference.game.owed, "{name} reads the same record");
+        assert_eq!(
+            puddle.view(name, &game).game.owed,
+            reference.game.owed,
+            "{name} reads the same record"
+        );
     }
     let paid: u64 = reference.game.owed.values().sum();
     let done = reference.game.history.low + reference.game.history.done.len() as u64;
     assert_eq!(paid, done * size, "one unit for every checked case");
     assert_eq!(done, 27, "the whole frontier is settled");
-    let earned: Vec<u64> = ["ana", "ben", "cleo"].iter().map(|name| reference.game.owed[&puddle.key(name)] / size).collect();
-    assert!(earned.iter().all(|shards| *shards == 9), "equal wishes give equal work: {earned:?}");
+    let earned: Vec<u64> = ["ana", "ben", "cleo"]
+        .iter()
+        .map(|name| reference.game.owed[&puddle.key(name)] / size)
+        .collect();
+    assert!(
+        earned.iter().all(|shards| *shards == 9),
+        "equal wishes give equal work: {earned:?}"
+    );
 
     let ana = puddle.key("ana");
-    assert_eq!(puddle.awake["ana"].book().owes(puddle.key("host"), ana), reference.game.owed[&ana]);
+    assert_eq!(
+        puddle.awake["ana"].book().owes(puddle.key("host"), ana),
+        reference.game.owed[&ana]
+    );
 }
 
 /// Sealed answers stay sealed until the lock, the best one is paid for the distance, and its record opens the next round.
 fn a_record_run_pays_the_best_answer() {
     let puddle = Puddle::of(&["host", "wit1", "wit2", "wit3", "ana", "ben"]);
-    let reward = object! {"unit" => "credits", "pot" => 900_u64, "start" => 0_u64, "target" => 9_u64};
+    let reward =
+        object! {"unit" => "credits", "pot" => 900_u64, "start" => 0_u64, "target" => 9_u64};
     let body = Body {
-        play: "relay", family: family("golomb"), size: 1, count: 1, reward, witnesses: puddle.keys(&WITNESSES), rounds: 2,
+        play: "relay",
+        family: family("golomb"),
+        size: 1,
+        count: 1,
+        reward,
+        witnesses: puddle.keys(&WITNESSES),
+        rounds: 2,
     };
     let game = puddle.open("host", &WITNESSES, body.json(puddle.now()));
     for name in ["ana", "ben"] {
         puddle.awake[name].join(&game, 1).expect("joined");
     }
     puddle.until("two sealed answers", |puddle| {
-        let view = puddle.awake["host"].game(&game).and_then(|known| known.view.clone());
-        view.is_some_and(|view| ["ana", "ben"].iter().all(|name| {
-            view.facts.sealed.values().any(|said| said.mark.by == puddle.key(name))
-        }))
+        let view = puddle.awake["host"]
+            .game(&game)
+            .and_then(|known| known.view.clone());
+        view.is_some_and(|view| {
+            ["ana", "ben"].iter().all(|name| {
+                view.facts
+                    .sealed
+                    .values()
+                    .any(|said| said.mark.by == puddle.key(name))
+            })
+        })
     });
-    assert!(puddle.view("host", &game).facts.opened.is_empty(), "nothing is open while answers still go in");
-    puddle.until("a settled round", |puddle| puddle.settled("ben", &game) >= 1);
+    assert!(
+        puddle.view("host", &game).facts.opened.is_empty(),
+        "nothing is open while answers still go in"
+    );
+    puddle.until("a settled round", |puddle| {
+        puddle.settled("ben", &game) >= 1
+    });
     puddle.step();
     for name in ["host", "ana", "ben", "wit3"] {
         puddle.honest(name, &game);
     }
     let view = puddle.view("ben", &game);
-    let Some(Settle::Scored(first)) = &view.game.rounds[0].settle else { panic!("a sealed round") };
+    let Some(Settle::Scored(first)) = &view.game.rounds[0].settle else {
+        panic!("a sealed round")
+    };
     assert!(first.record > 0, "somebody found a better answer:");
     let paid: u64 = first.paid.iter().map(|(_, amount)| amount).sum();
     assert_eq!(paid, 900 * first.record.min(9) / 9);
@@ -281,15 +374,33 @@ fn flood(engine: &Engine, terms: &Terms, from: u64, count: u64) -> Vec<Key> {
             let result = object! {"game" => terms.id, "round" => round, "shard" => n % terms.count, "answer" => rubbish};
             for (kind, at, body) in [("ask", span.asks_from, ask), ("result", span.start, result)] {
                 let (seq, prev) = last.map_or((0, None), |(seq, id)| (seq + 1, Some(id)));
-                let line = write(Draft { feed: me.id, seq, prev, at, kind, body }, |message| me.sign(message)).expect("a line");
+                let line = write(
+                    Draft {
+                        feed: me.id,
+                        seq,
+                        prev,
+                        at,
+                        kind,
+                        body,
+                    },
+                    |message| me.sign(message),
+                )
+                .expect("a line");
                 last = Some((seq, line.id));
                 raws.push(line.raw);
             }
         }
     }
     let far = window(terms, terms.clock.rounds).due;
-    let taken = engine.store.take(raws.iter().map(Vec::as_slice), far).expect("a store");
-    assert_eq!(taken.added.len(), raws.len(), "made-up keys are allowed to speak");
+    let taken = engine
+        .store
+        .take(raws.iter().map(Vec::as_slice), far)
+        .expect("a store");
+    assert_eq!(
+        taken.added.len(),
+        raws.len(),
+        "made-up keys are allowed to speak"
+    );
     keys
 }
 
@@ -300,24 +411,52 @@ fn a_flood_gains_nothing() {
     let size = body.size;
     let game = puddle.open("host", &WITNESSES, body.json(puddle.now()));
     puddle.awake["ana"].join(&game, 4).expect("joined");
-    puddle.until("a first settled round", |puddle| puddle.settled("wit1", &game) == 1);
-    let terms = puddle.awake["wit1"].game(&game).expect("just seen").terms.clone();
-    let from = popperpad_commons::rounds::round_at(&terms, puddle.now()).expect("an open round") + 1;
+    puddle.until("a first settled round", |puddle| {
+        puddle.settled("wit1", &game) == 1
+    });
+    let terms = puddle.awake["wit1"]
+        .game(&game)
+        .expect("just seen")
+        .terms
+        .clone();
+    let from =
+        popperpad_commons::rounds::round_at(&terms, puddle.now()).expect("an open round") + 1;
     let flood = flood(&puddle.awake["wit1"], &terms, from, 200);
-    puddle.until("four settled rounds", |puddle| puddle.settled("host", &game) == 4);
+    puddle.until("four settled rounds", |puddle| {
+        puddle.settled("host", &game) == 4
+    });
     puddle.step();
     puddle.honest("ana", &game);
     let (view, ana) = (puddle.view("ana", &game), puddle.key("ana"));
     for key in flood {
-        assert_eq!(view.game.owed.get(&key), None, "a wrong answer earns nothing");
+        assert_eq!(
+            view.game.owed.get(&key),
+            None,
+            "a wrong answer earns nothing"
+        );
     }
-    let given: Vec<usize> = view.game.rounds.iter().map(|round| match &round.first {
-        First::Deal(deal) => deal.dealt.iter().find(|(key, _)| *key == ana).map_or(0, |(_, shards)| shards.len()),
-        First::Lock(_) => panic!("a dealt round"),
-    }).collect();
+    let given: Vec<usize> = view
+        .game
+        .rounds
+        .iter()
+        .map(|round| match &round.first {
+            First::Deal(deal) => deal
+                .dealt
+                .iter()
+                .find(|(key, _)| *key == ana)
+                .map_or(0, |(_, shards)| shards.len()),
+            First::Lock(_) => panic!("a dealt round"),
+        })
+        .collect();
     println!("ana was dealt {given:?} of 8 a round, with 200 made-up keys from round {from} on");
-    assert!(given[3] >= 1, "whoever has a seat keeps getting work: {given:?}");
-    assert_eq!(view.game.owed[&ana], given.iter().sum::<usize>() as u64 * size);
+    assert!(
+        given[3] >= 1,
+        "whoever has a seat keeps getting work: {given:?}"
+    );
+    assert_eq!(
+        view.game.owed[&ana],
+        given.iter().sum::<usize>() as u64 * size
+    );
 }
 
 /// One asks, the other's computer does the work, a promise changes hands and is worked off.
@@ -338,14 +477,20 @@ fn two_friends_swap_work() {
     puddle.until("the answer", |_| ana.book().owes(ana.me(), ben.me()) == 5);
 
     // Other lines between the swaps, as in every real feed.
-    ana.say("vouch", object! {"key" => ben.me()}, &[], &[]).expect("a line");
-    ben.say("vouch", object! {"key" => ana.me()}, &[], &[]).expect("a line");
+    ana.say("vouch", object! {"key" => ben.me()}, &[], &[])
+        .expect("a line");
+    ben.say("vouch", object! {"key" => ana.me()}, &[], &[])
+        .expect("a line");
 
     // Ben spends ana's promise on work by ana, and it is gone.
     let second = ask(ben, ana.me(), ana.me());
-    puddle.until("the second request", |_| ana.book().deals.contains_key(&second));
+    puddle.until("the second request", |_| {
+        ana.book().deals.contains_key(&second)
+    });
     ana.take_order(&second).expect("yes");
-    puddle.until("the second answer", |_| ben.book().owes(ana.me(), ben.me()) == 0);
+    puddle.until("the second answer", |_| {
+        ben.book().owes(ana.me(), ben.me()) == 0
+    });
     assert_eq!(ben.book().owes(ben.me(), ana.me()), 0);
 }
 
@@ -354,14 +499,27 @@ fn main() {
         popperpad_helper::child::child_main();
     }
     let tests: [(&str, fn()); 4] = [
-        ("a_frontier_is_shared_and_everybody_agrees", a_frontier_is_shared_and_everybody_agrees),
-        ("a_record_run_pays_the_best_answer", a_record_run_pays_the_best_answer),
+        (
+            "a_frontier_is_shared_and_everybody_agrees",
+            a_frontier_is_shared_and_everybody_agrees,
+        ),
+        (
+            "a_record_run_pays_the_best_answer",
+            a_record_run_pays_the_best_answer,
+        ),
         ("a_flood_gains_nothing", a_flood_gains_nothing),
         ("two_friends_swap_work", two_friends_swap_work),
     ];
-    let wanted: Vec<String> = std::env::args().skip(1).filter(|word| !word.starts_with('-')).collect();
-    let chosen = tests.into_iter().filter(|(name, _)| wanted.is_empty() || wanted.iter().any(|word| name.contains(word.as_str())));
-    let running: Vec<_> = chosen.map(|(name, test)| (name, std::thread::spawn(test))).collect();
+    let wanted: Vec<String> = std::env::args()
+        .skip(1)
+        .filter(|word| !word.starts_with('-'))
+        .collect();
+    let chosen = tests.into_iter().filter(|(name, _)| {
+        wanted.is_empty() || wanted.iter().any(|word| name.contains(word.as_str()))
+    });
+    let running: Vec<_> = chosen
+        .map(|(name, test)| (name, std::thread::spawn(test)))
+        .collect();
     let mut failed = false;
     for (name, thread) in running {
         let good = thread.join().is_ok();

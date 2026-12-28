@@ -4,8 +4,9 @@
 //! in one room.
 
 use popperpad_commons::name::Key;
+use popperpad_commons::seed::step as next_draw;
 use popperpad_commons::terms::Play;
-use popperpad_commons::value::bad;
+use popperpad_commons::value::{bad, MAX_INT};
 use popperpad_core::{object, Json, Result};
 
 const DAY: u64 = 86_400;
@@ -15,6 +16,12 @@ const MINUTE: u64 = 60;
 const LOBBY: u64 = 4;
 /// Checked units that earn a seat of your own: two pieces, so that a seat costs more than it gives at once.
 const SEAT_PIECES: u64 = 2;
+
+/// Counting hard numbers, 840 · (this / 6) is the first multiple of 840 above 10^18.
+const FRACTIONS_FROM: u64 = 7_142_857_142_857_146;
+const FRACTIONS_PIECES: u64 = 2_000;
+/// Places a fractions game can start at. They all end below the largest number of the commons.
+const FRACTIONS_PLACES: u64 = (MAX_INT - FRACTIONS_FROM) / (FRACTIONS_PIECES * 1_000) - 1;
 
 /// A game body that needs only a time and witnesses.
 #[derive(Debug, Clone)]
@@ -40,6 +47,12 @@ pub enum Pay {
 impl Template {
     /// The body of a `game` line that opens soon after `now`. A game with sealed answers needs a witness.
     pub fn body(&self, now: u64, witnesses: &[Key]) -> Result<Json> {
+        self.body_for(now, witnesses, &Key([0; 32]))
+    }
+
+    /// The same for a host. Where a template covers numbers that any game could cover, the host's key and the day
+    /// decide where this one starts.
+    pub fn body_for(&self, now: u64, witnesses: &[Key], host: &Key) -> Result<Json> {
         if witnesses.is_empty() && self.play != Play::Sweep {
             return bad("sealed answers need somebody besides you who sees them arrive");
         }
@@ -72,13 +85,29 @@ impl Template {
             "about" => format!("{}\nGood for: {}", self.about, family.cause()),
             "play" => self.play.name(),
             "task" => object! {
-                "family" => self.family, "params" => self.params.clone(), "size" => size, "count" => count,
+                "family" => self.family, "params" => self.start(now, host), "size" => size, "count" => count,
             },
             "reward" => reward,
             "clock" => self.clock(now),
             "witnesses" => witnesses,
             "seats" => object! {"lobby" => LOBBY, "bar" => bar, "honors" => Vec::<Key>::new()},
         })
+    }
+
+    /// The settings, with the first number moved to a place of this host and day for the fractions.
+    fn start(&self, now: u64, host: &Key) -> Json {
+        let (Json::Object(mut params), "fractions") = (self.params.clone(), self.name) else {
+            return self.params.clone();
+        };
+        let mut seed = host.0;
+        seed[..8].copy_from_slice(&(now / DAY).to_be_bytes());
+        let drawn = next_draw(&seed);
+        let place = u64::from_be_bytes(drawn[..8].try_into().expect("8 bytes")) % FRACTIONS_PLACES;
+        params.insert(
+            "first".into(),
+            Json::from(FRACTIONS_FROM + place * FRACTIONS_PIECES * 1_000),
+        );
+        Json::Object(params)
     }
 
     fn clock(&self, now: u64) -> Json {
@@ -109,54 +138,44 @@ pub fn all() -> Vec<Template> {
             name: "test-lists",
             title: "A public library of short test lists",
             about: "Each piece is one list of tests in which every few settings meet in every combination. The lists asked \
-                    for here are shorter than the ones the United States standards institute offers as files. A finished \
-                    list can be used by anybody who tests software or devices. It does not show that no shorter one \
-                    exists.",
+                    for here are shorter than the ones the United States standards institute offers as files, and none \
+                    is shorter than the best known. A finished list can be used by anybody who tests software or \
+                    devices. It does not show that no shorter one exists. A piece takes this computer well under a \
+                    second, so the game pays nothing, only thanks, and a list found in an earlier game counts again.",
             play: Play::Sweep,
             family: "covering-library",
             params: object! {"cells" => library()},
-            pay: Pay::Dealt { count: library().len() as u64, rate: 10, budget: 12 },
+            pay: Pay::Dealt { count: library().len() as u64, rate: 0, budget: 12 },
             club: false,
         },
         Template {
             name: "fractions",
             title: "Three fractions, beyond the last number checked",
             about: "In 1948 Paul Erdős and Ernst Straus guessed that 4/n is always three unit fractions added together. A \
-                    preprint of 2025 reports that nobody finds an exception up to 10^18. This game goes on from there, \
-                    with the numbers for which no formula is known. Every checked number is new, and no pile of them can \
-                    prove the guess. One number without an answer would be a surprise worth a second look.",
+                    preprint of 2025 reports that nobody finds an exception up to 10^18. This game goes on above that, \
+                    with the numbers that Louis Mordell's formulas leave. Most of them follow from smaller numbers or \
+                    from newer formulas, and about one in ten is a prime that nobody has checked. A piece of 1,000 \
+                    numbers takes this computer a few hundredths of a second, so the game pays nothing, only thanks. \
+                    Each game starts at a place drawn from the host's key and the day, so two games rarely cover the \
+                    same numbers. No pile of checked numbers can prove the guess.",
             play: Play::Sweep,
             family: "erdos-straus",
-            // 840 * (first / 6) is the first multiple of 840 above 10^18.
-            params: object! {"first" => 7_142_857_142_857_146_u64, "size" => 1_000_u64, "numbers" => "hard"},
-            pay: Pay::Dealt { count: 200, rate: 1, budget: 40 },
+            params: object! {"first" => FRACTIONS_FROM, "size" => 1_000_u64, "numbers" => "hard"},
+            pay: Pay::Dealt { count: FRACTIONS_PIECES, rate: 0, budget: 400 },
             club: false,
         },
         vans(false),
         Template {
-            name: "law-677",
-            title: "A finite table where law 677 holds and law 255 fails",
-            about: "Take one operation ◇ on a finite set. If x = y ◇ (x ◇ ((y ◇ x) ◇ y)) always holds, must x = ((x ◇ x) ◇ x) ◇ x \
-                    hold too? The Equational Theories Project settled 22 million questions like this one. This one is one \
-                    of two it left open for finite sets (December 2025), and its authors guess that such a table exists. \
-                    A table that shows it would settle it. Nobody can win this by proving the opposite here: that needs a \
-                    proof assistant.",
-            play: Play::Duel,
-            family: "magma",
-            params: object! {"if" => "x = y ◇ (x ◇ ((y ◇ x) ◇ y))", "then" => "x = ((x ◇ x) ◇ x) ◇ x"},
-            pay: Pay::Sealed { pot: 1_000, target: 1 },
-            club: false,
-        },
-        Template {
-            name: "matmul-22",
-            title: "Three by three matrices with 22 multiplications",
-            about: "The best known way to multiply two 3 by 3 matrices needs 23 multiplications (Julian Laderman, 1976). \
-                    Nobody knows whether 22 are enough: the best proof says at least 19. A way with 22 over the integers \
-                    would be news, and the search here is a random walk that people have tried for years. Expect nothing, \
+            name: "matmul-3-3-4",
+            title: "Three by three times three by four with 28 multiplications",
+            about: "Multiplying a 3 by 3 matrix by a 3 by 4 one takes 36 multiplications the school way. The best way known \
+                    needs 29 (Alexey Smirnov, 2013, in the Lille catalogue of such ways), and nobody knows one with 28. \
+                    Only ways with whole numbers count here, which is what a program can use as it is. Proofs give far \
+                    fewer than 28 as the least possible, so it is open, but people have searched hard: expect nothing, \
                     and know that an answer would be checked in a millisecond.",
             play: Play::Duel,
             family: "matmul",
-            params: object! {"rows" => 3_u64, "inner" => 3_u64, "columns" => 3_u64, "ring" => "integers", "beat" => 23_u64},
+            params: object! {"rows" => 3_u64, "inner" => 3_u64, "columns" => 4_u64, "ring" => "integers", "beat" => 29_u64},
             pay: Pay::Sealed { pot: 1_000, target: 1 },
             club: false,
         },
@@ -190,15 +209,15 @@ pub fn all() -> Vec<Template> {
             title: "Twenty settings, three positions, fewer tests",
             about: "A device has 20 settings with 3 positions each. Trying everything takes 3,486,784,401 tests. A list in \
                     which every two settings meet in all nine ways finds most faults. The United States standards \
-                    institute offers a file with 21 tests, and the best list known has 15 (Kari Nurmela's tabu search, in \
-                    Charles Colbourn's tables). So the first six tests saved are practice, and the seventh, a list of 14, \
-                    would be new.",
+                    institute offers a file with 21 tests. The shortest possible has 15, and that is proved (Kokkala, \
+                    Meagher, Naserasr, Nurmela, Östergård and Stevens, 2019), so this is practice with a real use: every \
+                    test saved down to 15 is time saved whenever the list is run.",
             play: Play::Relay,
             family: "covering-array",
             params: object! {
                 "strength" => 2_u64, "settings" => 20_u64, "positions" => 3_u64, "beat" => 21_u64,
             },
-            pay: Pay::Sealed { pot: 1_000, target: 7 },
+            pay: Pay::Sealed { pot: 1_000, target: 6 },
             club: false,
         },
     ]
@@ -212,19 +231,20 @@ pub fn club_night() -> Vec<Template> {
             name: "club-fractions",
             title: "Every number up to 60,000 as three fractions",
             about: "Can 4/n always be written as three unit fractions, like 4/5 = 1/2 + 1/4 + 1/20? For numbers this small \
-                    the answer has long been known. This is practice: see how work is handed out, checked and paid.",
+                    the answer has long been known. This is practice: see how work is handed out and checked. A piece \
+                    takes a few milliseconds, so it pays nothing.",
             play: Play::Sweep,
             family: "erdos-straus",
             params: object! {"first" => 2_u64, "size" => 500_u64, "numbers" => "all"},
-            pay: Pay::Dealt { count: 120, rate: 1, budget: 12 },
+            pay: Pay::Dealt { count: 120, rate: 0, budget: 12 },
             club: true,
         },
         Template {
             name: "club-tests",
             title: "Ten settings, three positions, fewer tests",
             about: "Find a short list of tests in which any two of ten settings meet in all nine ways. The standards \
-                    institute of the United States offers one with 19 tests, and lists of 14 are known. This is practice, \
-                    and a person with patience can save a test by hand.",
+                    institute of the United States offers one with 19 tests, and 14 is proved to be the fewest. This is \
+                    practice, and a person with patience can save a test by hand.",
             play: Play::Relay,
             family: "covering-array",
             params: object! {
@@ -278,7 +298,6 @@ fn vans(club: bool) -> Template {
 fn library() -> Vec<Vec<u64>> {
     [
         [2, 5, 3, 12],
-        [2, 6, 3, 13],
         [2, 7, 3, 13],
         [2, 9, 3, 14],
         [2, 10, 3, 15],
@@ -362,17 +381,27 @@ mod tests {
     }
 
     #[test]
-    fn the_fractions_begin_above_the_last_number_checked() {
+    fn two_hosts_or_two_days_start_the_fractions_in_different_places() {
         let fractions = all().into_iter().find(|t| t.name == "fractions").unwrap();
-        let first = fractions
-            .params
-            .get("first")
-            .and_then(Json::as_u64)
-            .unwrap();
-        assert_eq!(first % 6, 0);
-        let multiple = 840 * u128::from(first / 6);
-        assert!(
-            multiple > 1_000_000_000_000_000_000 && multiple - 840 <= 1_000_000_000_000_000_000
-        );
+        let first = |now: u64, host: u8| {
+            let body = fractions.body_for(now, &[], &Key([host; 32])).unwrap();
+            body.get("task")
+                .and_then(|t| t.get("params"))
+                .and_then(|p| p.get("first"))
+                .and_then(Json::as_u64)
+                .unwrap()
+        };
+        let starts = [
+            first(1_800_000_000, 1),
+            first(1_800_000_000, 2),
+            first(1_800_086_400, 1),
+        ];
+        assert!(starts[0] != starts[1] && starts[0] != starts[2]);
+        assert_eq!(first(1_800_000_000, 1), first(1_800_050_000, 1));
+        for start in starts {
+            // Above 10^18, and the last piece still inside the numbers of the commons.
+            assert!(840 * u128::from(start / 6) > 1_000_000_000_000_000_000);
+            assert!(start + FRACTIONS_PIECES * 1_000 < MAX_INT);
+        }
     }
 }

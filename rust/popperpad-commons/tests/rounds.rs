@@ -201,6 +201,78 @@ fn a_host_who_ignores_a_request_it_stamped_is_caught() {
     assert!(got.faults[0].lines.contains(&ignored));
 }
 
+/// The witnesses never got Ben's sealed answer, but the host has said itself that it did.
+#[test]
+fn a_host_who_ignores_a_sealed_answer_it_stamped_is_caught() {
+    let mut world = World::new();
+    let witnesses = THREE.to_vec();
+    let game = world.open(
+        "host",
+        &Setup {
+            witnesses,
+            ..relay()
+        },
+    );
+    world.now = window(&game, 0).start;
+    seal(&mut world, &game, 0, &[("ana", 5)]);
+    world.stamp(&game, &THREE);
+    seal(&mut world, &game, 0, &[("ben", 6)]);
+    world.stamp(&game, &["host"]);
+    world.now = window(&game, 0).close;
+    world.check_in(&game, &THREE);
+    assert_eq!(world.host(&game, "host"), ["lock 0"]);
+    assert!(world.read(&game).faults.is_empty());
+    let ben = Json::from(world.id("ben"));
+    lie(&mut world, "lock", |page| {
+        let mut rows = page.get("seals").and_then(Json::as_array).unwrap().to_vec();
+        rows.retain(|row| row.as_array().unwrap()[0] != ben);
+        assert_eq!(rows.len(), 1);
+        set(page, "seals", rows);
+    });
+    assert_eq!(broke(&world.read(&game)), [Broke::LeftOut]);
+}
+
+/// One witness could be dishonest and say nothing about a line it has. So the host waits for most of them, and nobody
+/// accepts a page that rests on fewer.
+#[test]
+fn a_page_rests_on_most_of_the_witnesses() {
+    let mut world = World::new();
+    let witnesses = THREE.to_vec();
+    let game = world.open(
+        "host",
+        &Setup {
+            witnesses,
+            ..relay()
+        },
+    );
+    let span = window(&game, 0);
+    world.now = span.start;
+    let sealed = seal(&mut world, &game, 0, &[("ana", 5)]);
+    world.stamp(&game, &THREE);
+    for (moment, kind) in [(span.close, "lock"), (span.due, "settle")] {
+        world.now = moment;
+        world.check_in(&game, &["wit"]);
+        assert!(world.host(&game, "host").is_empty());
+        world.check_in(&game, &["wit2"]);
+        assert_eq!(world.host(&game, "host"), [format!("{kind} 0")]);
+        assert!(world.read(&game).faults.is_empty());
+        let mut short = world.clone();
+        let second = Json::from(world.id("wit2"));
+        lie(&mut short, kind, |page| {
+            let mut rows = page.get("upto").and_then(Json::as_array).unwrap().to_vec();
+            rows.retain(|row| row.as_array().unwrap()[0] != second);
+            set(page, "upto", rows);
+        });
+        assert_eq!(broke(&short.read(&game)), [Broke::TooSoon]);
+        if kind == "lock" {
+            world.stamp(&game, &THREE);
+            world.now = span.drop;
+            open_all(&mut world, &game, 0, &sealed);
+            world.stamp(&game, &THREE);
+        }
+    }
+}
+
 #[test]
 fn a_host_who_pays_the_wrong_amount_is_caught() {
     let mut world = World::new();

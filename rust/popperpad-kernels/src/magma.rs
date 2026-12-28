@@ -202,8 +202,9 @@ impl Family for Magma {
 
     fn about(&self) -> &'static str {
         "Take one operation on a finite set, written ◇, with no rules but the ones given. Does the first law force the \
-         second? A table on which the first holds and the second fails settles it: it does not. In 2025 the Equational \
-         Theories Project settled 22 million such questions this way and by proofs. A few are still open."
+         second? A table on which the first holds and the second fails settles it: it does not. Tables of up to 16 \
+         elements are accepted here. The Equational Theories Project settled 22 million such questions for its 4,694 \
+         laws this way and by proofs, the last two in 2026, so for those laws this is practice."
     }
 
     fn uses(&self) -> &'static [Use] {
@@ -310,7 +311,7 @@ impl Family for Magma {
                 "if",
                 "The law that holds",
                 "text",
-                "Like x ◇ (y ◇ x) = y. Letters, ◇ or *, brackets, one =.",
+                "Like x ◇ (y ◇ x) = y. Letters, ◇ or *, brackets, one =. Answers are tables of at most 16 elements.",
             ),
             written(
                 "then",
