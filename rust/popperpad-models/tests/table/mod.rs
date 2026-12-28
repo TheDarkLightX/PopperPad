@@ -45,6 +45,8 @@ impl Table {
             ..setup
         };
         let mut world = World::new();
+        // Everybody has written something, so there is an old copy of every feed.
+        world.note(&setup.witnesses);
         let game = world.open("host", &setup);
         if game.drawn() {
             world.pledge(&game, &setup.witnesses);

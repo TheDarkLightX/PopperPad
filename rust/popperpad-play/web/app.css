@@ -2938,6 +2938,9 @@ legend {
     gap: 0;
   }
 }
+.result + .told {
+  margin-top: 12px;
+}
 @media print {
   .top,
   .foot,

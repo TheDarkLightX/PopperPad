@@ -98,7 +98,7 @@ export const kindLine = (game) =>
     { class: "kind" },
     h("strong", {}, PLAY[game.play]?.name ?? "Problem"),
     game.cause && [" for ", game.cause.toLowerCase()],
-    game.joined && h("span", { class: "joined" }, "You're in"),
+    game.joined && !["done", "stopped"].includes(game.state) && h("span", { class: "joined" }, "You're in"),
   );
 
 function card(game) {

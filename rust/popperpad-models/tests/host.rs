@@ -80,10 +80,10 @@ impl Scene {
             self.table.world.say(name, "stamp", body.clone());
         }
         for name in &bad[state.bad_with.into()..heard] {
-            // Another line under the number of their only one.
-            let first = std::mem::take(&mut self.table.world.person(name).feed);
+            // Another line under the number of their last one.
+            let last = self.table.world.person(name).feed.pop().unwrap();
             self.table.world.say(name, "stamp", body.clone());
-            self.table.world.person(name).feed.extend(first);
+            self.table.world.person(name).feed.push(last);
         }
         self.table.world.now = now;
     }
@@ -92,7 +92,7 @@ impl Scene {
 #[test]
 fn an_honest_host_waits_as_the_model_says_and_is_never_blamed() {
     let (mut published, mut waited) = (0, 0);
-    for (named, honest) in [(1, 1), (3, 2), (4, 3)] {
+    for (named, honest) in [(1, 1), (3, 2), (4, 2), (4, 3)] {
         let game = Host {
             named,
             honest,

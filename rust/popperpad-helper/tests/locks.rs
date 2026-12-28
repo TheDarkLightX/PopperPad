@@ -297,9 +297,11 @@ fn jobs_end_with_a_parent_that_is_killed() {
             assert!(since.elapsed() < PATIENT, "{mode}");
             sleep(Duration::from_millis(1));
         }
+        let folder = std::fs::read_link(format!("/proc/{pid}/cwd")).unwrap();
         parent.kill().unwrap();
         parent.wait().unwrap();
         // Nobody is left to hurry it, and with its priority it may wait for the processor to end on.
         assert!(gone_within(pid, Duration::from_secs(10)), "{mode}");
+        assert!(!folder.exists(), "{mode}");
     }
 }

@@ -218,12 +218,42 @@ impl Scene {
         people
     }
 
+    pub fn meeting(&self) -> Json {
+        let relay = |address: &String| {
+            object! {"address" => address, "chosen" => true, "seen" => now() - 20, "fails" => 0}
+        };
+        let here = self.meets_here.then_some("http://192.0.2.10:4747");
+        object! {"here" => here, "relays" => self.relays.iter().map(relay).collect::<Vec<_>>()}
+    }
+
     pub fn meet(&mut self, what: &[&str], body: &Json) -> Result<Json, Refuse> {
         match what {
             ["invite"] => {
                 let link = "popperpad://join/198.51.100.7:47475/8f3c-otter-lantern-2k9d";
                 Ok(object! {"link" => link, "until" => now() + 2 * DAY})
             }
+            ["meet"] => {
+                self.meets_here = body.get("on").is_some_and(Json::is_truthy);
+                Ok(done(if self.meets_here {
+                    "Open. People on the same network can meet here as long as PopperPad runs."
+                } else {
+                    "Closed. Others can't meet here any more."
+                }))
+            }
+            ["relay"] if body.get("drop").is_some() => {
+                self.relays.retain(|address| address != text(body, "drop"));
+                Ok(done("Taken off the list."))
+            }
+            ["relay"] => match text(body, "address").trim_start_matches("http://") {
+                address if address.contains(':') => {
+                    self.relays.push(format!("http://{address}"));
+                    Ok(done("Saved. This computer now meets others there."))
+                }
+                _ => {
+                    let say = "That doesn't look like an address. It should be like lake.example:4747.";
+                    Err(refuse(say, None, "address", 400))
+                }
+            },
             ["accept"] if !text(body, "link").starts_with("popperpad://join/") => Err(refuse(
                 "That isn't a PopperPad invitation. Copy the whole link, from popperpad:// to the end.",
                 None,

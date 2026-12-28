@@ -240,7 +240,10 @@ impl LocalDesk {
                 let (by, best, units, note) = match (settle, &round.first) {
                     (Settle::Paid(page), First::Deal(deal)) => {
                         let given: usize = deal.dealt.iter().map(|(_, shards)| shards.len()).sum();
-                        let note = format!("{} of {given} patches came back", page.results.len());
+                        let note = match given {
+                            0 => "No patches were handed out".to_owned(),
+                            _ => format!("{} of {given} patches came back", page.results.len()),
+                        };
                         (None, None, page.results.iter().map(|row| row.3).sum(), Some(note))
                     }
                     (Settle::Scored(page), _) => {

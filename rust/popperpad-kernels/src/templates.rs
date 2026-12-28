@@ -190,13 +190,15 @@ pub fn all() -> Vec<Template> {
             title: "Twenty settings, three positions, fewer tests",
             about: "A device has 20 settings with 3 positions each. Trying everything takes 3,486,784,401 tests. A list in \
                     which every two settings meet in all nine ways finds most faults. The United States standards \
-                    institute offers one with 21 tests. Every test saved is time saved, each time somebody runs the list.",
+                    institute offers a file with 21 tests, and the best list known has 15 (Kari Nurmela's tabu search, in \
+                    Charles Colbourn's tables). So the first six tests saved are practice, and the seventh, a list of 14, \
+                    would be new.",
             play: Play::Relay,
             family: "covering-array",
             params: object! {
                 "strength" => 2_u64, "settings" => 20_u64, "positions" => 3_u64, "beat" => 21_u64,
             },
-            pay: Pay::Sealed { pot: 1_000, target: 6 },
+            pay: Pay::Sealed { pot: 1_000, target: 7 },
             club: false,
         },
     ]
@@ -221,7 +223,7 @@ pub fn club_night() -> Vec<Template> {
             name: "club-tests",
             title: "Ten settings, three positions, fewer tests",
             about: "Find a short list of tests in which any two of ten settings meet in all nine ways. The standards \
-                    institute of the United States offers one with 19 tests. Shorter ones are known, so this is practice, \
+                    institute of the United States offers one with 19 tests, and lists of 14 are known. This is practice, \
                     and a person with patience can save a test by hand.",
             play: Play::Relay,
             family: "covering-array",

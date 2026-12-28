@@ -4,7 +4,7 @@ import { act, app, get, go, loadHome, post, refresh, repaint, say, toast } from 
 import { mark, swan } from "./art.js";
 import { bar, button, field, fold, link, quiet, ready, section, view, wave } from "./ui.js";
 import { weeksGrid } from "./charts.js";
-import { limitsForm } from "./limits.js";
+import { gentle, limitsForm } from "./limits.js";
 import { plip } from "./sound.js";
 import { ago, hour, many, now, num, when } from "./words.js";
 
@@ -275,8 +275,13 @@ function limits(value) {
     h(
       "p",
       {},
-      `${value.cores} of ${many(value.max_cores, "core")}, at most ${value.share}% of the time. Stops at ${value.celsius} °C`,
-      value.battery ? "" : " and on battery",
+      gentle(value, app.home.helper)
+        ? "One core, at most a quarter of the time"
+        : `${value.cores} of ${many(value.max_cores, "core")}, at most ${value.share}% of the time`,
+      app.home.helper.blind === "heat" ? "" : `. Stops at ${value.celsius} °C`,
+      value.battery || app.home.helper.blind === "power"
+        ? ""
+        : `${app.home.helper.blind === "heat" ? ". Stops" : " and"} on battery`,
       ". ",
       value.quiet ? `Quiet from ${hour(value.quiet[0])} to ${hour(value.quiet[1])}.` : "No quiet hours.",
     ),

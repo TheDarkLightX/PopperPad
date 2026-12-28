@@ -126,7 +126,13 @@ fn sentence(engine: &Engine, view: &View, n: u64, settle: &Settle) -> Option<Eve
             if units == 0 {
                 return None;
             }
-            event("checked", format!("Your computer settled {} cases for {host}. All of them hold.", grouped(units)), false)
+            let piece = popperpad_kernels::get(&terms.family).map_or("case", popperpad_kernels::Family::piece);
+            let text = if units == 1 {
+                format!("Your computer checked 1 {piece} for {host}. It holds.")
+            } else {
+                format!("Your computer checked {} {piece}s for {host}. All of them hold.", grouped(units))
+            };
+            event("checked", text, false)
         }
         Settle::Scored(page) => {
             let (winner, _) = page.paid.first()?;

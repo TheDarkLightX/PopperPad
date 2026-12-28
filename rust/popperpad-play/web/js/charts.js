@@ -24,6 +24,8 @@ export function recordLine(map, game) {
   const x = (round) => left + 26 + (right - left - 60) * (round / Math.max(last, 1)),
     y = (score) => floor - ((floor - top) * (Math.min(score, map.target) - map.start)) / span;
   const points = map.points ?? [];
+  // A bird that got close to the goal early sits where the label would be.
+  const early = points.some((point) => x(point.round) < 280 && y(point.score) < top + 60);
   const pic = drawing({ points, slim, last, target: map.target, H }, () => {
     let line = `M${left} ${f(y(map.start))}`;
     for (const point of points)
@@ -47,7 +49,11 @@ export function recordLine(map, game) {
         }),
       ),
       s("path", { class: "record-goal", d: `M${left} ${top}H${right}` }),
-      s("text", { class: "chart-text strong", x: left, y: top - 14 }, `The goal: ${num(map.target)} ${label}`),
+      s(
+        "text",
+        { class: "chart-text strong", x: early ? right : left, y: top - 14, "text-anchor": early ? "end" : "start" },
+        `The goal: ${num(map.target)} ${label}`,
+      ),
       s("path", { class: "record-line", d: `${line}H${right}` }),
       !points.length &&
         s(

@@ -732,6 +732,32 @@ job("swaps: ask, invite, accept, agree", async (at) => {
   await close(page);
 });
 
+job("two computers need a place to meet before there is a link", async (at) => {
+  const page = await open(at, "alone", { hash: "swaps" });
+  assert.equal(await page.getByRole("button", { name: "Make a link" }).count(), 0);
+  await page.getByLabel(/Somebody gave me an address/).check();
+  await page.getByLabel("The address").fill("nowhere");
+  await page.getByRole("button", { name: "Save it and make a link" }).click();
+  await said(page, "That doesn't look like an address.");
+  await page.getByLabel("The address").fill("lake.example:4747");
+  await page.getByRole("button", { name: "Save it and make a link" }).click();
+  await page.getByLabel("Your link").waitFor();
+  assert.deepEqual(page.sent.at(-1)[0], "/api/people/invite");
+  await sound(page, "a place to meet");
+  await close(page, { allow: /400/ });
+});
+
+job("after a restore the page waits until the owner is sure", async (at) => {
+  const page = await open(at, "unsure", { hash: "home" });
+  await page.getByRole("heading", { name: "Waiting for your friends' copies" }).waitFor();
+  await sound(page, "unsure");
+  await page.getByRole("button", { name: "I have everything, go on" }).click();
+  await said(page, "PopperPad goes on from here.");
+  assert.deepEqual(page.sent.at(-1), ["/api/you/sure", {}]);
+  await until(() => page.getByRole("heading", { name: "Waiting for your friends' copies" }).count(), 0);
+  await close(page);
+});
+
 job("a stranger asks this computer to keep time, and it can stop again", async (at) => {
   const page = await open(at, "working", { hash: "problems/vans" });
   await said(page, "asks your computer to keep time");

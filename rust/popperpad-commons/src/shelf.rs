@@ -357,8 +357,11 @@ pub fn once_in(leaves: u64, damaged: u64, questions: u64) -> Result<Option<u64>>
     if leaves == 0 || damaged > leaves {
         return bad("no such file");
     }
+    if questions == 0 {
+        return Ok(Some(1));
+    }
     let count = leaves.min(COUNT as u64);
-    if questions > 0 && leaves - damaged < count {
+    if leaves - damaged < count {
         return Ok(None);
     }
     // Drawing without putting back: the chance of one question is a product of `count` fractions.

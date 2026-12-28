@@ -165,21 +165,14 @@ impl Arena {
         at
     }
 
+    /// Only the people in `to` get something, and whoever wrote it has it at once.
     fn reach(&mut self, who: usize, to: &[usize]) -> Vec<u64> {
-        let everybody = self.people.len();
-        (0..everybody)
-            .map(|other| match other == who || to.contains(&other) {
-                true => {
-                    self.now
-                        + if other == who {
-                            0
-                        } else {
-                            self.dice.below(2) as u64
-                        }
-                }
-                false => NEVER,
-            })
-            .collect()
+        let mut at = vec![NEVER; self.people.len()];
+        for other in to {
+            at[*other] = self.now + self.dice.below(2) as u64;
+        }
+        at[who] = self.now;
+        at
     }
 
     fn everybody(&self) -> Vec<usize> {
@@ -205,12 +198,13 @@ impl Arena {
         name
     }
 
-    /// Signs a line after the last one of its author, or after `before`.
+    /// Writes a line after the last one of its author.
     fn say(&mut self, who: usize, kind: &str, body: Json, to: &[usize], dated: u64) -> Ref {
         let last = self.people[who].last;
         self.say_after(who, last, kind, body, to, dated)
     }
 
+    /// The same after any earlier line, so there can be two with one number.
     fn say_after(
         &mut self,
         who: usize,
@@ -220,13 +214,13 @@ impl Arena {
         to: &[usize],
         dated: u64,
     ) -> Ref {
-        let at = last.map_or(dated, |(_, _, at)| dated.max(at));
+        let dated = last.map_or(dated, |(_, _, at)| dated.max(at));
         let seq = last.map_or(0, |(_, seq, _)| seq + 1);
         let draft = Draft {
             feed: self.people[who].id,
             seq,
             prev: last.map(|(id, _, _)| id),
-            at,
+            at: dated,
             kind,
             body,
         };
@@ -241,7 +235,7 @@ impl Arena {
         let at = self.spread(at, before.as_deref());
         self.place.insert(id, self.lines.len());
         self.lines.push(Sent { what: line, at });
-        self.people[who].last = Some((id, seq, draft_date(&self.lines)));
+        self.people[who].last = Some((id, seq, dated));
         id
     }
 
@@ -533,13 +527,11 @@ impl Arena {
             // Confirm everything there is, late or not, with the oldest date that still fits.
             13 if step.kind == "stamp" => {
                 let view = self.view(who);
-                let mine = |marks: &[_]| {
-                    marks.iter().any(|mark: &popperpad_commons::rounds::Mark| {
-                        mark.by == self.people[who].id
-                    })
+                let me = self.people[who].id;
+                let known = |line: &Ref| {
+                    let mut marks = view.facts.stamps.get(line).into_iter().flatten();
+                    marks.any(|mark| mark.by == me)
                 };
-                let known =
-                    |line: &Ref| view.facts.stamps.get(line).is_some_and(|marks| mine(marks));
                 let lines: Vec<Ref> = view
                     .facts
                     .lines
@@ -730,10 +722,6 @@ impl Arena {
     fn all(&self) -> impl Iterator<Item = &Entry> {
         self.lines.iter().map(|sent| &sent.what)
     }
-}
-
-fn draft_date(lines: &[Sent<Entry>]) -> u64 {
-    lines.last().expect("the line that was just said").what.at
 }
 
 fn secret(who: &Key) -> Bytes {

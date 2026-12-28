@@ -26,6 +26,9 @@ pub struct Page<'a> {
     pub limit: u64,
 }
 
+/// What fetches a page: it gives the status and the bytes.
+pub type Fetch<'a> = &'a dyn Fn(&Page) -> Result<(u16, Vec<u8>)>;
+
 /// A variable of the environment.
 pub type Variable<'a> = &'a dyn Fn(&str) -> Option<String>;
 
@@ -116,20 +119,17 @@ fn ask(url: &str, page: &Page, variable: Variable, limits: Limits) -> Result<Res
     }
     let mut headers = page.headers.to_vec();
     headers.push(("Connection", "close"));
-    let Some(proxy) = proxy else {
-        let connection = Connection::open(&server, limits)?;
-        return connection.request("GET", &target, &headers, None);
+    let connection = match &proxy {
+        None => Connection::open(&server, limits)?,
+        Some(proxy) if is_https => Connection::through(&server, proxy, limits)?,
+        // A proxy reads a request that is not encrypted, and needs all of the address.
+        Some(proxy) => {
+            target = format!("http://{host}{target}");
+            let authorization = proxy.authorization.as_deref();
+            headers.extend(authorization.map(|value| ("Proxy-Authorization", value)));
+            Connection::open(&proxy.server, limits)?
+        }
     };
-    if is_https {
-        let connection = Connection::through(&server, &proxy, limits)?;
-        return connection.request("GET", &target, &headers, None);
-    }
-    // A proxy reads a request that is not encrypted, and needs all of the address.
-    target = format!("http://{host}{target}");
-    if let Some(authorization) = &proxy.authorization {
-        headers.push(("Proxy-Authorization", authorization));
-    }
-    let connection = Connection::open(&proxy.server, limits)?;
     connection
         .for_host(&host)
         .request("GET", &target, &headers, None)

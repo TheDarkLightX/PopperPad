@@ -8,6 +8,8 @@ use popperpad_core::Json;
 use popperpad_models::arena::Game;
 use popperpad_models::sealed::{Broken, Missing, Sealed, State, Unclear};
 
+const VECTORS: &[u8] = include_bytes!("../../../formal/commons/vectors.json");
+
 fn list(value: &Json) -> &[Json] {
     value.as_array().expect("a list")
 }
@@ -57,12 +59,7 @@ fn same(mine: &State, theirs: &Json) -> bool {
 
 #[test]
 fn every_move_of_the_sealed_game_is_the_same_in_lean() {
-    let file = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../formal/commons/vectors.json"
-    );
-    let raw = std::fs::read(file).expect("the outputs of the model");
-    let all = loads_bytes(&raw).expect("JSON");
+    let all = loads_bytes(VECTORS).expect("JSON");
     let rows = list(all.get("round").expect("a part of that name"));
     assert_eq!(rows.len(), 15);
     for row in rows {

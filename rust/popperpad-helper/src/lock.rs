@@ -6,7 +6,11 @@
 use rustix::event::{poll, PollFd, PollFlags};
 use rustix::io::Errno;
 use rustix::process::{getrlimit, getuid, setrlimit, Resource, Rlimit};
+use std::ffi::OsStr;
 use std::io::ErrorKind;
+
+/// How the names of the empty folders begin in which children start.
+pub const FOLDER: &str = "popperpad-job-";
 
 /// Something that holds a child.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -110,6 +114,17 @@ fn cap(resource: Resource, soft: u64, hard: u64) -> bool {
     setrlimit(resource, new).is_ok() && getrlimit(resource) == new
 }
 
+/// The folder it starts in goes as soon as it is inside. The parent does the same, unless it is killed first.
+fn leave_no_folder() {
+    let ours = |name: &OsStr| name.to_str().is_some_and(|name| name.starts_with(FOLDER));
+    if let Some(folder) = std::env::current_dir()
+        .ok()
+        .filter(|path| path.file_name().is_some_and(ours))
+    {
+        _ = std::fs::remove_dir(folder);
+    }
+}
+
 /// Descriptors that some program before us left open, by number. The three that the parent made stay.
 fn close_inherited() {
     let folder = if cfg!(target_os = "linux") {
@@ -164,6 +179,7 @@ pub fn down(cpu_seconds: u64, memory: u64, without: &[Guard]) -> Result<Vec<Guar
             held.push(guard);
         }
     };
+    leave_no_folder();
     close_inherited();
     hold(Guard::Parent, &system::end_with_parent);
     system::apart();

@@ -101,6 +101,50 @@ function whereToMeet(f, make) {
   ];
 }
 
+/** One more place, so that the people on it are reached too when the first is gone. */
+function another() {
+  const f = (app.forms.place ??= { text: "" });
+  const add = () =>
+    act("place", async () => {
+      f.wrong = null;
+      try {
+        toast((await change("relay", { address: f.text.trim() })()).say);
+        delete app.forms.place;
+      } catch (error) {
+        if (error.code !== "address") throw error;
+        f.wrong = error.message;
+      }
+    });
+  return h(
+    "form",
+    {
+      novalidate: true,
+      onsubmit: (event) => {
+        event.preventDefault();
+        void add();
+      },
+    },
+    field(
+      "Another one",
+      h("input", {
+        type: "text",
+        id: "another-place",
+        spellcheck: "false",
+        autocapitalize: "off",
+        autocomplete: "off",
+        placeholder: "lake.example:4747",
+        value: f.text,
+        oninput: (event) => {
+          f.text = event.target.value;
+        },
+      }),
+      { id: "another-place" },
+    ),
+    f.wrong && h("p", { class: "wrong", role: "alert" }, f.wrong),
+    h("div", { class: "row" }, button("Add it", add, { kind: "plain", busy: "place" })),
+  );
+}
+
 /** Every place this computer meets others at, with a way to close or leave each. */
 export function meetingPlaces() {
   const it = places();
@@ -108,42 +152,47 @@ export function meetingPlaces() {
   const say = (key, path, body) => () => act(key, async () => toast((await change(path, body)()).say));
   const more = fold("places", "Meeting places", () =>
     h(
-      "ul",
-      { class: "plain-list places" },
-      it.here &&
-        h(
-          "li",
-          { key: "here" },
-          h("span", {}, "This computer, at ", h("code", {}, plain(it.here))),
-          button("Close it", say("meet", "meet", { on: false }), { kind: "link", busy: "meet" }),
-        ),
-      it.relays
-        .filter((row) => row.address !== it.here)
-        .map((row) =>
+      "div",
+      {},
+      h(
+        "ul",
+        { class: "plain-list places" },
+        it.here &&
           h(
             "li",
-            { key: row.address },
+            { key: "here" },
+            h("span", {}, "This computer, at ", h("code", {}, plain(it.here))),
+            button("Close it", say("meet", "meet", { on: false }), { kind: "link", busy: "meet" }),
+          ),
+        it.relays
+          .filter((row) => row.address !== it.here)
+          .map((row) =>
             h(
-              "span",
-              {},
-              h("code", {}, plain(row.address)),
+              "li",
+              { key: row.address },
               h(
                 "span",
-                { class: "muted" },
-                row.fails > 0
-                  ? ` doesn't answer${row.seen ? `. Last met ${ago(row.seen)}` : " yet"}`
-                  : row.seen
-                    ? ` last met ${ago(row.seen)}`
-                    : " not tried yet",
+                {},
+                h("code", {}, plain(row.address)),
+                h(
+                  "span",
+                  { class: "muted" },
+                  row.fails > 0
+                    ? ` doesn't answer${row.seen ? `. Last met ${ago(row.seen)}` : " yet"}`
+                    : row.seen
+                      ? ` last met ${ago(row.seen)}`
+                      : " not tried yet",
+                ),
               ),
+              button("Take it off", say("drop " + row.address, "relay", { drop: row.address }), {
+                kind: "link",
+                busy: "drop " + row.address,
+                name: `Take ${plain(row.address)} off`,
+              }),
             ),
-            button("Take it off", say("drop " + row.address, "relay", { drop: row.address }), {
-              kind: "link",
-              busy: "drop " + row.address,
-              name: `Take ${plain(row.address)} off`,
-            }),
           ),
-        ),
+      ),
+      another(),
     ),
   );
   return [h("div", { class: "row after" }, more.button), more.body];

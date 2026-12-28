@@ -5,6 +5,7 @@ use crate::crew::Purpose;
 use popperpad_commons::name::Ref;
 use popperpad_commons::{object, Json};
 use popperpad_helper::policy::{unable, Rules, Unable, UNTIL_I_SAY};
+use popperpad_net::store::Unsure;
 
 /// Lines under "Since you were last here".
 const EVENTS: usize = 12;
@@ -30,6 +31,8 @@ impl LocalDesk {
             "net" => self.net(now)?, "practice" => self.practice,
             // After a restore nobody can be sure that this computer knows its own last line. Until then it writes nothing.
             "unsure" => engine.store.unsure()?.map(|unsure| unsure.text()),
+            // It ends by itself, unless another copy of these files writes too. Then only the owner can say which one goes on.
+            "unsure_waits" => matches!(engine.store.unsure()?, Some(Unsure::Restored | Unsure::Copied)),
         })
     }
 

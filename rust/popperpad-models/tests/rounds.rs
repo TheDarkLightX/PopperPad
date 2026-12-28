@@ -344,8 +344,6 @@ fn work_ends(game: work::Paid, path: &[Pay]) -> (bool, bool) {
             Pay::HandIn => unreachable!("done above"),
             Pay::Vanish => table.check_in(&good),
             Pay::SettleBeforeTime => {
-                let upto = table.known(&Old::new(), &[]).everything().upto;
-                table.world.now = span.due - 1;
                 let page = popperpad_commons::pages::Paid {
                     game: terms.id,
                     round: 0,
@@ -353,9 +351,8 @@ fn work_ends(game: work::Paid, path: &[Pay]) -> (bool, bool) {
                     missed: Vec::new(),
                     missing: Vec::new(),
                     paid: Vec::new(),
-                    upto,
+                    upto: table.world.facts(&terms).everything().upto,
                 };
-                table.world.now = span.due;
                 table.publish("settle", &Settle::Paid(page).json());
             }
             Pay::Settle | Pay::SayItIsWrong => {

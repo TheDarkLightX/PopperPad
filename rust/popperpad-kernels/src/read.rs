@@ -8,12 +8,12 @@ use std::ops::RangeInclusive;
 pub fn items(value: &Json, count: RangeInclusive<usize>) -> Result<&[Json]> {
     let items = list(value)?;
     if !count.contains(&items.len()) {
-        return bad(format!(
-            "a list has {} entries, and {} to {} are allowed",
-            items.len(),
-            count.start(),
-            count.end()
-        ));
+        let (has, least, most) = (items.len(), count.start(), count.end());
+        return bad(if least == most {
+            format!("a list has {has} entries, and it needs {least}")
+        } else {
+            format!("a list has {has} entries, and {least} to {most} are allowed")
+        });
     }
     Ok(items)
 }

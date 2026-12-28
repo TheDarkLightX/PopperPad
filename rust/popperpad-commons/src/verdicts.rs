@@ -198,7 +198,7 @@ pub fn of_answer(
     shard: Option<u64>,
     now: u64,
 ) -> Outcome {
-    let mut n = n;
+    let (mut n, mut again) = (n, false);
     let round = loop {
         let at = usize::try_from(n).unwrap_or(usize::MAX);
         let round = game.rounds.get(at);
@@ -211,7 +211,7 @@ pub fn of_answer(
             break round;
         }
         // The same sealed answers are tried again in the next round.
-        n += 1;
+        (n, again) = (n + 1, true);
         if n == facts.terms.clock.rounds {
             return Outcome::Stopped;
         }
@@ -220,6 +220,9 @@ pub fn of_answer(
     let settled = round.is_some_and(|round| round.settle.is_some());
     if game.halted && !blamed && !settled {
         return Outcome::Stopped;
+    }
+    if again && round.is_none() && !blamed {
+        return Outcome::Waiting;
     }
     let place = round.and_then(|round| place(round, me, shard));
     let page = round.and_then(|round| round.settle.clone());

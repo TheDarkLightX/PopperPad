@@ -32,6 +32,7 @@ const LABS: &str = "https://arxiv.org/abs/1512.02475";
 const FMM: &str = "https://fmm.univ-lille.fr/";
 const CAN: &str = "https://arxiv.org/abs/2510.17596";
 const NIST: &str = "https://math.nist.gov/coveringarrays/ipof/";
+const COLBOURN_23: &str = "https://www.data2intelligence.de/ColbournTables/t2v3.html";
 const COLBOURN_32: &str = "https://www.data2intelligence.de/ColbournTables/t3v2.html";
 const COLBOURN_33: &str = "https://www.data2intelligence.de/ColbournTables/t3v3.html";
 const BROUWER: &str = "https://aeb.win.tue.nl/codes/Andw.html";
@@ -167,6 +168,10 @@ const NIST_ROWS: [Record; 6] = rows!(
 );
 
 /// Charles Colbourn's tables of the shortest lists known, as they stood in November 2024, kept by Ulrike Grömping.
+const COLBOURN_1: [Record; 3] = rows!("covering-array", "tests", COLBOURN_23, [
+    ("2 of 10 settings with 3 positions", best(14)), ("2 of 20 settings with 3 positions", best(15)),
+    ("2 of 29 settings with 3 positions", best(17)),
+]);
 const COLBOURN_2: [Record; 3] = rows!(
     "covering-array",
     "tests",
@@ -283,6 +288,7 @@ pub fn all() -> impl Iterator<Item = &'static Record> {
         .chain(&FMM_ROWS)
         .chain(&CAN_ROWS)
         .chain(&NIST_ROWS)
+        .chain(&COLBOURN_1)
         .chain(&COLBOURN_2)
         .chain(&COLBOURN_3)
         .chain(&CODES)

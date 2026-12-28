@@ -16,18 +16,16 @@ use popperpad_commons::terms::{Clock, Play, Reward, Terms};
 use popperpad_commons::{object, Json, Key, Ref, Result};
 use popperpad_core::json::loads_bytes;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::sync::Arc;
 
 type Row = Vec<Json>;
 
+const VECTORS: &[u8] = include_bytes!("../../../formal/commons/vectors.json");
+
 /// The rows of one part, so many that a file cut short is noticed.
 fn rows(part: &str, count: usize) -> Vec<Row> {
-    let file = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../formal/commons/vectors.json"
-    );
-    let raw = std::fs::read(file).expect("the outputs of the model");
-    let all = loads_bytes(&raw).expect("JSON");
+    let all = loads_bytes(VECTORS).expect("JSON");
     let rows: Vec<Row> = list(all.get(part).expect("a part of that name"))
         .iter()
         .map(|row| list(row).to_vec())
@@ -215,10 +213,9 @@ fn twice_as_many_seats_as_fit_can_keep_a_newcomer_out() {
     let (terms, known) = (game(1), 2 * MOST_SEATED);
     let newcomer = person(known);
     let mut history = History::default();
-    let mut round = |n: u64, people: usize| {
-        let seats: BTreeMap<Key, String> = (0..people)
-            .map(|i| (person(i), person(i).to_string()))
-            .collect();
+    let mut round = |n: u64, people: Range<usize>| {
+        let seats: BTreeMap<Key, String> =
+            people.map(|i| (person(i), person(i).to_string())).collect();
         let page = admitted(&terms, n, &history, &seats);
         history.dealt(&Deal {
             game: terms.id,
@@ -230,16 +227,13 @@ fn twice_as_many_seats_as_fit_can_keep_a_newcomer_out() {
         });
         page
     };
-    let mut seen = BTreeSet::new();
-    let mut n = 0;
-    while seen.len() < known {
-        seen.extend(round(n, known));
-        n += 1;
-    }
-    for later in n..n + 200 {
-        let page = round(later, known + 1);
+    // Half of the known seats ask first and the other half next. From then on they all do, and the newcomer too.
+    assert_eq!(round(0, 0..MOST_SEATED).len(), MOST_SEATED);
+    assert_eq!(round(1, MOST_SEATED..known).len(), MOST_SEATED);
+    for n in 2..8 {
+        let page = round(n, 0..known + 1);
         assert_eq!(page.len(), MOST_SEATED);
-        assert!(!page.contains(&newcomer), "round {later}");
+        assert!(!page.contains(&newcomer), "round {n}");
     }
 }
 

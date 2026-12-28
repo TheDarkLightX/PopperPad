@@ -9,7 +9,7 @@ use common::games::{field, open_all, seal, Sealed};
 use common::world::Setup;
 use popperpad_commons::entry::Entry;
 use popperpad_commons::moves;
-use popperpad_commons::pages::{Settle, Void};
+use popperpad_commons::pages::Settle;
 use popperpad_commons::replay::{replay, Broke};
 use popperpad_commons::rounds::gather;
 use popperpad_commons::terms::Clock;
@@ -183,7 +183,7 @@ impl Play {
         self.table.world.now = span.due;
         let all = [good.as_slice(), &bad].concat();
         self.table.check_in(&all);
-        let page = self.page(step, before);
+        let page = self.page(step);
         self.table.publish("settle", &page.json());
     }
 
@@ -194,7 +194,7 @@ impl Play {
         self.table.world.say(who, "stamp", body);
     }
 
-    fn page(&self, step: Move, before: &State) -> Settle {
+    fn page(&self, step: Move) -> Settle {
         let all = self.table.world.facts(&self.table.game);
         let hide: Vec<Ref> = match step {
             Move::Name { others, .. } => {
@@ -205,7 +205,6 @@ impl Play {
         };
         let page = self.table.would(&self.table.without(&Old::new(), &hide));
         let page = Settle::read(&Table::page_of(&page.expect("a settlement"))).unwrap();
-        let _ = before;
         resting_on(page, all.everything().upto)
     }
 }
@@ -214,7 +213,7 @@ impl Play {
 /// as the model says. So the choice that the model counts is really there.
 #[test]
 fn a_draw_goes_as_the_model_says() {
-    for (named, honest) in [(1, 1), (3, 3), (3, 2), (5, 3)] {
+    for (named, honest) in [(1, 1), (3, 3), (3, 2), (4, 2), (5, 3)] {
         let game = Draw {
             named,
             honest,
@@ -307,7 +306,7 @@ fn leaving_out_an_honest_value_is_proven() {
                 .would(&facts)
                 .or_else(|| play.table.would(&play.table.without(&Old::new(), &hide)));
             let page = Settle::read(&Table::page_of(&page.unwrap())).unwrap();
-            let mut world = play.table.world.people["host"].feed.len();
+            let said = play.table.world.people["host"].feed.len();
             play.table
                 .publish("settle", &resting_on(page, facts.everything().upto).json());
             let faults = play.table.read().faults;
@@ -317,12 +316,7 @@ fn leaving_out_an_honest_value_is_proven() {
                     .any(|fault| matches!(fault.what, Broke::LeftOut | Broke::TooSoon)),
                 "{faults:?}"
             );
-            play.table
-                .world
-                .person("host")
-                .feed
-                .truncate(std::mem::take(&mut world));
+            play.table.world.person("host").feed.truncate(said);
         }
-        let _ = Void::Draw;
     }
 }

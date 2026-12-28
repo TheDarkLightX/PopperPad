@@ -199,27 +199,28 @@ pub fn urljoin(base: &str, url: &str) -> Result<String> {
         return Ok(url.to_owned());
     }
     parts.scheme = base.scheme;
-    if !parts.netloc.is_empty() {
-        return Ok(parts.to_string());
-    }
-    parts.netloc = base.netloc;
-    if matches!(&*parts.path, "" | ";") {
-        parts.path = base.path;
-        if parts.query.is_empty() {
-            parts.query = base.query;
-        }
-        return Ok(parts.to_string());
-    }
     // Parameters may follow the last part of a path. They are no part of it.
     let (path, parameters) = split_parameters(&parts.path);
-    let (from, _) = split_parameters(&base.path);
-    let path = joined_path(from, path);
-    parts.path = if parameters.is_empty() {
-        path
+    let (from, base_parameters) = split_parameters(&base.path);
+    parts.path = if !parts.netloc.is_empty() {
+        with_parameters(path, parameters)
     } else {
-        format!("{path};{parameters}")
+        parts.netloc = base.netloc;
+        if !(path.is_empty() && parameters.is_empty()) {
+            with_parameters(&joined_path(from, path), parameters)
+        } else {
+            if parts.query.is_empty() {
+                parts.query = base.query;
+            }
+            with_parameters(from, base_parameters)
+        }
     };
     Ok(parts.to_string())
+}
+
+fn with_parameters(path: &str, parameters: &str) -> String {
+    let mark = if parameters.is_empty() { "" } else { ";" };
+    format!("{path}{mark}{parameters}")
 }
 
 fn split_parameters(path: &str) -> (&str, &str) {

@@ -159,12 +159,20 @@ function jobRow(job) {
     "Now",
     { class: "now" },
     h("p", { class: "job" }, job.what || job.title),
-    h("div", { class: "job-bar" }, bar(job.done, job.total, "This job"), h("span", { class: "figure" }, `${done}%`)),
+    job.total > 0
+      ? h("div", { class: "job-bar" }, bar(job.done, job.total, "This job"), h("span", { class: "figure" }, `${done}%`))
+      : h(
+          "p",
+          {},
+          job.done > 0
+            ? `${num(job.done)} steps so far. Nobody can say how long this takes, so it looks until the round closes.`
+            : "It has just begun.",
+        ),
     h(
       "p",
       { class: "muted" },
       job.asked_by && ["Asked by ", who(job.asked_by), ". "],
-      job.pay_text && [`You'll get ${job.pay_text}. `],
+      job.pay_text && [`It pays ${job.pay_text}. `],
       job.game && job.pay_text && link("Why this much?", `problems/${job.game}/why`),
     ),
   );
@@ -371,8 +379,9 @@ function idling(it) {
 }
 
 /** After a restore or a copy, nothing is written in the owner's name until it is certain what was written before. */
-function unsure(say) {
+function unsure(say, waits) {
   if (!say) return null;
+  const alone = waits && get("/api/people").value?.meeting?.relays.length === 0;
   const sure = () =>
     act("sure", async () => {
       const got = await post("/api/you/sure", {});
@@ -385,10 +394,22 @@ function unsure(say) {
     h(
       "div",
       { class: "note", key: "unsure" },
-      h("h2", {}, "Waiting for your friends' copies"),
+      h("h2", {}, waits ? "Nothing is written in your name yet" : "Two copies are writing as you"),
       h("p", {}, say),
-      h("p", { class: "muted" }, "This goes away by itself once another computer has answered."),
-      h("div", { class: "row" }, button("I have everything, go on", sure, { kind: "plain", busy: "sure" })),
+      waits &&
+        h(
+          "p",
+          { class: "muted" },
+          alone
+            ? "This goes away by itself once another computer has answered. But this one doesn't know where to meet others yet: add the meeting place you used before, or open a link from a friend."
+            : "This goes away by itself once another computer has answered.",
+        ),
+      h(
+        "div",
+        { class: "row" },
+        alone && link("Find a meeting place", "swaps/invite", { kind: "btn main" }),
+        button(waits ? "I have everything, go on" : "This is the one I use", sure, { kind: "plain", busy: "sure" }),
+      ),
     ),
   );
 }
@@ -462,7 +483,7 @@ export function home() {
   const asked = get("/api/games").value?.games?.find((game) => game.watch === false && open(game));
   return [
     hero(),
-    unsure(it.unsure),
+    unsure(it.unsure, it.unsure_waits),
     panel(),
     asked && h("div", { class: "wide" }, keepTime(asked, { named: true })),
     h(

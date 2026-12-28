@@ -10,7 +10,7 @@ const LOOK = {
   proved: ["proved", () => h("span", { class: "claim-swan stamp" }, icon("check")), "Proved"],
   "proved wrong": ["fell", () => swan("black", "claim-swan"), "Proved wrong"],
   settled: ["proved", () => h("span", { class: "claim-swan stamp" }, icon("check")), "Settled"],
-  "best so far": ["best", () => h("span", { class: "claim-swan stamp" }, icon("up")), "Best so far"],
+  "best so far": ["leads", () => h("span", { class: "claim-swan stamp" }, icon("up")), "Best so far"],
   "not settled": ["open", () => h("span", { class: "claim-swan fog" }), "Not settled"],
 };
 

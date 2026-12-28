@@ -141,6 +141,10 @@ impl Engine {
         books.stale = reader.left.get() == 0;
         books.lacking = reader.lacking.into_inner();
         books.people = book.deals.values().flat_map(|deal| [Some(deal.order.author), deal.order.to]).flatten().collect();
+        for ring in book.circles.values().map(|ring| &ring.circle) {
+            books.people.insert(ring.closer);
+            books.people.extend(ring.debts.iter().map(|debt| debt.debtor));   // everybody in it owes somebody
+        }
         books.book = Some(book.clone());
         book
     }

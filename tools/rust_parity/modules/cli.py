@@ -314,7 +314,21 @@ GRAMMAR: dict[str, tuple[tuple[tuple[str, ...], ...], dict[str, tuple[str, ...] 
     "transfer-paths": ((), {"--from": REFS, "--to": REFS, "--max-depth": NUMBERS, "--require-validated": None}, 2),
     "gamification-leaderboard": ((), {"--point-kind": TEXTS, "--domain": REFS, "--event-kind": TEXTS, "--limit": NUMBERS}, 0),
     "literature-import": ((), {"--provider": ("citracer", "mosaic", "mosaic", "x"), "--input": FILES}, 2),
+    "kurate-discover": ((), {
+        "--search": TEXTS, "--category": TEXTS, "--date-range": TEXTS, "--sort-key": ("score", "published", "x"), "--sort-dir": ("asc", "desc", "x"), "--limit": NUMBERS, "--offset": NUMBERS, "--timeout-seconds": NUMBERS,
+    }, 0),
 }
+TRUST: dict[str, tuple[str, ...] | None] = {"--root": (LOST, LOST, "x"), "--trust-key": ("0" * 64, "x")}
+NODE: dict[str, tuple[str, ...] | None] = {"--api": ("http://127.0.0.1:1", "x"), "--timeout": NUMBERS}
+FOLDERS = ("PAD/a", "PAD/a", "PAD/b", "PAD/pad", "PAD/none", "PAD/terms", "PAD")
+SHARING: dict[str, tuple[tuple[tuple[str, ...], ...], dict[str, tuple[str, ...] | None], int]] = {
+    "bundle export": ((REFS,), {"--out": FOLDERS, "--all": None, "--key": ("PAD/0.pem", "PAD/none"), "--id": TEXTS, "--previous": REFS}, 1),
+    "bundle verify": ((FOLDERS,), {}, 0),
+    "bundle import": ((FOLDERS,), TRUST, 1),
+    "adapter ipfs publish": ((FOLDERS,), {"--api": NODE["--api"], "--receipt": FILES[1:-1], "--timeout": NUMBERS}, 2),
+    "adapter ipfs verify": ((FILES[1:-1],), NODE, 1),
+    "adapter ipfs import": ((FILES[1:-1],), {"--api": NODE["--api"], **TRUST, **NODE}, 1),
+}  # fmt: skip
 SIGNER = {"--key": ("PAD/0.pem", "PAD/1.pem", "PAD/2.pem", "PAD/3.pem", "PAD/3.pem", "PAD/none")}
 BOUNTIES = (OFFER, OFFER, OFFER, OFFER, OFFER, LOST, H[0], "x")
 ENTRIES = ("s1", "s1", "s2", "s3", "c1", "c2", "x", "")
@@ -347,9 +361,10 @@ def _import(name: str = "citracer", changes: dict[str, str | None] | None = None
 
 
 def _random_command(rng: random.Random) -> list[Any]:
-    in_market = rng.random() < 0.6
-    name = rng.choice(sorted(MARKET if in_market else GRAMMAR))
-    alone, options, needed = (MARKET if in_market else GRAMMAR)[name]
+    commands = rng.choices((MARKET, GRAMMAR, SHARING), (6, 3, 1))[0]
+    in_market = commands is MARKET
+    name = rng.choice(sorted(commands))
+    alone, options, needed = commands[name]
     chosen = [*list(options)[:needed], *(option for option in list(options)[needed:] if rng.random() < 0.3)]
     if rng.random() < 0.05 and options:
         chosen = rng.choices(list(options), k=rng.randrange(5))
@@ -365,7 +380,7 @@ def _random_command(rng: random.Random) -> list[Any]:
     if rng.random() < 0.05 and not has_list:
         given.append([rng.choice(("x", "", "-x", "--x", "-1", "--pad", "--help", "-h"))])
     rng.shuffle(given)
-    words = [name, *(word for words in given for word in words)]
+    words = [*name.split(), *(word for words in given for word in words)]
     words = ["market", *words] if in_market else words
     at = 0 if has_list or rng.random() < 0.9 else rng.randrange(len(words) + 1)
     words[at:at] = ["--pad", "PAD/pad"] if rng.random() < 0.95 else ["--pad=PAD/pad", "--pad", rng.choice(("PAD/other", "PAD/terms"))]

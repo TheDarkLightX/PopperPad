@@ -207,7 +207,11 @@ fn encrypted(socket: Socket, host: &str) -> Result<Stream> {
     let mut stream = StreamOwned::new(connection, socket);
     while stream.conn.is_handshaking() {
         let done = stream.conn.complete_io(&mut stream.sock);
-        done.map_err(|error| os_error_without_path(&error))?;
+        done.map_err(|error| {
+            // Tell the server too, if it still listens.
+            _ = stream.conn.write_tls(&mut stream.sock);
+            os_error_without_path(&error)
+        })?;
     }
     Ok(Stream::Secret(Box::new(stream)))
 }
@@ -257,7 +261,7 @@ impl Connection {
         })
     }
 
-    /// The same connection for a request to another host, which a proxy passes on.
+    /// The same connection, with this text for the host in the request. A proxy needs to know the one behind it.
     #[must_use]
     pub fn for_host(self, host: &str) -> Self {
         Self {

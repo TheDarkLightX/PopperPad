@@ -69,7 +69,8 @@ the round. All values that count are mixed with the list, and the result picks t
 witness confirmed it in time.
 
 So nobody knows the tests before the list is out, and a value that an honest witness has shown cannot be left out. A
-witness who works against the others can still decide, after it has seen the honest values, whether to show its own. The
+witness who works against the others can still decide, after it has seen the honest values, whether to show its own. One
+alone has to decide before the programs are opened. Two can confirm each other later, with old dates. The
 host can also have a round put off, if it showed the list to too few honest witnesses and its own friends say they
 missed it. This is how many outcomes such a group can choose from in one round. The last column is for a whole game:
 
@@ -84,7 +85,7 @@ missed it. This is how many outcomes such a group can choose from in one round. 
 "Waiting for each other" means: an honest witness first wants proof that the list was in time, then one other value in
 the first part of the window, two in the second and so on. The model shows that this closes the way to put a round off
 after seeing a value. The program does not do it. Waiting for the proof alone would be worse: it can be shown to one
-witness at a time in the last second, which leaves 5 outcomes with three witnesses and 17 with five.
+witness at a time in the last second, which leaves 4 outcomes with three witnesses and 17 with five.
 
 The last column is an older rule. It leaves less choice in large groups, but it let a host read the answers and then
 stop the round by keeping a value back. Under the rule in use, an opened program is always scored. A witness whose value

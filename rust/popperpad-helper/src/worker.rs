@@ -4,7 +4,7 @@
 //! nonsense, too much or nothing at all is ended, and whoever gets an answer checks it again.
 
 use crate::child::CHILD;
-use crate::lock::{hurry, words, Guard};
+use crate::lock::{hurry, words, Guard, FOLDER};
 use crate::wire::{self, Close, Order, Reader, Said, MAX_SAID};
 use popperpad_commons::value::bad;
 use popperpad_commons::{Error, Json, Result};
@@ -215,7 +215,7 @@ impl Workers {
             Error::new("OSError", format!("a job could not be started: {error}"))
         };
         let home = tempfile::Builder::new()
-            .prefix("popperpad-job-")
+            .prefix(FOLDER)
             .tempdir()
             .map_err(failed)?;
         let mut command = Command::new(&self.program);

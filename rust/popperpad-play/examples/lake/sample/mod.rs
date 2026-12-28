@@ -10,7 +10,7 @@ use popperpad_play::say::{Desk, Refuse};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub const STATES: [&str; 18] = [
+pub const STATES: [&str; 19] = [
     "off",
     "working",
     "waiting",
@@ -29,6 +29,7 @@ pub const STATES: [&str; 18] = [
     "hostile",
     "bare",
     "pond",
+    "unsure",
 ];
 /// Fields that only this desk adds. In the state "bare" the page has to work without them.
 const EXTRA: [&str; 23] = [
@@ -204,6 +205,9 @@ struct Scene {
     posted: Vec<Json>,
     offers: Vec<Json>,
     friends: Vec<Json>,
+    /// Whether others can meet at this computer, and the addresses of other meeting places.
+    meets_here: bool,
+    relays: Vec<String>,
 }
 
 impl Scene {
@@ -229,6 +233,12 @@ impl Scene {
             posted: Vec::new(),
             offers: Vec::new(),
             friends: Vec::new(),
+            meets_here: false,
+            relays: if state == "alone" {
+                Vec::new()
+            } else {
+                vec!["http://lake.example:4747".to_owned()]
+            },
         }
     }
 
@@ -300,7 +310,7 @@ impl Desk for Lake {
             })?,
             ["families"] => object! {"families" => problems::families()},
             ["swaps"] => scene.swaps(),
-            ["people"] => object! {"people" => scene.people()},
+            ["people"] => object! {"people" => scene.people(), "meeting" => scene.meeting()},
             ["library"] => object! {"items" => scene.library(asked("query"))},
             ["puzzle"] => scene.puzzle(asked("kind") == "look"),
             ["you"] => scene.you(),

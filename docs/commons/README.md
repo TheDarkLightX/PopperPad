@@ -96,9 +96,15 @@ popperpad commons import pond.lines
 
 ## What your computer runs
 
-Your helper only runs the searches that are built into PopperPad, in a separate process without network access and with
-limits on time and memory. Programs in a Level Field are written in [a tiny language](../pocket.md) that has no way to
-touch files, the network or the clock. Nothing that somebody sends you is ever run as a native program.
+Your helper only runs the searches that are built into PopperPad, and programs in [a tiny language](../pocket.md) that has
+no way to touch files, the network or the clock. Nothing that somebody sends you is ever run as a native program.
+
+Each search runs in a process of its own at the lowest priority, with limits on time and memory. On Linux it is also
+locked out of your files and the network. On a Mac the system offers us no such locks, so there the built-in searches and
+the tiny language are the protection. The page lists what really holds a job on your computer. Windows is not supported.
+
+Many computers don't tell their temperature, most ARM boards among them. Then nothing runs until you allow it, and it
+runs gently: one core, at most a quarter of the time.
 
 Everything you publish is public and stays public: your key, the name you chose, and what you did in games and swaps.
 Kept files are readable by the person who keeps them and by anybody who learns their name, so encrypt private files

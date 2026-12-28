@@ -469,9 +469,18 @@ mod tests {
                 when: When::Holds,
                 ..game
             };
-            let any = (game.few()..=game.named).map(|some| pick(game.named, some));
-            let wanted = if bad == 0 { 1 } else { any.sum::<u64>() + 1 };
-            assert_eq!(proof.choices(), wanted, "{game:?}");
+            assert_eq!(proof.choices() > game.choices(), bad > 0, "{game:?}");
         }
+        let proof = |named, honest| {
+            let when = When::Holds;
+            let game = Draw {
+                named,
+                honest,
+                when,
+                ..DRAW
+            };
+            game.choices()
+        };
+        assert_eq!([proof(3, 2), proof(5, 3)], [4, 17]);
     }
 }

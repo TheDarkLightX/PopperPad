@@ -404,8 +404,7 @@ fn item_trees(items: &[Json], depth: usize) -> Vec<Tree> {
 // --- drawing ---
 
 fn screen_style(style: Style) -> ScreenStyle {
-    let mut shown = ScreenStyle::default();
-    shown.fg = style.color.map(|color| match color {
+    let color = style.color.map(|color| match color {
         Color::Red => ScreenColor::Red,
         Color::Green => ScreenColor::Green,
         Color::Yellow => ScreenColor::Yellow,
@@ -419,6 +418,7 @@ fn screen_style(style: Style) -> ScreenStyle {
         (style.is_italic, Modifier::ITALIC),
     ];
     let modifiers = modifiers.into_iter().filter(|(is_set, _)| *is_set);
+    let shown = ScreenStyle::from(color.unwrap_or_default());
     modifiers.fold(shown, |shown, (_, modifier)| shown.add_modifier(modifier))
 }
 
