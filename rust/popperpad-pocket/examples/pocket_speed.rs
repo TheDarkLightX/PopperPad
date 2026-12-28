@@ -51,26 +51,40 @@ const PROGRAMS: [(&str, &str); 35] = [
 /// Where the system does not tell, seconds of the clock.
 fn seconds(since: Instant) -> f64 {
     let told = std::fs::read_to_string("/proc/thread-self/schedstat");
-    let spent = told.ok().and_then(|text| text.split(' ').next()?.parse::<f64>().ok());
-    spent.map_or_else(|| since.elapsed().as_secs_f64(), |nanoseconds| nanoseconds / 1e9)
+    let spent = told
+        .ok()
+        .and_then(|text| text.split(' ').next()?.parse::<f64>().ok());
+    spent.map_or_else(
+        || since.elapsed().as_secs_f64(),
+        |nanoseconds| nanoseconds / 1e9,
+    )
 }
 
 fn main() {
     let since = Instant::now();
     let only = std::env::args().nth(1).unwrap_or_default();
-    println!("{:<16} {:>12} {:>9} {:>10} {:>9}", "program", "fuel", "ms", "fuel/us", "ns/fuel");
+    println!(
+        "{:<16} {:>12} {:>9} {:>10} {:>9}",
+        "program", "fuel", "ms", "fuel/us", "ns/fuel"
+    );
     for (name, source) in PROGRAMS.iter().filter(|row| row.0.contains(&only)) {
         let program = compile(source).unwrap_or_else(|refused| panic!("{name}: {refused}"));
         let mut best = f64::MAX;
         let mut fuel = 0;
         for _ in 0..3 {
             let start = seconds(since);
-            let ran = run(&program, &[], Limits::new(u64::MAX, 1 << 26)).unwrap_or_else(|stop| panic!("{name}: {stop}"));
+            let ran = run(&program, &[], Limits::new(u64::MAX, 1 << 26))
+                .unwrap_or_else(|stop| panic!("{name}: {stop}"));
             best = best.min(seconds(since) - start);
             fuel = ran.fuel;
             assert!(matches!(ran.value, Value::Int(_)));
         }
         let rate = fuel as f64 / best;
-        println!("{name:<16} {fuel:>12} {:>9.1} {:>10.0} {:>9.2}", best * 1e3, rate / 1e6, 1e9 / rate);
+        println!(
+            "{name:<16} {fuel:>12} {:>9.1} {:>10.0} {:>9.2}",
+            best * 1e3,
+            rate / 1e6,
+            1e9 / rate
+        );
     }
 }

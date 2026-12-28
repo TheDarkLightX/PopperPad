@@ -4,7 +4,7 @@ use super::{Answer, LocalDesk, Refuse};
 use crate::crew::Purpose;
 use popperpad_commons::name::Ref;
 use popperpad_commons::{object, Json};
-use popperpad_helper::policy::{Rules, UNTIL_I_SAY};
+use popperpad_helper::policy::{unable, Rules, Unable, UNTIL_I_SAY};
 
 /// Lines under "Since you were last here".
 const EVENTS: usize = 12;
@@ -36,6 +36,12 @@ impl LocalDesk {
             "state" => crew.state.name(), "why" => crew.state.why.clone(), "until" => crew.state.until,
             "can_run" => crew.cannot.is_none(),
             "cannot" => crew.cannot.map(|why| object! {"say" => why.say(), "gently" => why.unwatched_helps()}),
+            // Also when the owner said to go on without it, because the page must not promise what nobody can see.
+            "blind" => unable(&Rules { unwatched: false, ..rules.clone() }, &crew.sensors).map(|missing| match missing {
+                Unable::Heat => "heat",
+                Unable::Power => "power",
+                Unable::Memory => "memory",
+            }),
             "limits" => limits(rules), "protections" => crew.protections,
             "sensors" => object! {"celsius" => crew.sensors.celsius, "on_battery" => crew.sensors.on_battery},
         }

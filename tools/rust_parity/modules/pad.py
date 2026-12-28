@@ -176,6 +176,10 @@ class Session:
         with (self.root / name).open("ab") as file:
             file.write(bytes.fromhex(data))
 
+    def add_padding(self, name: str, size: int) -> None:
+        with (self.root / name).open("ab") as file:
+            file.write(b" " * size)
+
     def remove(self, name: str) -> None:
         path = self.root / name
         if path.is_dir():

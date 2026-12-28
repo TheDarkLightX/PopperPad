@@ -343,12 +343,15 @@ pub fn cases() -> Vec<Case> {
         ("draw-two-honest-of-three", Rule, DRAW),
         ("draw-five-honest-of-eight", Rule, of(8, 5)),
         ("draw-one-witness", Rule, of(1, 1)),
-        ("draw-half-of-four-honest", Limit, of(4, 2)),
+        ("draw-half-of-four-honest", Rule, of(4, 2)),
+        ("draw-one-honest-of-three", Limit, of(3, 1)),
+        // Either of the two is enough while all honest witnesses are awake.
         (
-            "draw-without-a-floor",
+            "draw-in-one-moment-without-a-floor",
             Defect,
             Draw {
                 floor: false,
+                middle: false,
                 ..DRAW
             },
         ),
@@ -434,7 +437,8 @@ mod tests {
     fn what_holds_if_most_witnesses_are_honest() {
         for game in games() {
             let holds = |bad: &dyn Fn(&State) -> bool| Arena::never(&game, bad).holds();
-            assert_eq!(holds(&rigged), game.strong(), "{game:?}");
+            // Half is enough: a lock cannot hold unless one of them has seen it.
+            assert_eq!(holds(&rigged), game.honest >= game.few(), "{game:?}");
             if game.strong() {
                 assert!(holds(&|s| s.phase == Phase::PutOff && game.opened(s)));
                 assert!(holds(&|s| wronged(&game, s)));

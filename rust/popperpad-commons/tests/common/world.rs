@@ -80,6 +80,8 @@ pub struct World {
     pub blobs: BTreeMap<Ref, Arc<[u8]>>,
     pub invited: Invited,
     pub settlements: Settlements,
+    /// Lines of keys that are nobody here.
+    pub crowd: Vec<Entry>,
     /// Keys that this reader knows to have told two stories.
     pub split: BTreeSet<Key>,
 }
@@ -119,6 +121,7 @@ impl World {
             blobs: BTreeMap::new(),
             invited: Invited::new(),
             settlements: Settlements::new(),
+            crowd: Vec::new(),
             split: BTreeSet::new(),
         }
     }
@@ -202,7 +205,8 @@ impl World {
     }
 
     pub fn lines(&self) -> impl Iterator<Item = &Entry> {
-        self.people.values().flat_map(|person| &person.feed)
+        let people = self.people.values().flat_map(|person| &person.feed);
+        people.chain(&self.crowd)
     }
 
     pub fn facts(&self, game: &Terms) -> Facts {
@@ -262,6 +266,20 @@ impl World {
             ));
             self.publish(name, due);
         }
+    }
+
+    /// A line of a key that is nobody. Its signature is wrong, which only the store looks at.
+    pub fn stranger(&mut self, who: Key, seq: u64, kind: &str, body: Json) {
+        let draft = Draft {
+            feed: who,
+            seq,
+            prev: (seq > 0).then_some(Ref([0; 32])),
+            at: self.now,
+            kind,
+            body,
+        };
+        let line = entry::write(draft, |_| [0; 64]).expect("a line");
+        self.crowd.push(line);
     }
 
     /// The bytes that a line names under `page`.

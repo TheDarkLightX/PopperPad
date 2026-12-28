@@ -17,7 +17,7 @@
 
 use crate::parse::{MAX_BLOCKS, MAX_NEST};
 use crate::tree::{Act, Arm, Expr, Function, Line, Loop, Math, Order, Statement, Target};
-use crate::{refuse, Refused};
+use crate::{refuse, Refused, MAX_PROGRAM, TOO_LONG};
 use popperpad_core::{object, Json};
 
 /// The version of the language and of its prices.
@@ -212,14 +212,31 @@ pub fn read(program: &Json) -> Read<Vec<Function>> {
         return damaged();
     };
     if version.as_u64() != Some(VERSION) {
-        return refuse(Line(0), "this program was written for another version of the language");
+        return refuse(
+            Line(0),
+            "this program was written for another version of the language",
+        );
     }
     let functions = functions.as_array().map_or_else(damaged, Ok)?;
+    let long = |part: &Json, name| {
+        part.get(name)
+            .and_then(Json::as_array)
+            .map_or(0, <[Json]>::len)
+    };
+    let parts = functions
+        .iter()
+        .map(|part| 1 + long(part, "takes") + long(part, "code"));
+    // Every part takes a comma and at least one more byte.
+    if parts.sum::<usize>() > MAX_PROGRAM / 2 {
+        return refuse(Line(0), TOO_LONG);
+    }
     let functions = functions.iter().map(|function| {
         let Some([name, takes, code]) = fields(function, ["name", "takes", "code"]) else {
             return damaged();
         };
-        let (Some(name), Some(takes), Some(code)) = (name.as_str(), takes.as_array(), code.as_array()) else {
+        let (Some(name), Some(takes), Some(code)) =
+            (name.as_str(), takes.as_array(), code.as_array())
+        else {
             return damaged();
         };
         let takes = takes.iter().map(|name| name.as_str().map(str::to_owned));
@@ -241,7 +258,10 @@ pub fn read(program: &Json) -> Read<Vec<Function>> {
 fn fields<'a, const N: usize>(value: &'a Json, names: [&str; N]) -> Option<[&'a Json; N]> {
     let map = value.as_object().filter(|map| map.len() == N)?;
     let found = names.map(|name| map.get(name));
-    found.iter().all(Option::is_some).then(|| found.map(|value| value.expect("all are there")))
+    found
+        .iter()
+        .all(Option::is_some)
+        .then(|| found.map(|value| value.expect("all are there")))
 }
 
 struct Reader<'a> {
@@ -307,7 +327,11 @@ impl<'a> Reader<'a> {
                 let (mut arms, mut other) = (Vec::new(), Vec::new());
                 loop {
                     let (test, body) = (self.value()?, self.block(level)?);
-                    arms.push(Arm { line: Line(0), test, body });
+                    arms.push(Arm {
+                        line: Line(0),
+                        test,
+                        body,
+                    });
                     if self.take("elif") {
                         continue;
                     }
@@ -437,7 +461,11 @@ impl<'a> Reader<'a> {
                     while self.take("if") {
                         tests.push(self.expr(depth)?);
                     }
-                    loops.push(Loop { names, items, tests });
+                    loops.push(Loop {
+                        names,
+                        items,
+                        tests,
+                    });
                 }
                 Expr::Each(item, loops)
             }
@@ -450,7 +478,9 @@ impl<'a> Reader<'a> {
                     return Ok(Expr::Compare(first, vec![(order, self.expr(depth)?)]));
                 }
                 if word.starts_with(|first: char| first.is_ascii_digit()) {
-                    return word.parse().map_or_else(|_| damaged(), |number| Ok(Expr::Number(number)));
+                    return word
+                        .parse()
+                        .map_or_else(|_| damaged(), |number| Ok(Expr::Number(number)));
                 }
                 Expr::Name(word.to_owned())
             }

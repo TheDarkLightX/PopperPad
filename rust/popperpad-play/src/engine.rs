@@ -3,7 +3,7 @@
 //! Everything it says follows from the lines in the store, so it can stop at any moment and simply go on later. It is
 //! the only part that writes game lines, which is why it can never contradict itself.
 
-use crate::barter::{matters, Books};
+use crate::barter::Books;
 use crate::clock::Clock;
 use crate::crew::Crew;
 use crate::events::Events;
@@ -22,6 +22,8 @@ use popperpad_kernels::write_answer;
 use popperpad_net::Store;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::{File, TryLockError};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
@@ -94,6 +96,8 @@ pub struct Engine {
     pub(crate) books: Mutex<Books>,
     bell: (Mutex<u64>, Condvar),
     said: AtomicU64,
+    /// Held as long as this engine may write. Two engines on one folder would contradict each other.
+    claim: Option<File>,
     last_trouble: Mutex<Option<String>>,
 }
 
@@ -130,7 +134,9 @@ impl World for Engine {
 }
 
 impl Engine {
+    /// The only engine that acts for this folder, or one that just reads if another program has it open.
     pub fn new(store: Arc<Store>, clock: Clock, crew: Crew) -> Result<Self> {
+        let claim = claim(store.folder())?;
         let events = Events::load(&store)?;
         let parts = store.setting("parts")?.map_or_else(BTreeMap::new, |text| read_parts(&text));
         Ok(Self {
@@ -146,8 +152,15 @@ impl Engine {
             books: Mutex::default(),
             bell: (Mutex::new(1), Condvar::new()),
             said: AtomicU64::new(0),
+            claim,
             last_trouble: Mutex::default(),
         })
+    }
+
+    /// Whether this engine writes. Otherwise another program does it for the same person.
+    #[must_use]
+    pub const fn acts(&self) -> bool {
+        self.claim.is_some()
     }
 
     #[must_use]
@@ -183,6 +196,9 @@ impl Engine {
     }
 
     fn set_part(&self, id: &Ref, edit: impl FnOnce(&mut Part)) -> Result<()> {
+        if !self.acts() {
+            return Ok(());                    // the engine that acts keeps this list, and would not see a change
+        }
         let text = {
             let mut parts = self.parts.write().unwrap_or_else(PoisonError::into_inner);
             edit(parts.entry(*id).or_default());
@@ -309,6 +325,7 @@ impl Engine {
         *waited.unwrap_or_else(PoisonError::into_inner).0
     }
 
+    /// Sign and publish a line.
     pub fn say(
         &self,
         kind: &str,
@@ -316,6 +333,9 @@ impl Engine {
         blobs: &[Vec<u8>],
         private: &[(&str, &str, Vec<u8>)],
     ) -> Result<Arc<Entry>> {
+        if !self.acts() {
+            return bad("PopperPad is open somewhere else on this computer. Use it there, or close it first");
+        }
         let entry = self.store.append(kind, body, self.now(), blobs, private)?;
         self.said.fetch_add(1, Ordering::SeqCst);
         self.ring();
@@ -345,8 +365,10 @@ impl Engine {
             }
         }
         drop(work);
-        keep(self.barter());
-        keep(self.crew.turn(self));
+        if self.acts() {
+            keep(self.barter());
+            keep(self.crew.turn(self));
+        }
         done
     }
 
@@ -378,9 +400,7 @@ impl Engine {
     }
 
     fn touch(&self, work: &mut Work, entry: &Entry, followed: &[Arc<Known>]) -> Result<()> {
-        if matters(entry) {
-            self.books_changed();
-        }
+        self.note_swap(entry);
         if entry.kind == "game" {
             if let Ok(terms) = terms::read(entry) {
                 work.stale.insert(terms.id);
@@ -466,7 +486,7 @@ impl Engine {
                 return Ok(());
             }
             let view = self.view(work, terms)?;
-            let moves = self.due(&view, now);
+            let moves = if self.acts() { self.due(&view, now) } else { Vec::new() };
             if moves.is_empty() {
                 work.next.insert(terms.id, self.next_moment(terms, now));
                 return Ok(());
@@ -611,6 +631,17 @@ impl Engine {
             Reward::Sealed(prices) if !view.facts.terms.drawn() => view.game.history.record.unwrap_or(prices.start),
             _ => 0,
         }
+    }
+}
+
+/// The right to write for the person of this folder. `None` if another program has it.
+fn claim(folder: &Path) -> Result<Option<File>> {
+    let failed = |error: std::io::Error| Error::new("OSError", format!("the folder of PopperPad: {error}"));
+    let file = File::options().create(true).append(true).open(folder.join("engine.lock")).map_err(failed)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(failed(error)),
     }
 }
 

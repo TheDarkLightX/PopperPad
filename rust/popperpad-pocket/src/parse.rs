@@ -53,8 +53,13 @@ pub fn parse(source: &str) -> Parsed<Vec<Function>> {
         match parser.word() {
             Word::Name(name) if name == "def" => functions.push(parser.function()?),
             Word::Text(_) => parser.note()?,
-            Word::Name(name) if known_word(name).is_some() => return parser.unknown_word(),
-            _ => return parser.refuse("only functions stand at the left edge: put this line inside a def"),
+            Word::Name(name) if matches!(name.as_str(), "import" | "from" | "class") => {
+                return parser.unknown_word()
+            }
+            _ => {
+                return parser
+                    .refuse("only functions stand at the left edge: put this line inside a def")
+            }
         }
     }
     Ok(functions)
@@ -151,7 +156,9 @@ impl Parser {
                 Ok(())
             }
             Word::Sign(";") => self.refuse("write each step on a line of its own, without ;"),
-            Word::Sign(":") => self.refuse("leave out the type after the name: every value is a number or a list"),
+            Word::Sign(":") => {
+                self.refuse("leave out the type after the name: every value is a number or a list")
+            }
             Word::Sign("=") => self.refuse("write one = per line: b = 0, then a = b"),
             Word::Sign("!") => self.refuse("write not x, or x != y"),
             Word::Name(name) if known_word(name).is_some() => self.unknown_word(),
@@ -180,12 +187,17 @@ impl Parser {
         let mut takes = Vec::new();
         while !self.take(")") {
             if matches!(self.word(), Word::Sign("*" | "**")) {
-                return self.refuse("a function takes a fixed number of values: use a list for more");
+                return self
+                    .refuse("a function takes a fixed number of values: use a list for more");
             }
             takes.push(self.name("a value the function takes")?);
             match self.word() {
-                Word::Sign("=") => return self.refuse("a function has no defaults: give every value in the call"),
-                Word::Sign(":") => return self.refuse("leave out the types: every value is a number or a list"),
+                Word::Sign("=") => {
+                    return self.refuse("a function has no defaults: give every value in the call")
+                }
+                Word::Sign(":") => {
+                    return self.refuse("leave out the types: every value is a number or a list")
+                }
                 Word::Sign(")") => {}
                 _ => self.need(",")?,
             }
@@ -212,12 +224,14 @@ impl Parser {
         }
         self.pass();
         if *self.word() != Word::Indent {
-            return self.refuse("the block after : is missing: indent it by four spaces, or write pass");
+            return self
+                .refuse("the block after : is missing: indent it by four spaces, or write pass");
         }
         self.pass();
         self.blocks += 1;
         if self.blocks > MAX_BLOCKS {
-            return self.refuse("too many blocks inside each other: move the inner ones into a function");
+            return self
+                .refuse("too many blocks inside each other: move the inner ones into a function");
         }
         while *self.word() != Word::Dedent {
             self.statement(&mut body)?;
@@ -229,40 +243,45 @@ impl Parser {
 
     fn statement(&mut self, out: &mut Vec<Statement>) -> Parsed<()> {
         let line = self.line();
-        let act = match self.word() {
-            Word::Indent => return self.refuse("this line begins too far to the right"),
-            Word::Name(name) => match name.as_str() {
-                "if" => self.choice()?,
-                "while" => {
-                    self.pass();
-                    let test = self.expr()?;
-                    let body = self.block()?;
-                    self.no_else()?;
-                    Act::While { test, body }
-                }
-                "for" => {
-                    self.pass();
-                    let names = self.loop_names()?;
-                    let items = self.value()?;
-                    let body = self.block()?;
-                    self.no_else()?;
-                    Act::For { names, items, body }
-                }
-                "def" => return self.refuse("a function cannot stand inside another: move this def to the left edge"),
-                "elif" | "else" => {
-                    return self.refuse("there is no if above this line at the same distance from the left edge")
-                }
+        let act =
+            match self.word() {
+                Word::Indent => return self.refuse("this line begins too far to the right"),
+                Word::Name(name) => match name.as_str() {
+                    "if" => self.choice()?,
+                    "while" => {
+                        self.pass();
+                        let test = self.expr()?;
+                        let body = self.block()?;
+                        self.no_else()?;
+                        Act::While { test, body }
+                    }
+                    "for" => {
+                        self.pass();
+                        let names = self.loop_names()?;
+                        let items = self.value()?;
+                        let body = self.block()?;
+                        self.no_else()?;
+                        Act::For { names, items, body }
+                    }
+                    "def" => return self.refuse(
+                        "a function cannot stand inside another: move this def to the left edge",
+                    ),
+                    "elif" | "else" => return self.refuse(
+                        "there is no if above this line at the same distance from the left edge",
+                    ),
+                    _ => return self.simple(out),
+                },
                 _ => return self.simple(out),
-            },
-            _ => return self.simple(out),
-        };
+            };
         out.push(Statement { line, act });
         Ok(())
     }
 
     fn no_else(&self) -> Parsed<()> {
         match self.word() {
-            Word::Name(name) if name == "else" => self.refuse("a loop has no else: set a flag before break instead"),
+            Word::Name(name) if name == "else" => {
+                self.refuse("a loop has no else: set a flag before break instead")
+            }
             _ => Ok(()),
         }
     }
@@ -279,6 +298,9 @@ impl Parser {
                 continue;
             }
             if self.take("else") {
+                if matches!(self.word(), Word::Name(name) if name == "if") {
+                    return self.refuse("write elif instead of else if");
+                }
                 other = self.block()?;
             }
             return Ok(Act::If { arms, other });
@@ -317,11 +339,17 @@ impl Parser {
             "assert" => {
                 self.pass();
                 let test = self.expr()?;
-                let say = if self.take(",") { self.say()? } else { String::new() };
+                let say = if self.take(",") {
+                    self.say()?
+                } else {
+                    String::new()
+                };
                 Act::Assert { test, say }
             }
             "if" | "while" | "for" => {
-                return self.refuse(format!("{word} begins a line of its own below the line before"));
+                return self.refuse(format!(
+                    "{word} begins a line of its own below the line before"
+                ));
             }
             _ => self.assignment()?,
         };
@@ -345,7 +373,10 @@ impl Parser {
             _ => "",
         };
         if sign == "=" {
-            let targets = left.into_iter().map(|expr| self.target(expr)).collect::<Parsed<Vec<_>>>()?;
+            let targets = left
+                .into_iter()
+                .map(|expr| self.target(expr))
+                .collect::<Parsed<Vec<_>>>()?;
             self.pass();
             let (mut values, _) = self.list_of(&[])?;
             if targets.len() == 1 && comma {
@@ -357,12 +388,16 @@ impl Parser {
             }
             if values.len() > 1 && values.len() != targets.len() {
                 let (names, given) = (targets.len(), values.len());
-                return self.refuse(format!("{names} names on the left of = and {given} values on the right"));
+                return self.refuse(format!(
+                    "{names} names on the left of = and {given} values on the right"
+                ));
             }
             return Ok(Act::Set { targets, values });
         }
         if left.len() > 1 || comma {
-            return self.refuse("this line works out values and drops them: store them with =, or return them");
+            return self.refuse(
+                "this line works out values and drops them: store them with =, or return them",
+            );
         }
         let first = left.pop().expect("list_of gives at least one");
         if let Some(by) = sign.strip_suffix('=').and_then(Math::of) {
@@ -382,9 +417,8 @@ impl Parser {
                 self.at -= 1;
                 self.unknown_word()
             }
-            ("", _) if *self.word() == Word::NewLine => {
-                self.refuse("this line works out a value and drops it: store it with =, or return it")
-            }
+            ("", _) if *self.word() == Word::NewLine => self
+                .refuse("this line works out a value and drops it: store it with =, or return it"),
             _ => {
                 self.end_of_line()?;
                 self.refuse("this line does nothing")
@@ -396,7 +430,9 @@ impl Parser {
         match expr {
             Expr::Name(name) => Ok(Target::Name(name)),
             Expr::Item(list, index) => Ok(Target::Item(*list, *index)),
-            Expr::Slice(..) => self.refuse("only one item can be set at a time: use a loop, or build a new list with +"),
+            Expr::Slice(..) => self.refuse(
+                "only one item can be set at a time: use a loop, or build a new list with +",
+            ),
             Expr::List(_) => self.refuse("write the names on the left of = without brackets"),
             _ => self.refuse("only a name or an item like xs[i] can stand on the left of ="),
         }
@@ -407,11 +443,15 @@ impl Parser {
         let brackets = self.take("(");
         let mut names = vec![self.name("the loop")?];
         while self.take(",") {
-            if matches!(self.word(), Word::Name(name) if name == "in") || *self.word() == Word::Sign(")") {
+            if matches!(self.word(), Word::Name(name) if name == "in")
+                || *self.word() == Word::Sign(")")
+            {
                 break;
             }
             if *self.word() == Word::Sign("(") {
-                return self.refuse("only plain names stand after for: take the inner list apart in the next line");
+                return self.refuse(
+                    "only plain names stand after for: take the inner list apart in the next line",
+                );
             }
             names.push(self.name("the loop")?);
         }
@@ -498,7 +538,8 @@ impl Parser {
     fn grown(&mut self) -> Parsed<()> {
         self.depth += 1;
         if self.depth > MAX_NEST {
-            return self.refuse("this expression is too long or too deep: store a part in a name first");
+            return self
+                .refuse("this expression is too long or too deep: store a part in a name first");
         }
         Ok(())
     }
@@ -515,7 +556,9 @@ impl Parser {
             let (word, level) = match self.word() {
                 Word::Name(name) if name == "or" => (None, hold::OR),
                 Word::Name(name) if name == "and" => (None, hold::AND),
-                Word::Sign("/") => return self.refuse("write // : division gives whole numbers and rounds down"),
+                Word::Sign("/") => {
+                    return self.refuse("write // : division gives whole numbers and rounds down")
+                }
                 Word::Sign(sign) => match Math::of(sign) {
                     Some(math) => (Some(math), math.hold()),
                     None => break,
@@ -528,7 +571,11 @@ impl Parser {
             self.pass();
             let deepest = self.depth;
             // Powers are worked out from the right, everything else from the left.
-            let right = self.binary(if level == hold::POWER { level } else { level + 1 })?;
+            let right = self.binary(if level == hold::POWER {
+                level
+            } else {
+                level + 1
+            })?;
             self.depth = deepest.max(self.depth);
             self.grown()?;
             let (a, b) = (Box::new(left), Box::new(right));
@@ -563,7 +610,9 @@ impl Parser {
         match (self.word(), self.next_word()) {
             (Word::Sign(sign), _) => Order::of(sign),
             (Word::Name(name), _) if name == "in" => Some(Order::In),
-            (Word::Name(first), Word::Name(second)) if first == "not" && second == "in" => Some(Order::NotIn),
+            (Word::Name(first), Word::Name(second)) if first == "not" && second == "in" => {
+                Some(Order::NotIn)
+            }
             _ => None,
         }
     }
@@ -657,6 +706,8 @@ impl Parser {
                 "there are no sets or tables with { }: use a list with one place for each number, or a sorted list of pairs",
             ),
             Word::Sign("!") => self.refuse("write not x, or x != y"),
+            Word::Sign("&") => self.refuse("write and between two tests"),
+            Word::Sign("|") => self.refuse("write or between two tests"),
             Word::Text(_) => self.refuse("a text can only stand after an assert: values are numbers and lists"),
             _ => {
                 let shown = self.shown();
@@ -734,11 +785,14 @@ impl Parser {
 
     fn method(&mut self, list: Expr) -> Parsed<Expr> {
         let Word::Name(name) = self.word().clone() else {
-            return self.refuse("after a dot stands what to do with the list, for example xs.append(1)");
+            return self
+                .refuse("after a dot stands what to do with the list, for example xs.append(1)");
         };
         self.pass();
         if !self.take("(") {
-            return self.refuse(format!("values have no parts with names: .{name} means nothing"));
+            return self.refuse(format!(
+                "values have no parts with names: .{name} means nothing"
+            ));
         }
         let mut args = vec![list];
         let deepest = self.depth;
@@ -757,7 +811,9 @@ impl Parser {
         let say = match name.as_str() {
             "add" => "a set is a sorted list here: mark numbers in a list like seen[x] = 1",
             "remove" => "write xs.pop(xs.index(x))",
-            "keys" | "values" | "items" | "get" => "there are no tables: use a sorted list of pairs",
+            "keys" | "values" | "items" | "get" => {
+                "there are no tables: use a sorted list of pairs"
+            }
             "popleft" => "write xs.pop(0), or keep a number that says where the queue begins",
             _ if Builtin::of(&name).is_some() => return self.refuse(format!("write {name}(xs)")),
             _ => return self.refuse(format!("a list cannot do .{name}()")),
@@ -774,7 +830,8 @@ impl Parser {
             if self.take(":") {
                 colons += 1;
                 if colons > 2 {
-                    return self.refuse("a part of a list has at most two colons: xs[from:to:step]");
+                    return self
+                        .refuse("a part of a list has at most two colons: xs[from:to:step]");
                 }
             } else if self.take("]") {
                 break;
@@ -792,7 +849,9 @@ impl Parser {
         self.grown()?;
         match parts {
             [Some(index), None, None] if colons == 0 => Ok(Expr::Item(Box::new(list), index)),
-            [None, None, None] if colons == 0 => self.refuse("the place in the list is missing: xs[0] is the first item"),
+            [None, None, None] if colons == 0 => {
+                self.refuse("the place in the list is missing: xs[0] is the first item")
+            }
             parts => Ok(Expr::Slice(Box::new(list), parts)),
         }
     }
@@ -804,15 +863,23 @@ fn known_word(name: &str) -> Option<&'static str> {
         "import" | "from" => "nothing can be loaded: the functions in the manual are all there are",
         "class" => "there are no classes: keep what belongs together in a list",
         "lambda" => "write a function with def and call it by its name",
-        "try" | "except" | "finally" | "with" => "a mistake always ends the program: test with if before the step",
+        "try" | "except" | "finally" | "with" => {
+            "a mistake always ends the program: test with if before the step"
+        }
         "raise" => "write assert False, \"why\"",
         "yield" | "async" | "await" => "return a list instead",
-        "global" | "nonlocal" => "a function only sees its own names: pass the value in and return it",
+        "global" | "nonlocal" => {
+            "a function only sees its own names: pass the value in and return it"
+        }
         "del" => "write xs.pop(i)",
         "None" => "there is no empty value: use -1 or an empty list",
         "is" => "write == or !=",
-        "as" | "and" | "or" | "in" | "not" | "if" | "elif" | "else" | "for" | "while" => "a value is missing before this word",
-        "break" | "continue" | "pass" | "return" | "assert" | "def" => "this word begins a line of its own",
+        "as" | "and" | "or" | "in" | "not" | "if" | "elif" | "else" | "for" | "while" => {
+            "a value is missing before this word"
+        }
+        "break" | "continue" | "pass" | "return" | "assert" | "def" => {
+            "this word begins a line of its own"
+        }
         "True" | "False" => "this is a value, not a name that can be used",
         _ => return None,
     })

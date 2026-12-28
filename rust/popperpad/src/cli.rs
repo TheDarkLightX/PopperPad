@@ -65,6 +65,11 @@ enum Command {
     /// Offer, claim, judge and settle signed bounties
     #[command(subcommand)]
     Market(market::Command),
+    /// Open the pond: help with science, play fair games and swap computer time
+    Play(popperpad_play::cli::Play),
+    /// The same in a terminal: problems, invitations, relays, and checking what others claim
+    #[command(subcommand)]
+    Commons(popperpad_play::cli::Commons),
 }
 
 impl Arguments {
@@ -106,6 +111,8 @@ pub fn run(arguments: Arguments, shell: &mut Shell) -> Result<u8> {
         Command::Bundle(command) => bundle::run(command, &mut pad, shell),
         Command::Adapter(command) => bundle::run_adapter(command, &mut pad, shell),
         Command::Market(command) => market::run(command, &mut pad, shell),
+        Command::Play(options) => popperpad_play::cli::play(&options, shell.output).map(|()| 0),
+        Command::Commons(command) => popperpad_play::cli::commons(&command, shell.output).map(|()| 0),
     };
     match done {
         Err(error) if error.is_value_error() || error.is_os_error() => {
@@ -123,6 +130,8 @@ impl Command {
             Self::Bundle(command) => command.needs_pad(),
             Self::Adapter(command) => command.needs_pad(),
             Self::Market(command) => command.needs_pad(),
+            // The commons keeps its own folder.
+            Self::Play(_) | Self::Commons(_) => false,
             _ => true,
         }
     }

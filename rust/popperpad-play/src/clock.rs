@@ -12,10 +12,11 @@ impl Clock {
         Self(Arc::new(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs())))
     }
 
-    /// Runs `speed` times as fast from now on. Practice ponds use it, so that a round takes seconds.
+    /// Runs `speed` times as fast from now on, or from `least` if that is later. Practice ponds use it, so that a round
+    /// takes seconds.
     #[must_use]
-    pub fn fast(speed: u32) -> Self {
-        let (start, began) = (Self::real().now(), Instant::now());
+    pub fn fast(speed: u32, least: u64) -> Self {
+        let (start, began) = (Self::real().now().max(least), Instant::now());
         Self(Arc::new(move || start + (began.elapsed() * speed).as_secs()))
     }
 

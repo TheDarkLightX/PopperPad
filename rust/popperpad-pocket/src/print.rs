@@ -234,7 +234,9 @@ fn call(name: &str, args: &[Expr], out: &mut String) {
     out.push_str(name);
     out.push('(');
     match args {
-        [Expr::Each(inner, loops)] if builtin.is_some_and(Builtin::folds) => each(inner, loops, out),
+        [Expr::Each(inner, loops)] if builtin.is_some_and(Builtin::folds) => {
+            each(inner, loops, out)
+        }
         _ => join(args, out, value),
     }
     out.push(')');

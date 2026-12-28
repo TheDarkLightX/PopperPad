@@ -3,6 +3,7 @@
 use crate::clock::Clock;
 use crate::crew::Crew;
 use crate::engine::Engine;
+use popperpad_commons::value::bad;
 use popperpad_commons::Result;
 use popperpad_net::relay::{Limits as RelayLimits, Relay};
 use popperpad_net::sync::Sync;
@@ -42,14 +43,14 @@ impl Pace {
         Self { clock: Clock::real(), quiet: QUIET, turn: Duration::from_secs(1) }
     }
 
-    /// Everything `speed` times faster, down to what threads can do.
+    /// Everything `speed` times faster, down to what threads can do. The clock starts now, or at `least` if that is later.
     #[must_use]
-    pub fn fast(speed: u32) -> Self {
-        let least = Duration::from_millis(20);
+    pub fn fast(speed: u32, least: u64) -> Self {
+        let turn = Duration::from_millis(20);
         Self {
-            clock: Clock::fast(speed),
-            quiet: (QUIET / speed).max(least * 5),
-            turn: (Duration::from_secs(1) / speed).max(least),
+            clock: Clock::fast(speed, least),
+            quiet: (QUIET / speed).max(turn * 5),
+            turn: (Duration::from_secs(1) / speed).max(turn),
         }
     }
 }
@@ -60,6 +61,9 @@ impl Node {
         let store = Arc::new(open_home(home)?);
         let crew = Crew::new(&store)?;
         let engine = Arc::new(Engine::new(store.clone(), pace.clock.clone(), crew)?);
+        if !engine.acts() {
+            return bad("another PopperPad is running with this folder. Close it first");
+        }
         let relay = listen.map(|address| Relay::start(store.clone(), address, RelayLimits::default())).transpose()?;
         let stop = Arc::new(AtomicBool::new(false));
         let mut threads = Vec::new();

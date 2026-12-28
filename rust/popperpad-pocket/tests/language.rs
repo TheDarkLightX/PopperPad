@@ -2,7 +2,9 @@
 
 use popperpad_core::json::{dumps, loads, Layout};
 use popperpad_core::Json;
-use popperpad_pocket::{compile, run, Limits, Machine, Program, Ran, Stop, Value, MAX_PROGRAM, POLL};
+use popperpad_pocket::{
+    compile, run, Limits, Machine, Program, Ran, Stop, Value, MAX_PROGRAM, POLL,
+};
 
 fn read(text: &str) -> Value {
     Value::try_from(&loads(text).unwrap()).unwrap()
@@ -12,7 +14,12 @@ fn read(text: &str) -> Value {
 fn eval(source: &str, args: &str) -> Result<Value, Stop> {
     let program = compile(source).unwrap_or_else(|refused| panic!("{refused}\n{source}"));
     let args = read(args);
-    run(&program, args.as_list().unwrap(), Limits::new(10_000_000, 1_000_000)).map(|ran| ran.value)
+    run(
+        &program,
+        args.as_list().unwrap(),
+        Limits::new(10_000_000, 1_000_000),
+    )
+    .map(|ran| ran.value)
 }
 
 /// One expression, without any names.
@@ -22,7 +29,10 @@ fn value(expression: &str) -> Result<Value, Stop> {
 
 /// The body of a `main` that takes nothing.
 fn body(lines: &str) -> Result<Value, Stop> {
-    eval(&format!("def main():\n    {}\n", lines.replace('\n', "\n    ")), "[]")
+    eval(
+        &format!("def main():\n    {}\n", lines.replace('\n', "\n    ")),
+        "[]",
+    )
 }
 
 fn fault(result: Result<Value, Stop>) -> (u32, String) {
@@ -179,8 +189,14 @@ fn what_has_no_result_stops_with_its_line() {
         ("x = 1\nreturn x % 0", "division by zero"),
         ("x = 9223372036854775807\nreturn x + 1", "does not fit"),
         ("x = -9223372036854775807 - 1\nreturn -x", "does not fit"),
-        ("x = -9223372036854775807 - 1\nreturn x // -1", "does not fit"),
-        ("x = -9223372036854775807 - 1\nreturn abs(x)", "does not fit"),
+        (
+            "x = -9223372036854775807 - 1\nreturn x // -1",
+            "does not fit",
+        ),
+        (
+            "x = -9223372036854775807 - 1\nreturn abs(x)",
+            "does not fit",
+        ),
         ("x = 10 ** 10\nreturn x * x", "does not fit"),
         ("x = 1\nreturn x << 63", "does not fit"),
         ("x = 1\nreturn x << -1", "0 or more"),
@@ -192,7 +208,10 @@ fn what_has_no_result_stops_with_its_line() {
         ("x = [1]\nreturn x + 1", "xs + [x]"),
         ("x = [1]\nreturn x < 1", "cannot be put in order"),
         ("x = [1]\nreturn x - [1]", "- needs numbers"),
-        ("x = [1, 2]\na, b, c = x", "3 names need a list of 3, and this one has 2"),
+        (
+            "x = [1, 2]\na, b, c = x",
+            "3 names need a list of 3, and this one has 2",
+        ),
         ("x = [1, 2]\nfor a, b in x: pass", "need a list of 2"),
         ("x = 5\nfor a in x: pass", "goes over a list"),
         ("x = 0\nreturn range(1, 5, x)", "cannot be 0"),
@@ -242,7 +261,10 @@ fn a_list_in_itself_harms_nobody() {
     }
     // A small list that would be endless when written out: 2 ** 40 items.
     let wide = "x = [1]\nfor i in range(40):\n    x = [x, x]\nreturn x";
-    assert!(matches!(body(wide), Err(Stop::OutOfFuel | Stop::OutOfMemory)));
+    assert!(matches!(
+        body(wide),
+        Err(Stop::OutOfFuel | Stop::OutOfMemory)
+    ));
 }
 
 #[test]
@@ -250,51 +272,140 @@ fn refusals_name_the_line_and_what_to_write() {
     for (line, source, say) in [
         (1, "import os\n", "nothing can be loaded"),
         (1, "x = 1\n", "inside a def"),
+        (1, "if __name__ == 1:\n    main()\n", "inside a def"),
+        (
+            4,
+            "def main():\n    if 1:\n        pass\n    else if 2:\n        pass\n",
+            "write elif",
+        ),
+        (2, "def main():\n    return 1 && 2\n", "write and"),
+        (2, "def main():\n    return 1 || 2\n", "write or"),
+        (2, "def main():\n    return !1\n", "write not"),
         (1, "def f():\n    pass\n", "called main"),
         (1, "", "called main"),
         (2, "def main():\n    return 1 / 2\n", "//"),
         (2, "def main():\n    return 1.5\n", "whole numbers"),
         (2, "def main():\n    return x\n", "x never gets a value"),
         (2, "def main():\n    return main\n", "is a function"),
-        (2, "def main():\n    print(1)\n", "return what you want to show"),
+        (
+            2,
+            "def main():\n    print(1)\n",
+            "return what you want to show",
+        ),
         (2, "def main():\n    foo(1)\n", "there is no such function"),
-        (2, "def main():\n    return len(1, 2)\n", "len takes 1 values, and 2 are given"),
-        (2, "def main():\n    return main(1)\n", "main takes 0 values"),
-        (2, "def main():\n    [].append()\n", ".append takes 1 values, and 0 are given"),
+        (
+            2,
+            "def main():\n    return len(1, 2)\n",
+            "len takes 1 values, and 2 are given",
+        ),
+        (
+            2,
+            "def main():\n    return main(1)\n",
+            "main takes 0 values",
+        ),
+        (
+            2,
+            "def main():\n    [].append()\n",
+            ".append takes 1 values, and 0 are given",
+        ),
         (2, "def main():\n    1 + 2\n", "drops it"),
-        (3, "def main():\n    x = 1\n    x == 2\n", "= stores, == compares"),
-        (2, "def main():\n    sorted([1])\n", "store what it gives back"),
-        (2, "def main():\n    x = [].append(1)\n", "gives nothing back"),
-        (2, "def main():\n    return \"a\"\n", "a text can only stand after an assert"),
-        (2, "def main():\n    return {1: 2}\n", "sorted list of pairs"),
-        (2, "def main():\n    return None\n", "there is no empty value"),
-        (1, "def len():\n    pass\n", "always there: choose another name"),
+        (
+            3,
+            "def main():\n    x = 1\n    x == 2\n",
+            "= stores, == compares",
+        ),
+        (
+            2,
+            "def main():\n    sorted([1])\n",
+            "store what it gives back",
+        ),
+        (
+            2,
+            "def main():\n    x = [].append(1)\n",
+            "gives nothing back",
+        ),
+        (
+            2,
+            "def main():\n    return \"a\"\n",
+            "a text can only stand after an assert",
+        ),
+        (
+            2,
+            "def main():\n    return {1: 2}\n",
+            "sorted list of pairs",
+        ),
+        (
+            2,
+            "def main():\n    return None\n",
+            "there is no empty value",
+        ),
+        (
+            1,
+            "def len():\n    pass\n",
+            "always there: choose another name",
+        ),
         (2, "def main():\n    return pop([1])\n", "behind the list"),
         (2, "def main():\n    return lambda x: x\n", "with def"),
-        (2, "def main():\n    try:\n        pass\n", "ends the program"),
+        (
+            2,
+            "def main():\n    try:\n        pass\n",
+            "ends the program",
+        ),
         (2, "def main():\n    x: int = 3\n", "leave out the type"),
         (2, "def main():\n    a = b = 3\n", "one = per line"),
         (2, "def main():\n    a, b = 1, 2, 3\n", "2 names"),
-        (2, "def main():\n    return sorted([1], reverse=True)\n", "reversed(sorted(xs))"),
+        (
+            2,
+            "def main():\n    return sorted([1], reverse=True)\n",
+            "reversed(sorted(xs))",
+        ),
         (2, "def main():\n    return [1].foo()\n", "cannot do .foo()"),
         (2, "def main():\n    return [1, 2][0, 1]\n", "xs[i][j]"),
         (2, "def main():\n    break\n", "inside a loop"),
-        (3, "def main():\n    if 1:\n    return 2\n", "indent it by four spaces"),
+        (
+            3,
+            "def main():\n    if 1:\n    return 2\n",
+            "indent it by four spaces",
+        ),
         (3, "def main():\n    if 1:\n\treturn 2\n", "tab"),
-        (3, "def main():\n    x = 1\n      y = 2\n", "too far to the right"),
+        (
+            3,
+            "def main():\n    x = 1\n      y = 2\n",
+            "too far to the right",
+        ),
         (1, "def main(a, a):\n    pass\n", "two values called a"),
-        (3, "def main():\n    pass\ndef main():\n    pass\n", "two functions called main"),
+        (
+            3,
+            "def main():\n    pass\ndef main():\n    pass\n",
+            "two functions called main",
+        ),
         (1, "def main(a: int):\n    pass\n", "leave out the types"),
         (1, "def main(a=1):\n    pass\n", "no defaults"),
-        (2, "def main():\n    return 1 +\n", "missing before the end of the line"),
+        (
+            2,
+            "def main():\n    return 1 +\n",
+            "missing before the end of the line",
+        ),
         (2, "def main():\n    return (1\n", "never closes"),
         (2, "def main():\n    x = [1][0:1] = 3\n", "one = per line"),
-        (3, "def main():\n    xs = [1]\n    xs[0:1] = 3\n", "one item"),
+        (
+            3,
+            "def main():\n    xs = [1]\n    xs[0:1] = 3\n",
+            "one item",
+        ),
         (2, "def main():\n    assert 1, x\n", "plain text"),
-        (2, "def main():\n    assert 1, \"a\u{202e}b\"\n", "plain characters"),
+        (
+            2,
+            "def main():\n    assert 1, \"a\u{202e}b\"\n",
+            "plain characters",
+        ),
         (2, "def main():\n    if (x := 3): pass\n", ":="),
         (2, "def main():\n    return 1 if 2\n", "both sides"),
-        (2, "def main():\n    return 9223372036854775808\n", "largest number"),
+        (
+            2,
+            "def main():\n    return 9223372036854775808\n",
+            "largest number",
+        ),
         (2, "def main():\n    while 1: pass\n    else: pass\n", ""),
     ] {
         let (at, told) = refused(source);
@@ -305,19 +416,43 @@ fn refusals_name_the_line_and_what_to_write() {
 
 #[test]
 fn limits_hold_at_their_edges() {
-    let nested = |depth: usize| format!("def main():\n    return {}1{}\n", "[".repeat(depth), "]".repeat(depth));
+    let nested = |depth: usize| {
+        format!(
+            "def main():\n    return {}1{}\n",
+            "[".repeat(depth),
+            "]".repeat(depth)
+        )
+    };
     assert!(compile(&nested(59)).is_ok());
     assert!(refused(&nested(60)).1.contains("too deep"));
     let sum = |terms: usize| format!("def main():\n    return {}\n", vec!["1"; terms].join(" + "));
     assert!(compile(&sum(60)).is_ok());
     assert!(refused(&sum(61)).1.contains("too deep"));
-    for open in ["(", "[", "-", "not ", "f(", "1 if ", "x[", "~", "1 ** ", "[x for x in "] {
+    for open in [
+        "(",
+        "[",
+        "-",
+        "not ",
+        "f(",
+        "1 if ",
+        "x[",
+        "~",
+        "1 ** ",
+        "[x for x in ",
+    ] {
         // No depth of nesting reaches the end of the stack.
-        assert!(compile(&format!("def main():\n    return {}", open.repeat(100_000))).is_err(), "{open}");
+        assert!(
+            compile(&format!("def main():\n    return {}", open.repeat(100_000))).is_err(),
+            "{open}"
+        );
     }
     let blocks = |depth: usize| {
         let lines = (1..=depth).map(|level| format!("{}if 1:\n", "    ".repeat(level)));
-        format!("def main():\n{}{}pass\n", lines.collect::<String>(), "    ".repeat(depth + 1))
+        format!(
+            "def main():\n{}{}pass\n",
+            lines.collect::<String>(),
+            "    ".repeat(depth + 1)
+        )
     };
     assert!(compile(&blocks(19)).is_ok());
     assert!(refused(&blocks(20)).1.contains("too many blocks"));
@@ -328,7 +463,9 @@ fn limits_hold_at_their_edges() {
     assert!(compile(&names(249)).is_ok());
     assert!(refused(&names(250)).1.contains("too many names"));
     // Every program that is accepted has enough places, up to the last one.
-    let call = (0..7).fold("1".to_owned(), |inner, _| format!("f({}{inner})", "1, ".repeat(15)));
+    let call = (0..7).fold("1".to_owned(), |inner, _| {
+        format!("f({}{inner})", "1, ".repeat(15))
+    });
     let mut accepted = 0;
     for count in 100..200 {
         let lines = (0..count).map(|n| format!("    v{n} = {n}\n"));
@@ -344,7 +481,12 @@ fn limits_hold_at_their_edges() {
         }
     }
     assert!((1..100).contains(&accepted), "{accepted}");
-    let long = |items: usize| format!("def main():\n    return [{}]\n", vec!["1"; items].join(", "));
+    let long = |items: usize| {
+        format!(
+            "def main():\n    return [{}]\n",
+            vec!["1"; items].join(", ")
+        )
+    };
     assert!(compile(&long(MAX_PROGRAM / 2 - 100)).is_ok());
     assert!(refused(&long(MAX_PROGRAM / 2)).1.contains("too long"));
     let calls = "def main(n):\n    if n == 0:\n        return 0\n    return main(n - 1)\n";
@@ -377,7 +519,11 @@ fn a_huge_request_costs_nothing_but_the_refusal() {
         // With 10 million fuel, the price alone stops it.
         assert_eq!(value(expression), Err(Stop::OutOfFuel), "{expression}");
         let source = format!("def main():\n    return {expression}\n");
-        let ran = run(&compile(&source).unwrap(), &[], Limits::new(u64::MAX, 100_000));
+        let ran = run(
+            &compile(&source).unwrap(),
+            &[],
+            Limits::new(u64::MAX, 100_000),
+        );
         assert_eq!(ran, Err(Stop::OutOfMemory), "{expression}");
     }
 }
@@ -394,7 +540,12 @@ def main(turns):
     return [len(kept), sum(sum(row) for row in kept)]
 ";
     let program = compile(source).unwrap();
-    let ran = run(&program, &[Value::Int(2_000)], Limits::new(u64::MAX, 200_000)).unwrap();
+    let ran = run(
+        &program,
+        &[Value::Int(2_000)],
+        Limits::new(u64::MAX, 200_000),
+    )
+    .unwrap();
     assert_eq!(ran.value, read("[20,19000000]"));
     assert!(ran.memory < 110_000, "{}", ran.memory);
 }
@@ -407,12 +558,17 @@ fn a_run_can_be_stopped_and_taken_in_parts() {
         asked.push(used);
         asked.len() < 3
     };
-    let limits = Limits { fuel: u64::MAX, memory: 0, poll: Some(&mut poll) };
+    let limits = Limits {
+        fuel: u64::MAX,
+        memory: 0,
+        poll: Some(&mut poll),
+    };
     assert_eq!(run(&program, &[], limits), Err(Stop::Cancelled));
     assert_eq!(asked.len(), 3);
     assert!(asked.windows(2).all(|pair| pair[1] - pair[0] <= POLL + 10));
 
-    let program = compile("def main(n):\n    s = 0\n    for i in range(n): s += i\n    return s\n").unwrap();
+    let program =
+        compile("def main(n):\n    s = 0\n    for i in range(n): s += i\n    return s\n").unwrap();
     let args = [Value::Int(10_000)];
     let whole = run(&program, &args, Limits::new(u64::MAX, 100)).unwrap();
     let mut machine = Machine::start(&program, &args, u64::MAX, 100).unwrap();
@@ -435,16 +591,57 @@ fn main_gets_as_many_values_as_it_takes() {
     let program = compile("def main(a, b):\n    return b\n").unwrap();
     assert_eq!(program.takes(), ["a", "b"]);
     let ran = run(&program, &[Value::Int(1)], Limits::new(1_000, 1_000));
-    assert!(fault(ran.map(|ran| ran.value)).1.contains("main takes 2 values, and 1 are given"));
+    let (line, say) = fault(ran.map(|ran| ran.value));
+    assert_eq!(
+        (line, say.as_str()),
+        (1, "main takes 2 values, and 1 are given")
+    );
+    let deep = (0..65).fold(Value::Int(1), |inner, _| vec![inner].into());
+    let ran = run(&program, &[deep, Value::Int(1)], Limits::new(1_000, 1_000));
+    assert!(fault(ran.map(|ran| ran.value))
+        .1
+        .contains("more than 64 lists"));
+}
+
+#[test]
+fn a_program_can_move_between_threads_and_needs_little_stack() {
+    fn can_move<T: Send>(value: T) -> T {
+        value
+    }
+    let deep = format!("{}x{}", "f([".repeat(29), "])".repeat(29));
+    let source = format!("def main(x):\n    return {deep}\ndef f(x):\n    return x[0]\n");
+    let work = move || {
+        let program = Program::from_json(&compile(&source).unwrap().to_json()).unwrap();
+        let machine = Machine::start(&program, &[Value::Int(3)], 10_000, 1_000).unwrap();
+        can_move(machine).step(10_000).unwrap().unwrap().value
+    };
+    // Half of what a thread gets by default, without optimization.
+    let thread = std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(work)
+        .unwrap();
+    assert_eq!(thread.join().unwrap(), Value::Int(3));
 }
 
 #[test]
 fn values_and_json_match() {
     let value = read("[1,[-2,[]],9223372036854775807]");
-    assert_eq!(dumps(&Json::from(&value), Layout::Compact).unwrap(), "[1,[-2,[]],9223372036854775807]");
-    let deep = |depth: usize| loads(&format!("{}{}", "[".repeat(depth), "]".repeat(depth))).unwrap();
+    assert_eq!(
+        dumps(&Json::from(&value), Layout::Compact).unwrap(),
+        "[1,[-2,[]],9223372036854775807]"
+    );
+    let deep =
+        |depth: usize| loads(&format!("{}{}", "[".repeat(depth), "]".repeat(depth))).unwrap();
     assert!(Value::try_from(&deep(64)).is_ok() && Value::try_from(&deep(65)).is_err());
-    for wrong in ["true", "null", "1.0", "\"1\"", "{}", "[[null]]", "9223372036854775808"] {
+    for wrong in [
+        "true",
+        "null",
+        "1.0",
+        "\"1\"",
+        "{}",
+        "[[null]]",
+        "9223372036854775808",
+    ] {
         assert!(Value::try_from(&loads(wrong).unwrap()).is_err(), "{wrong}");
     }
 }
@@ -454,10 +651,20 @@ fn the_stored_form_fits_into_a_line_of_a_feed() {
     use popperpad_core::json::Map;
     fn walk(json: &Json, depth: usize) -> usize {
         match json {
-            Json::Array(items) => items.iter().map(|item| walk(item, depth + 1)).max().unwrap_or(depth),
-            Json::Object(map) => Map::values(map).map(|item| walk(item, depth + 1)).max().unwrap_or(depth),
+            Json::Array(items) => items
+                .iter()
+                .map(|item| walk(item, depth + 1))
+                .max()
+                .unwrap_or(depth),
+            Json::Object(map) => Map::values(map)
+                .map(|item| walk(item, depth + 1))
+                .max()
+                .unwrap_or(depth),
             Json::Int(_) => {
-                assert!(json.as_u64().is_some_and(|number| number < 1 << 53), "{json:?}");
+                assert!(
+                    json.as_u64().is_some_and(|number| number < 1 << 53),
+                    "{json:?}"
+                );
                 depth
             }
             _ => depth,
@@ -468,10 +675,17 @@ fn the_stored_form_fits_into_a_line_of_a_feed() {
     assert_eq!(walk(&program.to_json(), 0), 4);
     assert_eq!(Program::from_json(&program.to_json()), Ok(program.clone()));
     let code = r#"["return","[","-x",1,9007199254740991,"9007199254740992","-","-x","9223372036854775807",1,"]"]"#;
-    let stored = format!(r#"{{"functions":[{{"code":{code},"name":"main","takes":[]}}],"pocket":1}}"#);
-    assert_eq!(dumps(&program.to_json(), Layout::Canonical).unwrap(), stored);
+    let stored =
+        format!(r#"{{"functions":[{{"code":{code},"name":"main","takes":[]}}],"pocket":1}}"#);
+    assert_eq!(
+        dumps(&program.to_json(), Layout::Canonical).unwrap(),
+        stored
+    );
     // The same number in another spelling is another tree, and there is only one.
-    for (wrong, right) in [("\"9007199254740992\"", "9007199254740992"), ("9007199254740991", "\"9007199254740991\"")] {
+    for (wrong, right) in [
+        ("\"9007199254740992\"", "9007199254740992"),
+        ("9007199254740991", "\"9007199254740991\""),
+    ] {
         let other = loads(&stored.replacen(wrong, right, 1)).unwrap();
         assert!(Program::from_json(&other).is_err(), "{right}");
     }
@@ -510,4 +724,57 @@ def yes(xs):
     let program = compile(&source).unwrap();
     assert_eq!(program.format(), expected);
     assert_eq!(compile(expected), Ok(program));
+}
+
+#[test]
+fn the_manual_is_right() {
+    use popperpad_pocket::price;
+    let manual = include_str!("../../../docs/pocket.md");
+    let source = manual
+        .split("```python\n")
+        .nth(1)
+        .unwrap()
+        .split("```")
+        .next()
+        .unwrap();
+    assert_eq!(eval(source, "[[1, 2, 3], 6]"), Ok(Value::Int(1)));
+    assert_eq!(
+        fault(eval(source, "[[1, 2, 2], 5]")).1,
+        "a number appears twice"
+    );
+    let row = |what: &str, price: u32| {
+        let row = format!("{what} | {price} |");
+        assert!(manual.contains(&row), "{row}");
+    };
+    row("each look for the next turn of a loop", price::STEP);
+    row("`not`, a choice", price::OPERATION);
+    row("| `//` and `%`", price::DIVISION);
+    row("| `**`", price::POWER);
+    row(
+        "| opening a list to compare it, to sort it, to bring it in or to give it back",
+        price::OPEN,
+    );
+    for text in [
+        format!(
+            "| {}, and {} for each name in it |",
+            price::CALL,
+            price::VARIABLE
+        ),
+        format!("| a new list | {}, and 1 for each item |", price::LIST),
+        format!("for every {} items that move", price::MOVED),
+        format!(
+            "`mix` {}, `mulmod` {}, `isqrt` {}, `gcd` {} |",
+            price::MIX,
+            price::MULMOD,
+            price::ROOT,
+            price::GCD
+        ),
+        format!(
+            "| {}, and {} for each binary digit of `b` |",
+            price::MULMOD,
+            2 * price::MULMOD
+        ),
+    ] {
+        assert!(manual.contains(&text), "{text}");
+    }
 }

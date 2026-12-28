@@ -104,7 +104,11 @@ impl Reader<'_> {
                 while self.take("elif") {
                     arms.push((self.expr(), self.steps()));
                 }
-                let other = if self.take("else") { self.steps() } else { Vec::new() };
+                let other = if self.take("else") {
+                    self.steps()
+                } else {
+                    Vec::new()
+                };
                 assert!(self.take("."));
                 Step::If(arms, other)
             }
@@ -126,7 +130,11 @@ impl Reader<'_> {
                 self.word();
                 Step::Assert(test)
             }
-            _ => Step::Change(word.strip_suffix('=').unwrap().to_owned(), self.expr(), self.expr()),
+            _ => Step::Change(
+                word.strip_suffix('=').unwrap().to_owned(),
+                self.expr(),
+                self.expr(),
+            ),
         }
     }
 
@@ -145,7 +153,13 @@ impl Reader<'_> {
             "?" => Expr::Choose(Box::new([self.expr(), self.expr(), self.expr()])),
             "[:]" => {
                 let list = next(self);
-                let mut part = || if self.take("") { None } else { Some(self.expr()) };
+                let mut part = || {
+                    if self.take("") {
+                        None
+                    } else {
+                        Some(self.expr())
+                    }
+                };
                 Expr::Slice(list, vec![part(), part(), part()])
             }
             "(" => Expr::Call(self.word(), self.until(")", Self::expr)),
@@ -172,10 +186,11 @@ impl Reader<'_> {
                 assert!(self.take("]"));
                 Expr::Each(item, loops)
             }
-            "[]" | "and" | "or" | "+" | "-" | "*" | "//" | "%" | "**" | "&" | "|" | "^" | "<<" | ">>" => {
-                Expr::Two(word, next(self), next(self))
+            "[]" | "and" | "or" | "+" | "-" | "*" | "//" | "%" | "**" | "&" | "|" | "^" | "<<"
+            | ">>" => Expr::Two(word, next(self), next(self)),
+            _ if word.starts_with(|c: char| c.is_ascii_digit()) => {
+                Expr::Number(word.parse().unwrap())
             }
-            _ if word.starts_with(|c: char| c.is_ascii_digit()) => Expr::Number(word.parse().unwrap()),
             _ => Expr::Name(word),
         }
     }
@@ -213,13 +228,18 @@ fn read(program: &Json) -> BTreeMap<String, Function> {
     let read = |function: &Json| {
         let part = |name| function.get(name).unwrap();
         let takes = part("takes").as_array().unwrap().iter();
-        let takes: Vec<String> = takes.map(|name| name.as_str().unwrap().to_owned()).collect();
+        let takes: Vec<String> = takes
+            .map(|name| name.as_str().unwrap().to_owned())
+            .collect();
         let mut reader = Reader(part("code").as_array().unwrap().iter().peekable());
         let body = reader.steps();
         assert!(reader.0.next().is_none());
         let mut names: BTreeSet<String> = takes.iter().cloned().collect();
         names_in(&body, &mut names);
-        (part("name").as_str().unwrap().to_owned(), Function { takes, names, body })
+        (
+            part("name").as_str().unwrap().to_owned(),
+            Function { takes, names, body },
+        )
     };
     functions.iter().map(read).collect()
 }
@@ -343,7 +363,11 @@ impl World<'_> {
             }
         }
         self.lists.retain(|at, _| found.contains(at));
-        self.used = self.lists.values().map(|items| LIST_CELLS + items.len() as u64).sum();
+        self.used = self
+            .lists
+            .values()
+            .map(|items| LIST_CELLS + items.len() as u64)
+            .sum();
         self.sweep_at = 2 * self.used + FREE_CELLS;
         self.sweeps += 1;
     }
@@ -368,7 +392,10 @@ impl World<'_> {
             return Err(Halt::Fault);
         }
         self.pay(call_price(main))?;
-        let args = args.iter().map(|arg| self.bring(arg, 1)).collect::<Done<Vec<_>>>()?;
+        let args = args
+            .iter()
+            .map(|arg| self.bring(arg, 1))
+            .collect::<Done<Vec<_>>>()?;
         let result = self.body(main, args)?;
         self.give(result, 1)
     }
@@ -400,7 +427,8 @@ impl World<'_> {
     }
 
     fn body(&mut self, function: &Function, args: Vec<Cell>) -> Done<Cell> {
-        self.calls.push(vec![function.takes.iter().cloned().zip(args).collect()]);
+        self.calls
+            .push(vec![function.takes.iter().cloned().zip(args).collect()]);
         self.sweep();
         let after = self.steps(&function.body)?;
         let result = match after {
@@ -532,7 +560,10 @@ impl World<'_> {
         let mut list = Int(0);
         match &turn.items {
             Expr::Call(name, args) if name == "range" => {
-                let args = args.iter().map(|arg| self.hold(arg)).collect::<Done<Vec<_>>>()?;
+                let args = args
+                    .iter()
+                    .map(|arg| self.hold(arg))
+                    .collect::<Done<Vec<_>>>()?;
                 self.pay(OPERATION)?;
                 numbers = Some(span(&args)?);
             }
@@ -555,9 +586,18 @@ impl World<'_> {
             let Some(item) = item else {
                 break;
             };
-            let cells = if many > 1 { self.apart(item, many)? } else { vec![item] };
+            let cells = if many > 1 {
+                self.apart(item, many)?
+            } else {
+                vec![item]
+            };
             for (name, cell) in turn.names.iter().zip(cells) {
-                self.calls.last_mut().unwrap().last_mut().unwrap().insert(name.clone(), cell);
+                self.calls
+                    .last_mut()
+                    .unwrap()
+                    .last_mut()
+                    .unwrap()
+                    .insert(name.clone(), cell);
             }
             self.sweep();
             if !each(self)? {
@@ -640,7 +680,10 @@ impl World<'_> {
             Expr::Number(number) => Int(*number),
             Expr::Name(name) => {
                 let mut places = self.calls.last().unwrap().iter().rev();
-                return places.find_map(|place| place.get(name)).copied().ok_or(Halt::Fault);
+                return places
+                    .find_map(|place| place.get(name))
+                    .copied()
+                    .ok_or(Halt::Fault);
             }
             Expr::List(items) => {
                 self.pay(LIST)?;
@@ -733,7 +776,11 @@ impl World<'_> {
         })
     }
 
-    fn each(&mut self, loops: &[Loop], inside: &mut dyn FnMut(&mut Self) -> Done<bool>) -> Done<bool> {
+    fn each(
+        &mut self,
+        loops: &[Loop],
+        inside: &mut dyn FnMut(&mut Self) -> Done<bool>,
+    ) -> Done<bool> {
         let Some((turn, rest)) = loops.split_first() else {
             return inside(self);
         };
@@ -929,7 +976,10 @@ impl World<'_> {
             return self.fold(name, item, loops);
         }
         let held = self.held.len();
-        let args = args.iter().map(|arg| self.hold(arg)).collect::<Done<Vec<_>>>()?;
+        let args = args
+            .iter()
+            .map(|arg| self.hold(arg))
+            .collect::<Done<Vec<_>>>()?;
         if let Some(function) = self.functions.get(name) {
             self.pay(call_price(function))?;
             if self.calls.len() >= MAX_CALLS {
@@ -953,7 +1003,11 @@ impl World<'_> {
             "range" => {
                 let (from, to, step) = span(&args)?;
                 let distance = if step > 0 { to - from } else { from - to };
-                let count = if distance > 0 { (distance - 1) / step.abs() + 1 } else { 0 };
+                let count = if distance > 0 {
+                    (distance - 1) / step.abs() + 1
+                } else {
+                    0
+                };
                 self.pay(count as u64)?;
                 self.room(count as u64)?;
                 let numbers = (0..count).map(|n| Int((from + n * step) as i64));
@@ -967,7 +1021,8 @@ impl World<'_> {
                 return self.pairs(rows);
             }
             "min" | "max" if args.len() > 1 => return self.best(name, args),
-            "abs" | "bit_length" | "divmod" | "gcd" | "int" | "isqrt" | "mix" | "mulmod" | "popcount" | "pow" => {
+            "abs" | "bit_length" | "divmod" | "gcd" | "int" | "isqrt" | "mix" | "mulmod"
+            | "popcount" | "pow" => {
                 let mut numbers = Vec::new();
                 for arg in args {
                     let Int(number) = arg else {
@@ -999,7 +1054,11 @@ impl World<'_> {
                 let Int(at) = args[1] else {
                     return Err(Halt::Fault);
                 };
-                let at = if at < 0 { (at + length as i64).max(0) } else { at.min(length as i64) } as u64;
+                let at = if at < 0 {
+                    (at + length as i64).max(0)
+                } else {
+                    at.min(length as i64)
+                } as u64;
                 self.pay((length - at) / price::MOVED)?;
                 self.take(1)?;
                 self.items_mut(list)?.insert(at as usize, args[2]);
@@ -1029,7 +1088,9 @@ impl World<'_> {
                 let mut out: Vec<Cell> = Vec::new();
                 for item in items {
                     let again = match out.last() {
-                        Some(last) if name == "set" => self.free(|world| world.same(*last, item, 1))?,
+                        Some(last) if name == "set" => {
+                            self.free(|world| world.same(*last, item, 1))?
+                        }
                         _ => false,
                     };
                     if !again {
@@ -1107,7 +1168,11 @@ impl World<'_> {
     fn best(&mut self, name: &str, cells: Vec<Cell>) -> Done<Cell> {
         let mut cells = cells.into_iter();
         let mut best = cells.next().ok_or(Halt::Fault)?;
-        let wanted = if name == "min" { Ordering::Less } else { Ordering::Greater };
+        let wanted = if name == "min" {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        };
         for cell in cells {
             if self.order(cell, best, 1)? == wanted {
                 best = cell;
@@ -1179,9 +1244,17 @@ impl World<'_> {
                 if name == "popcount" && a < 0 {
                     return Err(Halt::Fault);
                 }
-                let digits = if a == 0 { String::new() } else { format!("{:b}", a.unsigned_abs()) };
+                let digits = if a == 0 {
+                    String::new()
+                } else {
+                    format!("{:b}", a.unsigned_abs())
+                };
                 let ones = digits.bytes().filter(|digit| *digit == b'1').count();
-                Ok(Int(if name == "popcount" { ones } else { digits.len() } as i64))
+                Ok(Int(if name == "popcount" {
+                    ones
+                } else {
+                    digits.len()
+                } as i64))
             }
             "isqrt" => {
                 if a < 0 {
@@ -1201,7 +1274,8 @@ impl World<'_> {
             "mix" => {
                 let whole = 1 << 64;
                 let times = |a: u128, b: u128| (a % whole).wrapping_mul(b) % whole;
-                let mut bits = (a.rem_euclid(whole as i128) as u128 + 0x9e37_79b9_7f4a_7c15) % whole;
+                let mut bits =
+                    (a.rem_euclid(whole as i128) as u128 + 0x9e37_79b9_7f4a_7c15) % whole;
                 bits = times(bits ^ (bits >> 30), 0xbf58_476d_1ce4_e5b9);
                 bits = times(bits ^ (bits >> 27), 0x94d0_49bb_1331_11eb);
                 Ok(Int(((bits ^ (bits >> 31)) / 2) as i64))
@@ -1294,7 +1368,11 @@ fn arithmetic(by: &str, a: i128, b: i128) -> Done<Cell> {
         "<<" => fits(a << b),
         _ => {
             if a.abs() < 2 {
-                return fits(if b == 0 || (a == -1 && b % 2 == 0) { 1 } else { a });
+                return fits(if b == 0 || (a == -1 && b % 2 == 0) {
+                    1
+                } else {
+                    a
+                });
             }
             let mut result = 1;
             for _ in 0..b {

@@ -34,8 +34,9 @@ use std::sync::Arc;
 use tree::{Function, Line};
 
 /// The most bytes of a program in its stored form. A person will not read a longer one, and reading a hostile one of
-/// this size takes a few milliseconds.
+/// this size takes some tens of milliseconds at most.
 pub const MAX_PROGRAM: usize = 64 * 1024;
+const TOO_LONG: &str = "this program is too long: at most 64 kilobytes in its stored form";
 /// [`run`] asks about this often whether to go on: every few milliseconds.
 pub const POLL: u64 = 1 << 22;
 
@@ -86,9 +87,10 @@ impl PartialEq for Program {
 pub fn compile(source: &str) -> Result<Program, Refused> {
     let functions = parse::parse(source)?;
     check::check(&functions)?;
-    let size = dumps(&json::write(&functions), Layout::Canonical).map_or(usize::MAX, |text| text.len());
+    let size =
+        dumps(&json::write(&functions), Layout::Canonical).map_or(usize::MAX, |text| text.len());
     if size > MAX_PROGRAM {
-        return refuse(Line(0), "this program is too long: at most 64 kilobytes in its stored form");
+        return refuse(Line(0), TOO_LONG);
     }
     let code = code::write(&functions)?;
     Ok(Program {
@@ -163,7 +165,10 @@ pub struct Ran {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stop {
     /// The program did something that has no result, or an `assert` failed.
-    Fault { line: u32, say: String },
+    Fault {
+        line: u32,
+        say: String,
+    },
     OutOfFuel,
     OutOfMemory,
     /// The poll said no.

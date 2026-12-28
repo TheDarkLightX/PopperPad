@@ -49,6 +49,12 @@ export function recordLine(map, game) {
       s("path", { class: "record-goal", d: `M${left} ${top}H${right}` }),
       s("text", { class: "chart-text strong", x: left, y: top - 14 }, `The goal: ${num(map.target)} ${label}`),
       s("path", { class: "record-line", d: `${line}H${right}` }),
+      !points.length &&
+        s(
+          "text",
+          { class: "chart-text", x: W / 2, y: (top + floor) / 2, "text-anchor": "middle" },
+          "Nobody has moved it yet.",
+        ),
       points.map((point, i) => {
         const px = x(point.round),
           py = y(point.score),

@@ -1,6 +1,8 @@
 //! What a tree has to fulfil beyond its shape. Everything the engine relies on is established here.
 
-use crate::tree::{is_name, is_say, Act, Builtin, Expr, Form, Function, Line, Loop, Statement, Target, MOST_TAKEN};
+use crate::tree::{
+    is_name, is_say, Act, Builtin, Expr, Form, Function, Line, Loop, Statement, Target, MOST_TAKEN,
+};
 use crate::{refuse, Refused};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,7 +15,10 @@ type Checked = Result<(), Refused>;
 
 pub fn check(functions: &[Function]) -> Checked {
     if functions.len() > MAX_FUNCTIONS {
-        return refuse(Line(1), format!("a program has at most {MAX_FUNCTIONS} functions"));
+        return refuse(
+            Line(1),
+            format!("a program has at most {MAX_FUNCTIONS} functions"),
+        );
     }
     let mut known = BTreeMap::new();
     for function in functions {
@@ -21,19 +26,37 @@ pub fn check(functions: &[Function]) -> Checked {
             return refuse(function.line, NO_NAME);
         }
         if Builtin::of(&function.name).is_some() {
-            return refuse(function.line, format!("{} is a function that is always there: choose another name", function.name));
+            return refuse(
+                function.line,
+                format!(
+                    "{} is a function that is always there: choose another name",
+                    function.name
+                ),
+            );
         }
-        if known.insert(function.name.as_str(), function.takes.len()).is_some() {
-            return refuse(function.line, format!("there are two functions called {}", function.name));
+        if known
+            .insert(function.name.as_str(), function.takes.len())
+            .is_some()
+        {
+            return refuse(
+                function.line,
+                format!("there are two functions called {}", function.name),
+            );
         }
     }
     if !known.contains_key("main") {
-        return refuse(Line(1), "the function that runs is called main: write def main(...):");
+        return refuse(
+            Line(1),
+            "the function that runs is called main: write def main(...):",
+        );
     }
-    functions.iter().try_for_each(|function| Checker::new(&known, function).function(function))
+    functions
+        .iter()
+        .try_for_each(|function| Checker::new(&known, function).function(function))
 }
 
-const NO_NAME: &str = "a name has at most 40 letters, digits and _, and does not begin with a digit";
+const NO_NAME: &str =
+    "a name has at most 40 letters, digits and _, and does not begin with a digit";
 
 /// Every name a function gives a value to, in the order of the text, what it takes first.
 pub fn names_of<'a>(function: &'a Function) -> Vec<&'a str> {
@@ -45,7 +68,10 @@ pub fn names_of<'a>(function: &'a Function) -> Vec<&'a str> {
                         add(name);
                     }
                 }),
-                Act::Change { target: Target::Name(name), .. } => add(name),
+                Act::Change {
+                    target: Target::Name(name),
+                    ..
+                } => add(name),
                 Act::If { arms, other } => {
                     arms.iter().for_each(|arm| walk(&arm.body, add));
                     walk(other, add);
@@ -97,13 +123,17 @@ impl<'a> Checker<'a> {
     fn function(&mut self, function: &'a Function) -> Checked {
         let takes = &function.takes;
         if takes.len() > MOST_TAKEN {
-            return self.refuse(format!("a function takes at most {MOST_TAKEN} values: put them into a list"));
+            return self.refuse(format!(
+                "a function takes at most {MOST_TAKEN} values: put them into a list"
+            ));
         }
         if let Some(twice) = twice(takes) {
             return self.refuse(format!("{} takes two values called {twice}", function.name));
         }
         if self.names.len() + room::block(&function.body) > MAX_ROOM {
-            return self.refuse("this function has too many names and unfinished values: move a part into another");
+            return self.refuse(
+                "this function has too many names and unfinished values: move a part into another",
+            );
         }
         takes.iter().try_for_each(|name| self.new_name(name))?;
         self.block(&function.body)
@@ -135,7 +165,8 @@ impl<'a> Checker<'a> {
     fn act(&mut self, act: &'a Act) -> Checked {
         match act {
             Act::Set { targets, values } => {
-                let several = targets.len() > 1 && (values.len() == 1 || values.len() == targets.len());
+                let several =
+                    targets.len() > 1 && (values.len() == 1 || values.len() == targets.len());
                 if !several && (targets.len(), values.len()) != (1, 1) {
                     return self.refuse("as many values as names, or one list to take apart");
                 }
@@ -163,12 +194,16 @@ impl<'a> Checker<'a> {
                 self.expr(items)?;
                 self.looped(body)
             }
-            Act::Break | Act::Continue if self.loops == 0 => self.refuse("break and continue stand inside a loop"),
+            Act::Break | Act::Continue if self.loops == 0 => {
+                self.refuse("break and continue stand inside a loop")
+            }
             Act::Break | Act::Continue => Ok(()),
             Act::Return(value) => self.expr(value),
             Act::Assert { test, say } => {
                 if !is_say(say) {
-                    return self.refuse("the text of an assert is one line of at most 200 plain characters");
+                    return self.refuse(
+                        "the text of an assert is one line of at most 200 plain characters",
+                    );
                 }
                 self.expr(test)
             }
@@ -182,8 +217,13 @@ impl<'a> Checker<'a> {
             return self.refuse("only a call can stand on a line of its own");
         };
         match Builtin::of(name) {
-            Some(builtin) if builtin.form() == Form::Plain || matches!(builtin, Builtin::Count | Builtin::Index) => {
-                self.refuse(format!("{name} changes nothing here: store what it gives back, like x = {name}(...)"))
+            Some(builtin)
+                if builtin.form() == Form::Plain
+                    || matches!(builtin, Builtin::Count | Builtin::Index) =>
+            {
+                self.refuse(format!(
+                    "{name} changes nothing here: store what it gives back, like x = {name}(...)"
+                ))
             }
             Some(builtin) => {
                 self.count(name, builtin.takes(), args)?;
@@ -231,7 +271,9 @@ impl<'a> Checker<'a> {
                 self.expr(first)?;
                 steps.iter().try_for_each(|step| self.expr(&step.1))
             }
-            Expr::Choose { test, yes, no } => [test, yes, no].into_iter().try_for_each(|part| self.expr(part)),
+            Expr::Choose { test, yes, no } => [test, yes, no]
+                .into_iter()
+                .try_for_each(|part| self.expr(part)),
             Expr::Slice(list, parts) => {
                 self.expr(list)?;
                 parts.iter().flatten().try_for_each(|part| self.expr(part))
@@ -267,7 +309,9 @@ impl<'a> Checker<'a> {
     fn call(&mut self, name: &str, args: &'a [Expr]) -> Checked {
         let takes = match (Builtin::of(name), self.known.get(name)) {
             (Some(builtin), _) if builtin.form() == Form::Change => {
-                return self.refuse(format!("{name} gives nothing back: write it on a line of its own"));
+                return self.refuse(format!(
+                    "{name} gives nothing back: write it on a line of its own"
+                ));
             }
             (Some(builtin), _) => builtin.takes(),
             (None, Some(takes)) => (*takes, *takes),
@@ -284,32 +328,48 @@ impl<'a> Checker<'a> {
         // The list in front of a method is not one of the values in its brackets.
         let own = usize::from(name.starts_with('.'));
         let (least, most, given) = (least - own, most - own, args.len() - own);
-        let takes = if least == most { least.to_string() } else { format!("{least} to {most}") };
-        self.refuse(format!("{name} takes {takes} values, and {given} are given"))
+        let takes = if least == most {
+            least.to_string()
+        } else {
+            format!("{least} to {most}")
+        };
+        self.refuse(format!(
+            "{name} takes {takes} values, and {given} are given"
+        ))
     }
 }
 
 fn twice(names: &[String]) -> Option<&String> {
     let mut rows = names.iter().enumerate();
-    rows.find(|(at, name)| names[..*at].contains(name)).map(|row| row.1)
+    rows.find(|(at, name)| names[..*at].contains(name))
+        .map(|row| row.1)
 }
 
 fn unknown(name: &str) -> String {
     let say = match name {
-        "print" | "open" | "input" => "a program cannot reach the outside: return what you want to show",
-        "str" | "repr" | "chr" | "ord" | "format" => "there is no text: values are numbers and lists",
+        "print" | "open" | "input" => {
+            "a program cannot reach the outside: return what you want to show"
+        }
+        "str" | "repr" | "chr" | "ord" | "format" => {
+            "there is no text: values are numbers and lists"
+        }
         "float" | "round" => "there are only whole numbers: count in thousandths",
-        "dict" | "frozenset" | "Counter" | "defaultdict" => "use a list with one place for each number, or a sorted list of pairs",
+        "dict" | "frozenset" | "Counter" | "defaultdict" => {
+            "use a list with one place for each number, or a sorted list of pairs"
+        }
         "map" | "filter" => "write [f(x) for x in xs if ...]",
         "tuple" => "write list(xs)",
-        "append" | "clear" | "count" | "extend" | "index" | "insert" | "pop" | "reverse" | "sort" => {
-            "write it behind the list, like xs.append(1)"
-        }
+        "append" | "clear" | "count" | "extend" | "index" | "insert" | "pop" | "reverse"
+        | "sort" => "write it behind the list, like xs.append(1)",
         "sqrt" => "write isqrt(n)",
-        "random" | "randint" | "randrange" | "choice" | "shuffle" => "write mix(n) % size, with a new n each time",
+        "random" | "randint" | "randrange" | "choice" | "shuffle" => {
+            "write mix(n) % size, with a new n each time"
+        }
         "deque" => "use a list and a number that says where the queue begins",
         "divide" | "div" => "write a // b",
-        "eval" | "exec" | "getattr" | "globals" | "type" | "isinstance" => "a program cannot look at itself",
+        "eval" | "exec" | "getattr" | "globals" | "type" | "isinstance" => {
+            "a program cannot look at itself"
+        }
         _ => "there is no such function: write it with def",
     };
     format!("{name}: {say}")
@@ -321,12 +381,18 @@ pub mod room {
     use super::{Act, Expr, Loop, Statement, Target};
 
     pub fn block(body: &[Statement]) -> usize {
-        body.iter().map(|statement| act(&statement.act)).max().unwrap_or(0)
+        body.iter()
+            .map(|statement| act(&statement.act))
+            .max()
+            .unwrap_or(0)
     }
 
     /// Values that stay while the next ones are worked out.
     fn row<'a>(values: impl IntoIterator<Item = &'a Expr>) -> usize {
-        let needs = values.into_iter().enumerate().map(|(at, value)| at + expr(value));
+        let needs = values
+            .into_iter()
+            .enumerate()
+            .map(|(at, value)| at + expr(value));
         needs.max().unwrap_or(1)
     }
 
@@ -341,16 +407,26 @@ pub mod room {
         match act {
             Act::Set { targets, values } => {
                 let held = targets.len();
-                let places = targets.iter().map(|place| held + target(place)).max().unwrap_or(0);
+                let places = targets
+                    .iter()
+                    .map(|place| held + target(place))
+                    .max()
+                    .unwrap_or(0);
                 row(values).max(places)
             }
-            Act::Change { target: place, value, .. } => target(place).max(3 + expr(value)),
+            Act::Change {
+                target: place,
+                value,
+                ..
+            } => target(place).max(3 + expr(value)),
             Act::If { arms, other } => {
                 let arms = arms.iter().map(|arm| expr(&arm.test).max(block(&arm.body)));
                 arms.max().unwrap_or(0).max(block(other))
             }
             Act::While { test, body } => expr(test).max(block(body)),
-            Act::For { names, items, body } => loop_over(items, names.len()).max(LOOP + block(body)),
+            Act::For { names, items, body } => {
+                loop_over(items, names.len()).max(LOOP + block(body))
+            }
             Act::Break | Act::Continue => 0,
             Act::Return(value) | Act::Do(value) | Act::Assert { test: value, .. } => expr(value),
         }
@@ -369,9 +445,15 @@ pub mod room {
             Expr::Number(_) | Expr::Truth(_) | Expr::Name(_) => 1,
             Expr::List(items) => 1 + items.iter().map(expr).max().unwrap_or(0),
             Expr::Opposite(inner) | Expr::Flip(inner) | Expr::Not(inner) => expr(inner),
-            Expr::Math(_, a, b) | Expr::And(a, b) | Expr::Or(a, b) | Expr::Item(a, b) => row([&**a, &**b]),
+            Expr::Math(_, a, b) | Expr::And(a, b) | Expr::Or(a, b) | Expr::Item(a, b) => {
+                row([&**a, &**b])
+            }
             // Both sides and the answer.
-            Expr::Compare(first, steps) => 1 + row([&**first].into_iter().chain(steps.iter().map(|step| &step.1))),
+            Expr::Compare(first, steps) => {
+                1 + row([&**first]
+                    .into_iter()
+                    .chain(steps.iter().map(|step| &step.1)))
+            }
             Expr::Choose { test, yes, no } => expr(test).max(expr(yes)).max(expr(no)),
             Expr::Slice(list, parts) => {
                 let parts = parts.iter().enumerate();

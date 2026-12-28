@@ -28,7 +28,7 @@ struct Pond {
 impl Pond {
     fn open(names: &[&'static str]) -> Self {
         let folder = tempfile::tempdir().expect("a folder");
-        let pace = Pace::fast(SPEED);
+        let pace = Pace::fast(SPEED, 0);
         let listen = "127.0.0.1:0".parse().expect("an address");
         let relay = Node::start(&folder.path().join("relay"), pace.clone(), Some(listen)).expect("a relay");
         let mut pond = Self { folder, relay, nodes: BTreeMap::new(), pace };

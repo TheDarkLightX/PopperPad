@@ -188,7 +188,13 @@ fn a_line_lands_with_its_files_and_secrets_or_not_at_all() {
 
     let salt = |value: &[u8]| [("salt", "one", value.to_vec())];
     store
-        .append("settle", body.clone(), 5, &[page.clone()], &salt(b"s"))
+        .append(
+            "settle",
+            body.clone(),
+            5,
+            std::slice::from_ref(&page),
+            &salt(b"s"),
+        )
         .expect("all of it");
     assert_eq!(store.private("salt", "one"), Ok(Some(b"s".to_vec())));
     assert_eq!(
@@ -529,6 +535,25 @@ fn a_split_feed_cannot_fill_the_disk() {
 }
 
 #[test]
+fn a_feed_that_is_full_can_still_be_caught() {
+    let (_folder, store) = home_with(small());
+    let mut ann = Writer::new(1);
+    let mut twin = ann.twin();
+    let taken = take(&store, &ann.notes(200, 7));
+    assert!(taken.full.contains(&ann.key()));
+    let taken = take(&store, &[twin.say("other", object! {}, 7)]);
+    assert_eq!(taken.split, BTreeSet::from([ann.key()]));
+    assert!(store.proof(&ann.key()).expect("a store").is_some());
+    let taken = take(&store, &[twin.say("other", object! {}, 7)]);
+    assert_eq!(
+        (taken.added.len(), taken.full.len()),
+        (0, 1),
+        "the proof, and nothing beyond it"
+    );
+    audit(&store);
+}
+
+#[test]
 fn a_line_of_ours_that_we_did_not_write_stops_us_from_writing() {
     let (_folder, store) = home();
     store
@@ -813,6 +838,34 @@ fn a_game_is_read_with_what_decides_it_and_nothing_else() {
     assert_eq!(store.vouched_for(&keys[player]).expect("lines").len(), 2);
 }
 
+#[test]
+fn a_crowd_that_vouches_for_itself_does_not_slow_a_game_down() {
+    let (_folder, store) = home();
+    let game = store
+        .append("game", object! {"title" => "t"}, 5, &[], &[])
+        .expect("a game");
+    let mut crowd: Vec<Writer> = (1..=300).map(Writer::new).collect();
+    let keys: Vec<Key> = crowd.iter().map(Writer::key).collect();
+    let mut raws = vec![crowd[0].say(
+        "ask",
+        object! {"game" => game.id, "round" => 0, "units" => 1},
+        6,
+    )];
+    for (i, one) in crowd.iter_mut().enumerate() {
+        for step in 1..=10 {
+            let (next, last) = ((i + step) % 300, (i + 300 - step) % 300);
+            raws.push(one.say("vouch", object! {"key" => keys[next]}, 6));
+            raws.push(one.say("vouch", object! {"key" => keys[last]}, 6));
+        }
+    }
+    take(&store, &raws);
+    let lines = store
+        .of_game(&terms_of(&game, keys[0]))
+        .expect("lines")
+        .len();
+    assert!((100..2_100).contains(&lines), "{lines} of {}", raws.len());
+}
+
 fn terms_of(game: &Entry, honored: Key) -> popperpad_commons::terms::Terms {
     use popperpad_commons::terms::{Clock, Play, Reward, Terms};
     Terms {
@@ -933,4 +986,17 @@ fn many_threads_read_and_write_at_once() {
     });
     assert_eq!(count(&store, "entries"), 4 * 60 + 40);
     audit(&store);
+}
+
+#[test]
+#[ignore = "a measurement"]
+fn signatures_on_several_threads() {
+    let raws = Writer::new(1).notes(8_000, 7);
+    let raws: Vec<&[u8]> = raws.iter().map(Vec::as_slice).collect();
+    for threads in [1, 2, 3, 4, 8] {
+        let begin = std::time::Instant::now();
+        assert!(take::check_on(&raws, threads).iter().all(Option::is_some));
+        let each = begin.elapsed().as_secs_f64() * 1e6 / 8_000.0;
+        println!("{threads} threads: {each:.1} us for a line");
+    }
 }

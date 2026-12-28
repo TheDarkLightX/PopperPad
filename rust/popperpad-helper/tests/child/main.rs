@@ -72,13 +72,14 @@ fn parent() {
 
 struct Test(&'static str);
 
-static TESTS: [Test; 28] = [
+static TESTS: [Test; 29] = [
     Test("test-count"),
     Test("test-steady"),
     Test("test-echo"),
     Test("test-refuse"),
     Test("test-spin"),
     Test("test-eat"),
+    Test("test-nibble"),
     Test("test-deep"),
     Test("test-panic"),
     Test("test-panic-early"),
@@ -215,6 +216,13 @@ impl Search for Wrong {
                 let mut eaten: Vec<Vec<u8>> = Vec::new();
                 loop {
                     eaten.push(black_box(vec![1; 1 << 20]));
+                }
+            }
+            // In small pieces the C library asks the system in another way.
+            "test-nibble" => {
+                let mut eaten: Vec<Box<[u64; 12]>> = Vec::with_capacity(1 << 24);
+                loop {
+                    eaten.push(black_box(Box::new([1; 12])));
                 }
             }
             "test-deep" => found(Json::Null, deeper(0)),

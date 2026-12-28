@@ -18,7 +18,7 @@ use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::value::{encode, key, reference, uint, Fields, MAX_INT};
 use popperpad_core::{object, Json, Result};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -47,6 +47,9 @@ impl Default for Policy {
     }
 }
 
+/// How often a turn looks up from waiting, to see whether it should stop.
+const LOOK_UP: Duration = Duration::from_millis(50);
+
 /// What a turn brought.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
@@ -70,6 +73,7 @@ pub struct Sync {
     done: Sender<Met>,
     /// Held during a turn, so that there is one at a time.
     turn: Mutex<Receiver<Met>>,
+    stopped: AtomicBool,
 }
 
 struct Shared {
@@ -87,8 +91,8 @@ struct Met {
     turn: u64,
     peer: Peer,
     report: Report,
-    /// Everything that this peer had for us is here.
-    finished: bool,
+    /// Everything that this peer had of our own feed is here.
+    knows_us: bool,
     trouble: Option<Trouble>,
 }
 
@@ -114,7 +118,14 @@ impl Sync {
             policy,
             done,
             turn: Mutex::new(turn),
+            stopped: AtomicBool::new(false),
         }
+    }
+
+    /// End the current turn and all later ones at once, when the program stops. Meetings that are under way may hold the
+    /// store open until their last question is answered.
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
     }
 
     /// One turn. An error means that this computer failed. Peers that cannot be reached are in the report.
@@ -124,16 +135,19 @@ impl Sync {
         invite::welcome(store, now)?;
         let turn = self.shared.turns.fetch_add(1, Ordering::Relaxed);
         let mut open = 0;
-        for peer in self.choose(now)? {
-            self.send_to(peer, turn, now);
-            open += 1;
+        let peers = if self.stopped.load(Ordering::SeqCst) {
+            Vec::new()
+        } else {
+            self.choose(now)?
+        };
+        for peer in peers {
+            open += usize::from(self.send_to(peer, turn, now));
         }
         let mut met = Vec::new();
         let until = Instant::now() + self.policy.patience;
-        while open > 0 {
-            let left = until.saturating_duration_since(Instant::now());
-            let Ok(one) = results.recv_timeout(left) else {
-                break;
+        while open > 0 && Instant::now() < until && !self.stopped.load(Ordering::SeqCst) {
+            let Ok(one) = results.recv_timeout(LOOK_UP) else {
+                continue;
             };
             // Somebody from an earlier turn may only be done now.
             open -= usize::from(one.turn == turn);
@@ -177,10 +191,12 @@ impl Sync {
         Ok(due)
     }
 
-    fn send_to(&self, peer: Peer, turn: u64, now: u64) {
+    /// Whether the meeting began.
+    fn send_to(&self, peer: Peer, turn: u64, now: u64) -> bool {
         let (shared, done) = (self.shared.clone(), self.done.clone());
         let until = Instant::now() + self.policy.meeting;
-        std::thread::spawn(move || {
+        let address = peer.address.clone();
+        let started = std::thread::Builder::new().spawn(move || {
             let mut meeting = Meeting {
                 link: Link::new(&peer.address, peer.chosen(), until),
                 shared: &shared,
@@ -188,41 +204,50 @@ impl Sync {
                 me: random().map_or(0, u64::from_be_bytes),
                 now,
                 report: Report::default(),
+                knows_us: false,
+                skipped: BTreeSet::new(),
             };
             let trouble = meeting.meet().err();
-            let report = std::mem::take(&mut meeting.report);
+            let (report, knows_us) = (std::mem::take(&mut meeting.report), meeting.knows_us);
             drop(meeting);
-            let finished = trouble.is_none();
             // Nobody listens any more once the program stops.
             let _ = done.send(Met {
                 turn,
                 peer,
                 report,
-                finished,
+                knows_us,
                 trouble,
             });
         });
+        if started.is_err() {
+            // The system has no room for another thread. The peer is asked again next time.
+            held(&self.shared.busy).remove(&address);
+        }
+        started.is_ok()
     }
 
     /// Remember who answered, and lift the guard on our own feed once it is known how far it goes.
     fn judge(&self, met: &[Met], now: u64) -> Result<()> {
         let store = &self.shared.store;
-        let anybody = met.iter().any(|one| one.report.answered > 0);
+        let honest =
+            |one: &Met| one.report.answered > 0 && !matches!(one.trouble, Some(Trouble::Lie(_)));
+        let anybody = met.iter().any(honest);
         for one in met {
             let address = &one.peer.address;
             match &one.trouble {
+                _ if honest(one) => store.peer_answered(address, 0, now)?,
+                // When nobody gives a fair answer, it is this computer that has no connection, or one that shows
+                // everybody the same page to log in.
+                _ if !anybody => {}
                 Some(Trouble::Lie(_)) => store.peer_answered(address, LIAR, now)?,
-                _ if one.report.answered > 0 => store.peer_answered(address, 0, now)?,
-                // When nobody answers, it is this computer that has no connection.
-                _ if anybody => store.peer_answered(address, 1, now)?,
-                _ => {}
+                _ => store.peer_answered(address, 1, now)?,
             }
         }
         let mut chosen = met
             .iter()
-            .filter(|one| one.peer.chosen() && one.report.answered > 0)
+            .filter(|one| one.peer.chosen() && honest(one))
             .peekable();
-        let certain = chosen.peek().is_some() && chosen.all(|one| one.finished);
+        let certain = chosen.peek().is_some() && chosen.all(|one| one.knows_us);
         let waiting = matches!(store.unsure()?, Some(Unsure::Restored | Unsure::Copied));
         if waiting && certain {
             store.confirm()?;
@@ -231,12 +256,13 @@ impl Sync {
     }
 }
 
-/// Failures that a broken rule counts for: about an hour of rest.
-const LIAR: u64 = 8;
+/// Failures that a broken rule counts for: a quarter of an hour of rest.
+const LIAR: u64 = 6;
 
-/// Doubling from 15 seconds up to about an hour.
+/// Doubling from 15 seconds up to about an hour. A clock that was set back does not make it longer.
 fn rested(peer: &Peer, now: u64) -> bool {
-    peer.fails == 0 || now >= peer.tried + (15 << peer.fails.min(LIAR))
+    let rest = 15 << peer.fails.min(8);
+    peer.fails == 0 || now >= peer.tried + rest || now < peer.tried
 }
 
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -305,6 +331,10 @@ struct Memory {
 
 /// Room may appear without either side changing.
 const FORGET: u64 = 3_600;
+/// More people than most relays know, and 20 MB.
+const MOST_IDLE: usize = 100_000;
+/// Differences worked on in one meeting, 80 MB. The next one goes on with the rest.
+const MOST_DIFFERENT: usize = 400_000;
 
 fn marks(pair: &Difference) -> (Option<Ref>, Option<Ref>) {
     (
@@ -323,6 +353,9 @@ struct Meeting<'a> {
     me: u64,
     now: u64,
     report: Report,
+    knows_us: bool,
+    /// Feeds that another thread was fetching.
+    skipped: BTreeSet<Key>,
 }
 
 /// Whatever happened, others may go on where this meeting ended.
@@ -361,9 +394,13 @@ impl Errand {
 impl Meeting<'_> {
     fn meet(&mut self) -> Result<(), Trouble> {
         let (differ, wants) = self.look()?;
-        self.give_files(wants)?;
+        self.give_files(&[self.store().me().id], wants)?;
         let differ = self.worth_it(differ)?;
-        self.pull(&differ)?;
+        let me = self.store().me().id;
+        let (own, others): (Vec<_>, Vec<_>) = differ.iter().partition(|pair| feed_of(pair) == me);
+        self.pull(&own)?;
+        self.knows_us = true;
+        self.pull(&others)?;
         let refused = self.push(&differ)?;
         self.remember_idle(&differ, &refused)?;
         self.fetch_files()
@@ -395,7 +432,7 @@ impl Meeting<'_> {
         let shown = before.map(|sides| hex::encode(print(&ours, &sides)));
         // Only the first question asks what they lack of ours.
         let mine = vec![self.store().me().id];
-        let first = self.ask(&session, &[Range::ALL], &mine, shown.clone())?;
+        let first = self.ask(&session, &[Range::ALL], &mine, shown)?;
         self.report.answered = 1;
         let sides = [session, first.session];
         self.remember(|memory| memory.sides = Some(sides));
@@ -412,7 +449,7 @@ impl Meeting<'_> {
             for (range, answer) in some.iter().zip(&answers) {
                 open.extend(lie(compare(&ours, range, answer, &sides, &mut differ))?);
             }
-            if open.is_empty() {
+            if open.is_empty() || differ.len() >= MOST_DIFFERENT {
                 return Ok((differ, first.wants));
             }
             some = open.drain(..open.len().min(MOST_RANGES)).collect();
@@ -468,9 +505,12 @@ impl Meeting<'_> {
         let after: BTreeMap<Key, Ref> = rows.iter().map(|row| (row.feed, row.mark)).collect();
         self.remember(|memory| {
             for pair in differ {
+                if memory.idle.len() >= MOST_IDLE {
+                    break;
+                }
                 let feed = feed_of(pair);
                 let same = after.get(&feed).copied() == pair.ours.map(|row| row.mark);
-                if same && refused.contains(&feed) {
+                if same && refused.contains(&feed) && !self.skipped.contains(&feed) {
                     memory.idle.insert(feed, marks(pair));
                 }
             }
@@ -502,14 +542,20 @@ impl Meeting<'_> {
         Ok(from.map(|from| Errand::new(feed, from, upto)))
     }
 
-    fn pull(&mut self, differ: &[Difference]) -> Result<(), Trouble> {
+    fn pull(&mut self, differ: &[&Difference]) -> Result<(), Trouble> {
         let mut todo = VecDeque::new();
         for pair in differ {
             todo.extend(self.errand(pair)?);
         }
         while !todo.is_empty() {
             let mut batch: Vec<Errand> = todo.drain(..todo.len().min(MAX_FEEDS)).collect();
-            batch.retain(|errand| self.shared.feeds.claim(errand.feed, self.me));
+            batch.retain(|errand| {
+                let free = self.shared.feeds.claim(errand.feed, self.me);
+                if !free {
+                    self.skipped.insert(errand.feed);
+                }
+                free
+            });
             if batch.is_empty() {
                 continue;
             }
@@ -675,31 +721,43 @@ impl Meeting<'_> {
             refused.retain(|feed| !inside.contains(feed) || full.contains(feed));
         }
         body.clear();
-        inside.clear();
-        self.give_files(wants)
+        let feeds = std::mem::take(inside).into_iter().take(MAX_FEEDS);
+        self.give_files(&feeds.collect::<Vec<_>>(), wants)
     }
 
     // --- files --------------------------------------------------------------------------------------------------------
 
-    fn give_files(&mut self, wants: Vec<Ref>) -> Result<(), Trouble> {
-        let mut body = Vec::new();
+    /// Send the files they lack of these feeds, as long as they name new ones.
+    fn give_files(&mut self, feeds: &[Key], mut wants: Vec<Ref>) -> Result<(), Trouble> {
+        while self.send_files(&wants)? > 0 && wants.len() >= MAX_FILES {
+            wants = self.ask(&Session::default(), &[], feeds, None)?.wants;
+        }
+        Ok(())
+    }
+
+    /// Returns how many were sent. What they had no room for is not sent every time.
+    fn send_files(&mut self, wants: &[Ref]) -> Result<usize, Trouble> {
+        let (mut body, mut count) = (Vec::new(), 0);
         for name in wants {
-            let new = self.remember(|memory| memory.given.insert(name));
-            // What they had no room for is not sent every time.
-            let Some(data) = self.store().blob(&name)?.filter(|_| new) else {
+            if self.remember(|memory| memory.given.contains(name)) {
+                continue;
+            }
+            let Some(data) = self.store().blob(name)? else {
                 continue;
             };
+            self.remember(|memory| memory.given.insert(*name));
             if body.len() + FRAME + data.len() > MAX_BATCH && !body.is_empty() {
                 self.link.must("PUT", "/v1/blobs", &body, 0)?;
                 body.clear();
             }
             add_frame(&mut body, &data);
-            self.report.given += 1;
+            count += 1;
         }
         if !body.is_empty() {
             self.link.must("PUT", "/v1/blobs", &body, 0)?;
         }
-        Ok(())
+        self.report.given += count;
+        Ok(count)
     }
 
     fn fetch_files(&mut self) -> Result<(), Trouble> {

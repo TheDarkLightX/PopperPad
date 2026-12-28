@@ -1,7 +1,6 @@
 //! Puzzles by hand. The right answer stays on this side until the owner has answered.
 
 use super::{field, Answer, LocalDesk, Refuse};
-use popperpad_commons::name::Ref;
 use popperpad_commons::value::encode;
 use popperpad_commons::{object, Json, Result};
 use popperpad_core::json::Map;
@@ -73,9 +72,5 @@ impl LocalDesk {
         }
         let more = object! {"xp" => u64::from(verdict.right), "next" => verdict.over.then(|| "next".to_owned())};
         Ok(super::with(verdict.shown, more))
-    }
-
-    pub(super) fn is_problem(&self, id: &Ref) -> bool {
-        self.engine.game(id).is_some()
     }
 }

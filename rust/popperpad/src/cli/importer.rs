@@ -82,7 +82,7 @@ fn import_export(import: &Import, shell: &mut Shell) -> Result<(Vec<Json>, Strin
         size.len() <= MAX_EXPORT_BYTES as u64,
         "export exceeds 32 MiB",
     )?;
-    let is_bound = || Ok(sha256_bytes(&files::read(&artifact)?) == import.artifact_sha256);
+    let is_bound = || -> Result<bool> { Ok(sha256_bytes(&files::read(&artifact)?) == import.artifact_sha256) };
     require(is_bound()?, "artifact digest mismatch")?;
 
     let arguments = Arguments {

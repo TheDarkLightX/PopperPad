@@ -105,9 +105,12 @@ pub(crate) fn whose(raw: &[u8]) -> Option<(Key, u64)> {
 /// Every signature is checked by itself. Checking many at once would be faster, but it accepts some that the single
 /// check refuses, and then two honest readers could disagree about a line for ever.
 fn check(raws: &[&[u8]]) -> Vec<Option<Entry>> {
-    let one = |raw: &&[u8]| entry::read(raw).ok();
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    let threads = (raws.len() / SHARE).clamp(1, THREADS.min(cores));
+    check_on(raws, (raws.len() / SHARE).clamp(1, THREADS.min(cores)))
+}
+
+pub(super) fn check_on(raws: &[&[u8]], threads: usize) -> Vec<Option<Entry>> {
+    let one = |raw: &&[u8]| entry::read(raw).ok();
     if threads == 1 {
         return raws.iter().map(one).collect();
     }

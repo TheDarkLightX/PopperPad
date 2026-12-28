@@ -12,7 +12,14 @@ use popperpad_commons::value::{bad, uint};
 use popperpad_core::{object, Json, Result};
 
 /// The kinds for [`make`], easiest first.
-pub const KINDS: [&str; 5] = ["mistake", "bad-line", "ruler", "black-swan", "beads"];
+pub const KINDS: [&str; 6] = [
+    "mistake",
+    "bad-line",
+    "ruler",
+    "black-swan",
+    "beads",
+    "bad-row",
+];
 /// Five results and how sure you are of each. Asked for by name only, because it takes longer.
 pub const SECOND_LOOK: &str = "second-look";
 /// Results that can be turned over in a second look. Two of five help, but judging the rest decides.
@@ -118,6 +125,7 @@ pub fn make(kind: Option<&str>, seed: u64, level: u64) -> Result<Puzzle> {
         "ruler" => ruler(&mut rng, step),
         "black-swan" => black_swan(&mut rng, step),
         "beads" => beads(&mut rng, step),
+        "bad-row" => bad_row(&mut rng, step),
         _ => second_look(&mut rng, step),
     };
     // The name is a hash, so it gives nothing away.
@@ -665,6 +673,89 @@ fn evenly(beads: &[u8]) -> Option<[usize; 3]> {
 fn praise(count: usize, colours: usize) -> String {
     let most = TOO_MANY[colours - 2];
     format!("That works for {count} beads. With {most} beads nobody can do it, and that is proved.")
+}
+
+// --- a test list with one test copied wrong ------------------------------------------------------------------------
+
+/// A perfect list for 3 or 4 settings with 3 positions, and for 4 settings with 2: every two settings meet in every
+/// way. One position of one test is changed. Exactly one test can be put right, and the family's check says so.
+fn bad_row(rng: &mut Rng, step: usize) -> Made {
+    let (settings, positions) = [(3, 3), (4, 3), (4, 3), (4, 3)][step];
+    let cell = crate::covering::Cell::new([2, settings, positions, positions * positions])
+        .expect("a small cell");
+    let mut rows = crate::covering::polynomials(&cell).expect("a prime number of positions");
+    rng.shuffle(&mut rows);
+    // Renaming the positions of a setting keeps the list perfect and makes every puzzle look different.
+    let names: Vec<Vec<u8>> = (0..settings)
+        .map(|_| {
+            let mut name: Vec<u8> = (0..positions as u8).collect();
+            rng.shuffle(&mut name);
+            name
+        })
+        .collect();
+    for row in &mut rows {
+        for (c, level) in row.iter_mut().enumerate() {
+            *level = names[c][usize::from(*level)];
+        }
+    }
+    loop {
+        let (r, c) = (rng.below(rows.len()), rng.below(settings as usize));
+        let mut wrong = rows.clone();
+        wrong[r][c] = (wrong[r][c] + 1 + rng.below(positions as usize - 1) as u8) % positions as u8;
+        if fixable(&cell, &wrong) == vec![r] {
+            return test_list(&wrong, r, c, rows[r][c]);
+        }
+    }
+}
+
+/// The tests that can be changed so that the list covers everything.
+fn fixable(cell: &crate::covering::Cell, rows: &[Vec<u8>]) -> Vec<usize> {
+    let (k, v) = (cell.settings, usize::from(cell.positions));
+    (0..rows.len())
+        .filter(|r| {
+            (0..v.pow(k as u32)).any(|n| {
+                let mut trial = rows.to_vec();
+                trial[*r] = (0..k).map(|c| (n / v.pow(c as u32) % v) as u8).collect();
+                crate::covering::gap(cell, &trial).is_none()
+            })
+        })
+        .collect()
+}
+
+fn test_list(rows: &[Vec<u8>], wrong: usize, setting: usize, was: u8) -> Made {
+    let letters = ["A", "B", "C", "D"];
+    let line = |row: &Vec<u8>| {
+        row.iter()
+            .zip(letters)
+            .map(|(level, name)| format!("{name}{level}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let options = rows
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let say = if i == wrong {
+                format!("Yes. Setting {} should be {was} there, and then every two settings meet in every way.", letters[setting])
+            } else {
+                format!("Not that one. Test {} is the one: setting {} should be {was} there.", wrong + 1, letters[setting])
+            };
+            (format!("Test {}: {}", i + 1, line(row)), say)
+        })
+        .collect();
+    let prompt = "These tests should make every two settings meet in every combination of their positions. One test was \
+                  copied down wrong. Which one?";
+    let hint =
+        "Look at two settings at a time, like A and B, and list the pairs of positions you see.";
+    (
+        prompt.into(),
+        hint.into(),
+        Ask::Pick {
+            text: String::new(),
+            options,
+            right: wrong,
+        },
+    )
 }
 
 // --- black swans ----------------------------------------------------------------------------------------------------

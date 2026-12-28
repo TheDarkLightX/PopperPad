@@ -1,11 +1,12 @@
 // Home: one sentence, one switch, one next thing.
 import { h, store } from "./dom.js";
-import { app, go, helper, repaint, seen } from "./app.js";
+import { app, get, go, helper, repaint, seen } from "./app.js";
 import { icon, swan, who } from "./art.js";
 import { bar, button, fold, link, section, view, wave } from "./ui.js";
-import { limitsForm } from "./limits.js";
+import { gentle, limitsForm } from "./limits.js";
 import { ago, clock, hour, many, now, num, share, since, span, when } from "./words.js";
 import { invitation } from "./people.js";
+import { keepTime } from "./watch.js";
 
 const HOLDS = {
   cpu_temperature: "Your computer is warm.",
@@ -18,6 +19,7 @@ const HOLDS = {
   unsupported_platform: "Running jobs isn't ready for this system yet. Everything else works.",
   quiet_hours: "These are your quiet hours.",
 };
+const open = (game) => ["soon", "open", "closing"].includes(game.state);
 const reason = (why) => HOLDS[why] ?? why ?? "";
 const forever = (until) => !until || until > Date.now() / 1000 + 5 * 366 * 86_400;
 
@@ -35,10 +37,7 @@ export function sentence() {
     case "working":
       return ["Your computer is helping.", null];
     case "waiting":
-      return [
-        "On, but nothing to do yet.",
-        reason(it.why) || "We don't know yet how often jobs for this computer turn up.",
-      ];
+      return ["On, but nothing to do yet.", idling(it)];
     case "paused":
       return [
         forever(it.until) ? "Paused until you say." : `Paused until ${when(it.until)}.`,
@@ -64,9 +63,8 @@ export function sentence() {
   }
 }
 
-/** The owner may decide to go on without a sensor. The program says so in its reason when that would be enough. */
-export const anyway = () =>
-  app.home.helper.limits.unwatched === false && /unless you say so/.test(app.home.helper.why ?? "");
+/** Whether the owner can decide to go on without a sensor. */
+export const anyway = () => app.home.helper.cannot?.gently === true;
 
 function theSwitch(it) {
   if (it.state === "unable") return null;
@@ -95,10 +93,8 @@ function theSwitch(it) {
 
 function limitsLine(it) {
   const { cores, max_cores: most, quiet, celsius } = it.limits,
-    parts = [`${cores} of ${many(most, "core")}`];
-  parts.push(
-    it.sensors?.celsius != null ? `${it.sensors.celsius} °C, stops at ${celsius} °C` : "temperature not known",
-  );
+    parts = [gentle(it.limits, it) ? "gently: 1 core, a quarter of the time" : `${cores} of ${many(most, "core")}`];
+  if (it.sensors?.celsius != null) parts.push(`${it.sensors.celsius} °C, stops at ${celsius} °C`);
   if (quiet) parts.push(`quiet from ${hour(quiet[0])}`);
   return parts.join(" · ");
 }
@@ -313,40 +309,65 @@ function effort(it) {
 function firstDone() {
   if (!app.first || app.first === "consent") return null;
   const event = app.home.since?.find((item) => ["checked", "practice"].includes(item.kind)),
-    look = event?.ref;
-  const waiting =
-    app.first === "slow"
-      ? "It is taking longer than usual. Your computer stays on and takes the next one that comes. Meanwhile, the puzzles need nobody else."
-      : "It usually takes a few seconds.";
+    again = app.checked,
+    mine = joined()[0];
+  const look = event?.ref ?? (again && `claim:${again.claim.ref}`);
+  const later =
+    mine &&
+    `You're in "${mine.title}". ${mine.next_round ? `Your first patches come when the next round opens, ${soon(mine.next_round)}. ` : ""}Nothing to do until then.`;
+  const [title, text] = event
+    ? ["First one done.", event.text]
+    : again
+      ? [
+          again.ok ? "First one checked." : "Look at that.",
+          [who(again.claim.by), " says: ", h("bdi", {}, again.claim.claim), ". ", again.say],
+        ]
+      : app.busy.has("begin")
+        ? ["Your computer is on.", "It looks for something to check."]
+        : ["Your computer is on.", later ?? "Nobody has posted a job it can take yet. The puzzles need nobody else."];
   return h(
     "div",
     { class: "note first-done", role: "status" },
-    h("h2", {}, event ? "First one done." : "Your first job is on its way."),
+    h("h2", {}, title),
+    h("p", {}, event?.kind === "practice" && h("strong", {}, "Practice: this one is already settled. "), text),
+    !event && again && later && h("p", { class: "muted" }, later),
     h(
-      "p",
-      {},
-      event?.kind === "practice" && h("strong", {}, "Practice: this one is already settled. "),
-      event ? event.text : waiting,
-    ),
-    event &&
-      h(
-        "div",
-        { class: "row" },
-        look &&
-          link("See how it was checked", look.startsWith("claim:") ? `library/${look.slice(6)}` : `problems/${look}`, {
-            kind: "btn plain",
-          }),
-        button(
-          "What's next?",
-          () => {
-            app.first = false;
-            repaint();
-            document.getElementById("title")?.focus();
-          },
-          { kind: "main" },
-        ),
+      "div",
+      { class: "row" },
+      look &&
+        link("See how it was checked", look.startsWith("claim:") ? `library/${look.slice(6)}` : `problems/${look}`, {
+          kind: "btn plain",
+        }),
+      button(
+        "What's next?",
+        () => {
+          app.first = false;
+          repaint();
+          document.getElementById("title")?.focus();
+        },
+        { kind: "main" },
       ),
+    ),
   );
+}
+
+/** Problems this computer takes part in and that are not over, the one with the next round first. */
+const joined = () =>
+  (get("/api/games").value?.games ?? [])
+    .filter((game) => game.joined && open(game))
+    .sort((a, b) => (a.next_round ?? Infinity) - (b.next_round ?? Infinity));
+
+/** "at 12:46", or the day when it isn't today. */
+const soon = (seconds) => (/^\d/.test(when(seconds)) ? `at ${when(seconds)}` : when(seconds));
+
+/** Nothing runs right now. Say when that changes, so that waiting does not look like being broken. */
+function idling(it) {
+  const mine = joined(),
+    next = mine.find((game) => game.play === "sweep" && game.next_round)?.next_round;
+  if (next) return `You're in ${many(mine.length, "problem")}. New patches are handed out ${soon(next)}.`;
+  if (mine.length) return `You're in ${many(mine.length, "problem")}. There is nothing to work on this minute.`;
+  if (it.why) return reason(it.why);
+  return "Your computer takes jobs from the problems you join. You're in none yet.";
 }
 
 const PRAISE = {
@@ -415,9 +436,11 @@ export function home() {
   const { home: it } = app,
     idle = ["off", "unable", "offline"].includes(it.helper.state) || !it.job;
   const next = nextCard(it.next);
+  const asked = get("/api/games").value?.games?.find((game) => game.watch === false && open(game));
   return [
     hero(),
     panel(),
+    asked && h("div", { class: "wide" }, keepTime(asked, { named: true })),
     h(
       "div",
       { class: `spread ${idle ? "idle" : ""}` },

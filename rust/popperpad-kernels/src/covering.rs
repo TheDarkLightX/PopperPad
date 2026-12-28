@@ -43,7 +43,7 @@ pub struct Cell {
 }
 
 impl Cell {
-    fn new([strength, settings, positions, beat]: [u64; 4]) -> Result<Self> {
+    pub(crate) fn new([strength, settings, positions, beat]: [u64; 4]) -> Result<Self> {
         if !(2..=MOST_STRENGTH).contains(&strength)
             || !(strength..=MOST_SETTINGS).contains(&settings)
             || !(2..=MOST_POSITIONS).contains(&positions)
@@ -834,7 +834,7 @@ fn code(cell: &Cell, group: &[u8], row: &[u8]) -> usize {
 
 /// For a prime number of positions and up to one setting more than that, polynomials give a perfect list (K. A. Bush,
 /// 1952): a row for each polynomial of degree below t, with its value at every point and its leading coefficient.
-fn polynomials(cell: &Cell) -> Option<Vec<Vec<u8>>> {
+pub(crate) fn polynomials(cell: &Cell) -> Option<Vec<Vec<u8>>> {
     let v = usize::from(cell.positions);
     let prime = (2..v).all(|d| v % d > 0);
     if !prime || cell.settings > v + 1 || cell.strength > v {

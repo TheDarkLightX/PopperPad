@@ -64,10 +64,7 @@ impl LocalDesk {
 
     /// Run the check here, on the bytes that are here, without looking at any earlier result.
     pub(super) fn recheck(&self, id: &Ref) -> Answer {
-        if !self.is_problem(id) {
-            return Err(unknown());
-        }
-        let known = self.engine.game(id).ok_or_else(unknown)?;
+        let Some(known) = self.engine.game(id) else { return self.recheck_order(id) };
         let view = known.view.as_ref().ok_or_else(|| Refuse::new("reading", "Still reading this one. Try again soon."))?;
         let began = Instant::now();
         let (ok, say) = match known.terms.play {
@@ -75,6 +72,20 @@ impl LocalDesk {
             _ => self.recheck_best(&known.terms, view),
         };
         let ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX).max(1);
+        Ok(object! {"ok" => ok, "say" => say, "ms" => ms})
+    }
+
+    /// The answer to a request, checked again.
+    fn recheck_order(&self, id: &Ref) -> Answer {
+        let book = self.engine.book();
+        let deal = book.deals.get(id).ok_or_else(unknown)?;
+        let Some((_, _, raw)) = self.answered(deal) else {
+            return Ok(object! {"ok" => false, "say" => "No answer that holds has reached this computer yet.", "ms" => 1});
+        };
+        let began = Instant::now();
+        let ok = self.engine.check_order(id, &raw).is_ok();
+        let ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX).max(1);
+        let say = if ok { "Checked again here. It holds." } else { "It does not hold here. Don't build on this." };
         Ok(object! {"ok" => ok, "say" => say, "ms" => ms})
     }
 

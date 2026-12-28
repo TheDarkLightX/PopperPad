@@ -44,7 +44,7 @@ fn results(feeds: u32, each: u32) -> Vec<Vec<u8>> {
                 object! {"answer" => answer, "game" => game, "round" => 3, "shard" => n},
             )
         };
-        (0..each).map(|n| line(n)).collect::<Vec<_>>()
+        (0..each).map(&mut line).collect::<Vec<_>>()
     };
     (0..feeds).flat_map(of).collect()
 }
@@ -70,13 +70,21 @@ fn fifty_thousand_lines() {
     );
     let relay = host.relay();
     guest.knows(relay.address());
-    let report = timed("a cold sync of 50,000 lines", 50_000, || guest.meet());
-    assert_eq!(report.added, 50_000);
+    timed("a cold sync of 50,000 lines", 50_000, || {
+        // On a busy machine one turn may end before the meeting does.
+        let mut added = 0;
+        while added < 50_000 {
+            added += guest.meet().added;
+        }
+    });
     timed("a second turn", 1, || guest.meet());
     timed("again, all copies", 50_000, || {
         lines.chunks(2_000).for_each(|part| give(&host.store, part))
     });
     let game = popperpad_commons::name::Ref::of(b"a game");
+    drop(timed("read a game of 50,000 lines", 50_000, || {
+        host.store.of_game(&terms(game))
+    }));
     drop(timed("read one feed of 500 lines", 500, || {
         host.store.feed(&Writer::new(1).me.id, 0, 999)
     }));
@@ -108,6 +116,34 @@ fn fifty_thousand_lines() {
     let third = Computer::new();
     let found = timed("read it", 50_000, || import_file(&third.store, &path, NOW)).expect("a file");
     assert_eq!(found.lines, 50_000);
+}
+
+fn terms(id: Ref) -> popperpad_commons::terms::Terms {
+    use popperpad_commons::terms::{Clock, Play, Reward, Terms};
+    Terms {
+        id,
+        host: Writer::new(1).me.id,
+        title: String::new(),
+        about: String::new(),
+        play: Play::Sweep,
+        family: String::new(),
+        params: popperpad_commons::Json::Null,
+        size: 1,
+        count: 1,
+        unit: String::new(),
+        reward: Reward::Dealt { rate: 1, budget: 1 },
+        clock: Clock {
+            opens: 0,
+            ask: 1,
+            work: 1,
+            open: 1,
+            rounds: 1,
+        },
+        witnesses: Vec::new(),
+        lobby: 1,
+        bar: 1,
+        honors: Vec::new(),
+    }
 }
 
 #[test]

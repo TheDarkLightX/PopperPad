@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 popperpad-core = { path = "../popperpad-core" }
+popperpad-helper = { path = "../popperpad-helper" }
+popperpad-play = { path = "../popperpad-play" }
 # Closes what the program was started with, before it starts another.
 close_fds = "0.3"
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }

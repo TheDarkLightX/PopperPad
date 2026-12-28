@@ -23,13 +23,13 @@ fn two_computers_end_with_the_same_lines_and_files() {
     let page = b"page of the host".to_vec();
     let body = object! {"page" => Ref::of(&page)};
     host.store
-        .append("settle", body, NOW, &[page.clone()], &[])
+        .append("settle", body, NOW, std::slice::from_ref(&page), &[])
         .expect("a line");
     let answer = b"answer of the guest".to_vec();
     let body = object! {"answer" => Ref::of(&answer)};
     guest
         .store
-        .append("result", body, NOW, &[answer.clone()], &[])
+        .append("result", body, NOW, std::slice::from_ref(&answer), &[])
         .expect("a line");
     guest.store.know(&[host.me()], "host", NOW).expect("known");
 
@@ -68,6 +68,24 @@ fn two_computers_end_with_the_same_lines_and_files() {
     assert_eq!(guest.all(), host.all());
 }
 
+#[test]
+fn a_thousand_small_files_travel_in_one_turn() {
+    let (host, guest) = (Computer::new(), Computer::new());
+    let relay = host.relay();
+    guest.knows(relay.address());
+    let answers: Vec<Vec<u8>> = (0..1_000_u32).map(|i| i.to_be_bytes().to_vec()).collect();
+    for part in answers.chunks(60) {
+        let names: Vec<Ref> = part.iter().map(|data| Ref::of(data)).collect();
+        guest
+            .store
+            .append("result", object! {"blobs" => names}, NOW, part, &[])
+            .expect("a line");
+    }
+    let report = guest.meet();
+    assert_eq!(report.given, 17 + 1_000);
+    assert_eq!(host.store.missing_of(&[guest.me()], 9), Ok(vec![]));
+}
+
 /// Neither of the two can be reached from outside. They only make outgoing requests.
 #[test]
 fn two_computers_behind_routers_meet_through_a_relay() {
@@ -78,7 +96,7 @@ fn two_computers_behind_routers_meet_through_a_relay() {
     let work = vec![3; 40_000];
     let body = object! {"answer" => Ref::of(&work)};
     ann.store
-        .append("result", body, NOW, &[work.clone()], &[])
+        .append("result", body, NOW, std::slice::from_ref(&work), &[])
         .expect("a line");
     bob.say("ask", object! {"units" => 4});
     bob.store.know(&[ann.me()], "player", NOW).expect("known");
@@ -267,9 +285,20 @@ fn an_invitation_makes_two_people_known_to_each_other_once() {
         Ok(vec![]),
         "the proof is for his key only"
     );
+    // Many strangers vouch for her too. That is no answer either.
+    let crowd: Vec<Vec<u8>> = (0..1_500)
+        .map(|i| {
+            Writer::new(100 + i).say(
+                "vouch",
+                object! {"key" => ann.me(), "invite" => "0".repeat(64)},
+            )
+        })
+        .collect();
+    give(&ann.store, &crowd);
     bob.meet();
-    ann.meet();
-    ann.meet();
+    for _ in 0..3 {
+        ann.meet();
+    }
     invite::accept(&eve.store, &link, NOW).expect("she has the link too");
     eve.meet();
     ann.meet();
@@ -330,7 +359,7 @@ fn a_file_carries_the_same_as_the_network() {
             "settle",
             body,
             NOW,
-            &[page.clone()],
+            std::slice::from_ref(&page),
             &[("salt", "x", b"secret-salt".to_vec())],
         )
         .expect("a line");

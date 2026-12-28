@@ -361,7 +361,15 @@ mod tests {
     #[test]
     fn names_and_messages_are_plain() {
         assert!(is_name("_a9") && is_name(&"x".repeat(MAX_NAME)));
-        for wrong in ["", "9a", "a b", "é", "if", "None", &"x".repeat(MAX_NAME + 1)] {
+        for wrong in [
+            "",
+            "9a",
+            "a b",
+            "é",
+            "if",
+            "None",
+            &"x".repeat(MAX_NAME + 1),
+        ] {
             assert!(!is_name(wrong), "{wrong}");
         }
         assert!(is_say("Größe ≤ 5") && is_say(""));

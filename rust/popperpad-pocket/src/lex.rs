@@ -93,9 +93,10 @@ impl Lexer<'_> {
     }
 
     fn end_line(&mut self) {
-        let empty = self.out.last().is_none_or(|token| {
-            matches!(token.word, Word::NewLine | Word::Indent | Word::Dedent)
-        });
+        let empty = self
+            .out
+            .last()
+            .is_none_or(|token| matches!(token.word, Word::NewLine | Word::Indent | Word::Dedent));
         if !empty {
             self.push(Word::NewLine);
         }
@@ -112,7 +113,10 @@ impl Lexer<'_> {
             return self.refuse("a line begins with a tab: use four spaces for each level");
         }
         self.at += width;
-        let now = *self.indents.last().expect("the first level stays until the end");
+        let now = *self
+            .indents
+            .last()
+            .expect("the first level stays until the end");
         if width > now {
             self.indents.push(width);
             self.push(Word::Indent);
@@ -122,7 +126,8 @@ impl Lexer<'_> {
             self.push(Word::Dedent);
         }
         if self.indents.last() != Some(&width) {
-            return self.refuse("this line does not begin below any line above it: count its spaces");
+            return self
+                .refuse("this line does not begin below any line above it: count its spaces");
         }
         Ok(())
     }
@@ -167,7 +172,9 @@ impl Lexer<'_> {
         let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_');
         let name = rest[..end.unwrap_or(rest.len())].to_owned();
         if rest[name.len()..].starts_with(['"', '\'']) {
-            return self.refuse("a text can only be a plain \"...\": there is nothing to fill in or decode");
+            return self.refuse(
+                "a text can only be a plain \"...\": there is nothing to fill in or decode",
+            );
         }
         self.at += name.len();
         self.push(Word::Name(name));
@@ -179,7 +186,8 @@ impl Lexer<'_> {
         let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_');
         let literal = &rest[..end.unwrap_or(rest.len())];
         let after = &rest.as_bytes()[literal.len()..];
-        let fraction = after.first() == Some(&b'.') && after.get(1).is_none_or(|c| !c.is_ascii_alphabetic());
+        let fraction =
+            after.first() == Some(&b'.') && after.get(1).is_none_or(|c| !c.is_ascii_alphabetic());
         let (digits, base) = match literal.get(..2) {
             Some("0x" | "0X") => (&literal[2..], 16),
             Some("0b" | "0B") => (&literal[2..], 2),
@@ -189,7 +197,9 @@ impl Lexer<'_> {
         let digits = digits.replace('_', "");
         let scientific = base == 10 && digits.contains(['e', 'E']);
         if fraction || scientific {
-            return self.refuse("only whole numbers exist here: count in thousandths, for example 1500 for 1.5");
+            return self.refuse(
+                "only whole numbers exist here: count in thousandths, for example 1500 for 1.5",
+            );
         }
         if digits.is_empty() || !digits.chars().all(|c| c.is_digit(base)) {
             return self.refuse("this is neither a number nor a name: a name begins with a letter");
@@ -206,7 +216,11 @@ impl Lexer<'_> {
         let rest = self.rest();
         let quote = &rest[..1];
         let long = rest.starts_with(&quote.repeat(3));
-        let quote = if long { quote.repeat(3) } else { quote.to_owned() };
+        let quote = if long {
+            quote.repeat(3)
+        } else {
+            quote.to_owned()
+        };
         let line = self.line;
         self.at += quote.len();
         let mut text = String::new();
@@ -216,14 +230,19 @@ impl Lexer<'_> {
                 break;
             }
             let Some(next) = self.peek().filter(|next| long || *next != '\n') else {
-                return refuse(Line(line), "a text begins here and never ends: close it with the same quote");
+                return refuse(
+                    Line(line),
+                    "a text begins here and never ends: close it with the same quote",
+                );
             };
             self.at += next.len_utf8();
             match next {
                 '\n' => self.line += 1,
                 '\\' => {
                     let Some(escaped @ ('\\' | '"' | '\'')) = self.peek() else {
-                        return self.refuse("in a text, a backslash can only stand before a quote or a backslash");
+                        return self.refuse(
+                            "in a text, a backslash can only stand before a quote or a backslash",
+                        );
                     };
                     self.at += 1;
                     text.push(escaped);
@@ -234,7 +253,10 @@ impl Lexer<'_> {
             text.push(next);
         }
         let line = Line(line);
-        self.out.push(Token { line, word: Word::Text(text) });
+        self.out.push(Token {
+            line,
+            word: Word::Text(text),
+        });
         Ok(())
     }
 
@@ -260,7 +282,11 @@ mod tests {
     use super::*;
 
     fn words(source: &str) -> Vec<Word> {
-        lex(source).unwrap().into_iter().map(|token| token.word).collect()
+        lex(source)
+            .unwrap()
+            .into_iter()
+            .map(|token| token.word)
+            .collect()
     }
 
     #[test]
@@ -299,14 +325,35 @@ mod tests {
         let source = "0xff 0b101 0o17 1_000 9223372036854775807 007";
         let numbers = [255, 5, 15, 1000, i64::MAX, 7].map(Word::Number);
         assert_eq!(words(source)[..6], numbers);
-        for wrong in ["9223372036854775808", "1.5", "1.", "1e9", "0x", "12ab", "0b2"] {
+        for wrong in [
+            "9223372036854775808",
+            "1.5",
+            "1.",
+            "1e9",
+            "0x",
+            "12ab",
+            "0b2",
+        ] {
             assert!(lex(wrong).is_err(), "{wrong}");
         }
     }
 
     #[test]
     fn hostile_text_is_refused_not_a_panic() {
-        for wrong in ["\t a", "a\n  b\n c", ")", "(", "'abc", "\"\"\"abc", "'\\n'", "é", "$", "\\ a", "f'x'", "?"] {
+        for wrong in [
+            "\t a",
+            "a\n  b\n c",
+            ")",
+            "(",
+            "'abc",
+            "\"\"\"abc",
+            "'\\n'",
+            "é",
+            "$",
+            "\\ a",
+            "f'x'",
+            "?",
+        ] {
             assert!(lex(wrong).is_err(), "{wrong:?}");
         }
         for fine in ["", "\n", "#", "\u{feff}a", "a\\\n", "'\\''", "\\\n"] {

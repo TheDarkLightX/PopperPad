@@ -1,6 +1,6 @@
 // Post a problem. The form says, before anything is sent, the most it can cost the person who asks.
 import { h } from "./dom.js";
-import { act, app, go, post, refresh, repaint, toast } from "./app.js";
+import { act, app, get, go, post, refresh, repaint, toast } from "./app.js";
 import { button, field, link, number, ready, section, view } from "./ui.js";
 import { single } from "./charts.js";
 import { example, familyFields, readParams } from "./family.js";
@@ -32,7 +32,6 @@ const fresh = () => ({
 
 /** The most the host can come to owe: the same sum as `Terms.most_paid` in the rules. */
 export function mostOwed(f) {
-  if (f.play === "field") return 0;
   if (f.play !== "sweep") return f.pot;
   return f.rate * f.size * Math.min(f.count, f.budget * f.rounds);
 }
@@ -64,6 +63,7 @@ function body(families) {
   const piece = (family?.piece ?? "piece").replace(/^./, (c) => c.toUpperCase());
   const n = (name, label, options = {}) =>
     field(label, number(f, name, { min: 1, ...options }), { id: "f-" + name, hint: options.hint });
+  const friends = f.play === "sweep" ? null : get("/api/people").value?.people?.filter((p) => p.friend).length;
   const send = () => {
     let params;
     try {
@@ -79,7 +79,9 @@ function body(families) {
         : [])
         if (!(f[name] >= 1)) throw new Error(`${label} needs a number above 0.`);
       if (["relay", "duel"].includes(f.play) && !(f.pot >= 1)) throw new Error("Say what it is worth to you.");
-      if (f.play === "relay" && !(f.target > f.start)) throw new Error("The goal has to be above the start.");
+      if (f.play === "field" && !(f.pot >= 0)) throw new Error("Say what it is worth to you. It can be 0.");
+      if (["relay", "field"].includes(f.play) && !(f.target > f.start))
+        throw new Error("The goal has to be above the start.");
     } catch (error) {
       f.wrong = error.message;
       repaint();
@@ -91,7 +93,7 @@ function body(families) {
       f.play === "sweep"
         ? { size, count: f.count, rate: f.rate, budget: f.budget }
         : {
-            pot: f.play === "field" ? 0 : f.pot,
+            pot: f.pot,
             start: f.play === "duel" ? 0 : f.start,
             target: f.play === "duel" ? 1 : f.target,
           };
@@ -196,6 +198,25 @@ function body(families) {
           ),
         ),
       ),
+      friends === 0 &&
+        h(
+          "div",
+          { class: "note" },
+          h(
+            "p",
+            {},
+            "Answers to this kind are sealed, so somebody besides you has to see them arrive in time. That takes a friend: you vouch for each other, and their computer notes what comes in.",
+          ),
+          h("div", { class: "row" }, link("Invite a friend first", "swaps/invite", { kind: "btn plain" })),
+        ),
+      friends > 0 &&
+        h(
+          "p",
+          { class: "muted" },
+          friends > 2
+            ? "Answers to this kind are sealed. Friends who were here last keep time, always an odd number of them, so that nobody has to take your word for what arrived."
+            : "Answers to this kind are sealed. A friend who was here last keeps time, so that nobody has to take your word for what arrived. With three friends it goes on when one computer is off.",
+        ),
       field(
         "What kind of thing is it?",
         h(
@@ -216,7 +237,7 @@ function body(families) {
       h(
         "fieldset",
         {},
-        h("legend", { class: "as-h2" }, f.play === "field" ? "How long?" : "How much, and for what?"),
+        h("legend", { class: "as-h2" }, "How much, and for what?"),
         h(
           "div",
           { class: "fields" },
@@ -226,9 +247,11 @@ function body(families) {
             n("rate", `Units for each ${piece.toLowerCase()}`, { min: 0 }),
             n("budget", "Patches in each round"),
           ],
-          ["relay", "duel"].includes(f.play) &&
-            n("pot", f.play === "duel" ? "Units for settling it" : "Units for the whole way"),
-          f.play === "relay" && [
+          f.play !== "sweep" &&
+            n("pot", f.play === "duel" ? "Units for settling it" : "Units for the whole way", {
+              min: f.play === "field" ? 0 : 1,
+            }),
+          ["relay", "field"].includes(f.play) && [
             n("start", `Best known now${family?.measure ? ` (${family.measure})` : ""}`, { min: 0 }),
             n("target", `Goal${family?.measure ? ` (${family.measure})` : ""}`),
           ],
@@ -275,11 +298,7 @@ function preview(f, size) {
       h(
         "p",
         { class: "cost" },
-        sure
-          ? f.play === "field"
-            ? "Nothing"
-            : [h("strong", {}, num(most)), " units at most"]
-          : "Fill in the numbers",
+        sure ? (most ? [h("strong", {}, num(most)), " units at most"] : "Nothing") : "Fill in the numbers",
       ),
       sure &&
         f.play === "sweep" &&
@@ -296,12 +315,13 @@ function preview(f, size) {
           {},
           `Only ${num(f.budget * f.rounds)} of your ${num(f.count)} patches fit into ${many(f.rounds, "round")}.`,
         ),
-      f.play === "relay" &&
+      ["relay", "field"].includes(f.play) &&
+        most > 0 &&
         h("p", {}, "You owe all of it only if somebody reaches the goal. Every step pays its part."),
       f.play === "duel" &&
         h("p", {}, "You owe it once, to whoever settles the claim first. If nobody does, you owe nothing."),
-      f.play === "field" && h("p", {}, "People do this for standing. Nobody is owed anything."),
-      f.play !== "field" &&
+      sure && !most && h("p", {}, "People do this for standing or for thanks. Nobody is owed anything."),
+      most > 0 &&
         h(
           "p",
           {},

@@ -100,7 +100,7 @@ RAW = SMALL["manifest.json"]
 RAWS = (
     b"", b"{", b"\xff", b"[]", b"1", b"{}", b"{}\n", RAW[:-1], RAW + b" ", b" " + RAW, RAW.replace(b'"', b'"\\u0061', 1), b'{"a":1,"a":2}', b'{"a":{"b":1,"b":2}}', b'{"a":1,"a":2', b'{"a":1,"a":2} x',
     b'{"a":{"b":1,"b":2},', b'\xef\xbb\xbf{"a":1,"a":1}', RAW.decode().encode("utf-16"), RAW.decode().encode("utf-16-le"), RAW.decode().encode("utf-32"), b'{"a":NaN}\n',
-    json.dumps(MANIFEST).encode(), RAW + b"x" * 1_048_576, b"9" * 5_000, b"\0" * 5,
+    json.dumps(MANIFEST).encode(), b"9" * 5_000, b"\0" * 5,
 )  # fmt: skip
 ONE, OTHER, THIRD = (name for name in SMALL if name.startswith(("objects/", "blobs/")))
 
@@ -138,6 +138,7 @@ def _checks() -> Iterator[list[Any]]:
     yield [*_written(SMALL), VERIFY, ["link", "alias", "in"], _do("verify", "PAD/alias"), _do("verify", "PAD/in/"), _do("verify", "PAD/in/../in"), ["link", "a", "b"], ["link", "b", "a"], _do("verify", "PAD/a")]
     for files in (*(_changed(**change) for change in CHANGES), *(_with_manifest(raw) for raw in RAWS), _with_manifest(canonical_json_bytes({name: value for name, value in MANIFEST.items() if name != "producer"}))):
         yield [*_written({"manifest.json": files["manifest.json"], **SMALL, **files}), VERIFY]
+    yield [*_written(_with_manifest(b"")), ["add_padding", "in/manifest.json", 1_048_576], VERIFY, ["add_padding", "in/manifest.json", 1], VERIFY]
     for name in SMALL:
         yield [
             *_written(SMALL), ["add_bytes", f"in/{name}", "20"], VERIFY, ["remove", f"in/{name}"], VERIFY, ["link", f"in/{name}", "elsewhere"], VERIFY, ["write", "elsewhere", SMALL[name].hex()], VERIFY,

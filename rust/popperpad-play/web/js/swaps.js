@@ -4,19 +4,25 @@ import { act, app, get, post, refresh, repaint, say, toast } from "./app.js";
 import { icon, who } from "./art.js";
 import { button, empty, field, fold, number, quiet, ready, section, view, wave } from "./ui.js";
 import { circleDrawing, rope } from "./charts.js";
+import { picture } from "./picture.js";
 import { example, familyFields, readParams } from "./family.js";
 import { accept, invite } from "./people.js";
-import { readAnswer } from "./game.js";
+import { answerFrom, formOf } from "./answers.js";
 import { ago, many, num, now, size, when } from "./words.js";
 
-const STATE = {
-  asked: "Waiting for an answer",
-  taken: "Somebody is on it",
-  answered: "Answered, not checked yet",
-  thanked: "Done and thanked",
-  late: "Late",
-  refused: "They said no. Your promise still stands.",
-  done: "Done",
+const MINE = {
+  asked: "Waiting for an answer.",
+  answered: "Answered. The answer is still on its way to this computer.",
+  late: "Nobody answered in time. You owe nothing for it.",
+  refused: "They said no. You owe nothing for it.",
+  done: "Done, and checked here.",
+};
+const THEIRS = {
+  taken: "You said yes. Your computer works on it while it helps.",
+  answered: "You answered. It still has to be checked.",
+  late: "This one ran out of time.",
+  refused: "You said no.",
+  done: "Done. It held.",
 };
 
 const send = (key, what, body, told) =>
@@ -43,7 +49,8 @@ function whole(told) {
   const it = { people: [], offers: [], orders: [], circles: [], shelf: [], ...told };
   const mine = it.orders.filter((order) => order.to_me && order.state === "asked"),
     asks = it.orders.filter((order) => !order.to_me && !order.mine && order.state === "asked"),
-    sent = it.orders.filter((order) => order.mine);
+    sent = it.orders.filter((order) => order.mine),
+    helping = it.orders.filter((order) => !order.mine && !["asked", "refused"].includes(order.state));
   const circles = it.circles.filter((circle) => ["proposed", "agreed"].includes(circle.state));
   if (!it.people.length) {
     return [
@@ -107,7 +114,8 @@ function whole(told) {
         section("People can help with", {}, h("ul", { class: "offers" }, it.offers.map(offer)), offerForm()),
       ),
     ),
-    sent.length > 0 && section("You asked", {}, h("ul", { class: "sent" }, sent.map(mineRow))),
+    helping.length > 0 && section("You're helping with", {}, h("ul", { class: "sent" }, helping.map(dealRow))),
+    sent.length > 0 && section("You asked", {}, h("ul", { class: "sent" }, sent.map(dealRow))),
     section(
       "Circles",
       {},
@@ -183,6 +191,18 @@ const promises = (person) =>
     ),
   );
 
+/** What there is to say about somebody's promises, without making a new friend look like a bad one. */
+function story(p) {
+  const limit = p.trust?.line ?? 0,
+    asked = p.kept + p.missed;
+  if (!asked && !p.owes_me && !p.i_owe && !limit)
+    return "No swaps between you yet. Ask for something small, or offer a hand.";
+  return [
+    asked ? `Kept ${num(p.kept)} of ${many(asked, "promise")}. ` : "No promise has come due yet. ",
+    limit ? `You accept up to ${num(limit)} of theirs.` : "They haven't worked for you yet, so you'd be going first.",
+  ];
+}
+
 function person(p) {
   const key = "person " + p.id,
     more = fold(key, "Give, limit or vouch", () => dealings(p));
@@ -201,13 +221,7 @@ function person(p) {
     { class: "person", key: p.id },
     h("div", { class: "person-top" }, h("h3", {}, who(p)), h("span", { class: "muted" }, seen)),
     rope(p, app.home.me),
-    h(
-      "p",
-      { class: "muted" },
-      `Kept ${num(p.kept)} of ${many(p.kept + p.missed, "promise")}. You accept up to ${num(p.trust?.limit ?? 0)} of theirs. `,
-      more.button,
-      why && [" ", why.button],
-    ),
+    h("p", { class: "muted" }, story(p), " ", more.button, why && [" ", why.button]),
     why && why.body,
     more.body,
   );
@@ -217,8 +231,8 @@ function dealings(p) {
   const f = (app.forms["deal " + p.id] ??= {
     amount: 10,
     text: "",
-    limit: p.trust?.limit ?? 0,
-    share: p.trust?.share ?? 25,
+    limit: p.trust?.limit || 100,
+    share: p.trust?.share ?? 10,
   });
   return h(
     "div",
@@ -253,7 +267,11 @@ function dealings(p) {
     h(
       "div",
       { class: "fields" },
-      field("Most of their promises you accept", number(f, "limit", { min: 0 }), {
+      field("Of every 100 units they do for you, accept", number(f, "share", { min: 0, max: 100 }), {
+        id: "f-share",
+        hint: "So somebody new starts at 0 and goes first.",
+      }),
+      field("And never more than", number(f, "limit", { min: 0 }), {
         id: "f-limit",
         hint: "What you could lose if they never pay back.",
       }),
@@ -263,7 +281,11 @@ function dealings(p) {
       { class: "row" },
       button(
         "Save the limit",
-        () => f.limit >= 0 && send("trust", "trust", { to: p.id, limit: f.limit, share: f.share }, "Saved."),
+        () =>
+          f.limit >= 0 &&
+          f.share >= 0 &&
+          f.share <= 100 &&
+          send("trust", "trust", { to: p.id, limit: f.limit, share: f.share }, "Saved."),
         { kind: "plain", busy: "trust" },
       ),
       button(
@@ -299,11 +321,26 @@ function asked(order) {
       who(order.from),
       `. By ${when(order.due)}. `,
       order.price ? `You'd get ${order.pay_text}.` : "For thanks.",
+      order.price > (room(order) ?? Infinity) &&
+        " That is more of their promises than you accept so far, so you'd be going first.",
     ),
+    order.keep &&
+      h(
+        "p",
+        {},
+        `${size(order.keep.size)}, for ${many(order.keep.times, "day")}. Once a day they ask for a few pieces, to see that it is still there. PopperPad answers by itself while it is open.`,
+      ),
     h(
       "div",
       { class: "row" },
-      more.button,
+      order.keep
+        ? button(
+            "Yes, keep it",
+            () =>
+              send("answer", "answer", { order: order.ref, auto: true }, "It's coming. You'll find it on the shelf."),
+            { kind: "main", busy: "answer" },
+          )
+        : more.button,
       order.to_me &&
         button(
           "No thanks",
@@ -311,14 +348,17 @@ function asked(order) {
           { kind: "bare", busy: "refuse" },
         ),
     ),
-    more.body,
+    !order.keep && more.body,
   );
 }
+
+/** How many more of their promises I would accept. Unknown for people I have nothing to do with yet. */
+const room = (order) => get("/api/swaps").value?.people?.find((p) => p.id === order.from.id)?.room;
 
 function reply(order, f) {
   const mine = () => {
     try {
-      f.value = readAnswer(f.text);
+      f.value = answerFrom(order.family, f.text);
       f.wrong = null;
     } catch (error) {
       f.wrong = error.message;
@@ -346,26 +386,41 @@ function reply(order, f) {
         id: "reply-" + order.ref,
         rows: 3,
         spellcheck: "false",
+        "aria-describedby": `reply-${order.ref}-hint`,
         value: f.text,
         oninput: (event) => {
           f.text = event.target.value;
         },
       }),
-      { id: "reply-" + order.ref },
+      { id: "reply-" + order.ref, hint: formOf(order.family).hint },
     ),
     f.wrong && h("p", { class: "wrong", role: "alert" }, f.wrong),
     h("div", { class: "row" }, button("Send", mine, { kind: "plain", busy: "answer" })),
   ];
 }
 
-function mineRow(order) {
-  const done = app.forms["check " + order.ref];
+/** A request that is under way or over: mine, or one I said yes to. */
+function dealRow(order) {
+  const again = app.forms["check " + order.ref],
+    back = order.outcome;
   const check = () =>
     act("check", async () => {
       const got = await post(`/api/library/${order.ref}/check`, {}, 120);
       app.forms["check " + order.ref] = got;
       say(got.say);
     });
+  const more =
+    back &&
+    fold("outcome " + order.ref, "See the answer", () =>
+      h(
+        "div",
+        { class: "note" },
+        picture(back.picture),
+        h("pre", { class: "said", tabindex: 0, "aria-label": "The answer as it came" }, back.text),
+        h("div", { class: "row" }, button("Check it again here", check, { kind: "plain", busy: "check" })),
+        again && h("p", { class: "told" }, icon(again.ok ? "check" : "cross"), h("span", {}, again.say)),
+      ),
+    );
   return h(
     "li",
     { key: order.ref },
@@ -376,15 +431,14 @@ function mineRow(order) {
       h(
         "p",
         { class: "muted" },
-        order.to ? ["To ", who(order.to), ". "] : "To anybody. ",
-        `${STATE[order.state] ?? order.state}. For ${order.pay_text}.`,
+        !order.mine ? ["For ", who(order.from), ". "] : order.to ? ["To ", who(order.to), ". "] : "To anybody. ",
+        (order.mine ? MINE : THEIRS)[order.state] ?? "",
+        order.price > 0 && ` For ${order.pay_text}.`,
+        more && [" ", more.button],
       ),
+      more && more.body,
     ),
-    done
-      ? h("p", { class: "told" }, icon(done.ok ? "check" : "cross"), done.say)
-      : order.state === "answered"
-        ? button("Check the answer here", check, { kind: "main", busy: "check" })
-        : h("span", { class: "muted" }, order.due > now() ? `by ${when(order.due)}` : ""),
+    h("span", { class: "muted" }, order.outcome ? when(back.at) : order.due > now() ? `by ${when(order.due)}` : ""),
   );
 }
 

@@ -26,6 +26,10 @@ const OPEN: usize = 200;
 /// Longer than any link: three addresses with the longest names.
 const LONGEST: usize = 1_024;
 const KIND: &str = "invite";
+/// The setting that says which lines were looked at.
+const SEEN: &str = "invite:seen";
+/// Vouches looked at in one turn, so that a crowd that vouches for us cannot take all our time.
+const AT_ONCE: usize = 1_000;
 
 /// What a link says, for a look before opening it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,13 +48,12 @@ pub fn make(store: &Store, now: u64) -> Result<String> {
             "Connect to a relay first, so that your friend's computer has a place to meet yours.",
         );
     }
-    for (name, _) in open_invites(store)?
-        .iter()
-        .filter(|(_, until)| now > until + ON_ITS_WAY)
-    {
-        store.drop_private(KIND, name)?;
+    let open = open_invites(store, now)?;
+    if open.is_empty() {
+        // Nobody can have answered yet, so there is no need to look at older lines.
+        store.set_setting(SEEN, Some(&store.latest()?.to_string()))?;
     }
-    if open_invites(store)?.len() >= OPEN {
+    if open.len() >= OPEN {
         return bad(
             "There are many open invitations already. Wait until some of them have run out.",
         );
@@ -93,12 +96,21 @@ fn meeting_places(store: &Store) -> Result<Vec<Address>> {
     Ok(found)
 }
 
-fn open_invites(store: &Store) -> Result<Vec<(String, u64)>> {
-    let kept = store.privates(KIND)?.into_iter();
-    let until = |value: Vec<u8>| String::from_utf8(value).ok()?.parse().ok();
-    Ok(kept
-        .map(|(name, value)| (name, until(value).unwrap_or(0)))
-        .collect())
+/// Codes that may still be answered, each with the end of its time. Older ones are forgotten here.
+fn open_invites(store: &Store, now: u64) -> Result<Vec<(String, u64)>> {
+    let mut open = Vec::new();
+    for (code, until) in store.privates(KIND)? {
+        let until = String::from_utf8(until)
+            .ok()
+            .and_then(|text| text.parse().ok())
+            .unwrap_or(0);
+        if now > until + ON_ITS_WAY {
+            store.drop_private(KIND, &code)?;
+        } else {
+            open.push((code, until));
+        }
+    }
+    Ok(open)
 }
 
 impl Invite {
@@ -181,17 +193,20 @@ pub fn accept(store: &Store, link: &str, now: u64) -> Result<Key> {
 /// Vouch back for everybody who opened one of our links. Each link counts for the first who did. Returns the new
 /// friends. Every turn of a sync does this.
 pub fn welcome(store: &Store, now: u64) -> Result<Vec<Key>> {
-    let mut open = open_invites(store)?;
+    let mut open = open_invites(store, now)?;
     if open.is_empty() || store.unsure()?.is_some() {
         return Ok(Vec::new());
     }
     let me = store.me().id;
+    let seen = store
+        .setting(SEEN)?
+        .and_then(|text| text.parse().ok())
+        .unwrap_or(0);
+    let (last, lines) = store.new_vouches(&me, seen, AT_ONCE)?;
     let mut friends = Vec::new();
-    for line in store.vouched_for(&me)? {
-        let Some(at) = open
-            .iter()
-            .position(|(code, until)| answers(&line, code, *until, &me, now))
-        else {
+    for line in lines {
+        let answered = |(code, until): &(String, u64)| answers(&line, code, *until, &me);
+        let Some(at) = open.iter().position(answered) else {
             continue;
         };
         let (code, _) = open.swap_remove(at);
@@ -205,14 +220,16 @@ pub fn welcome(store: &Store, now: u64) -> Result<Vec<Key>> {
         store.drop_private(KIND, &code)?;
         friends.push(line.feed);
     }
+    if last > seen {
+        store.set_setting(SEEN, Some(&last.to_string()))?;
+    }
     Ok(friends)
 }
 
-fn answers(line: &Entry, code: &str, until: u64, me: &Key, now: u64) -> bool {
+fn answers(line: &Entry, code: &str, until: u64, me: &Key) -> bool {
     let mut bytes = [0; 16];
     let shown = line.body.get(KIND).and_then(Json::as_str);
     line.at <= until
-        && now <= until + ON_ITS_WAY
         && hex::decode_to_slice(code, &mut bytes).is_ok()
         && shown == Some(&proof(&bytes, me, &line.feed))
 }

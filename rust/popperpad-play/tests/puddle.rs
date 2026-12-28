@@ -337,6 +337,10 @@ fn two_friends_swap_work() {
     ben.take_order(&first).expect("yes");
     puddle.until("the answer", |_| ana.book().owes(ana.me(), ben.me()) == 5);
 
+    // Other lines between the swaps, as in every real feed.
+    ana.say("vouch", object! {"key" => ben.me()}, &[], &[]).expect("a line");
+    ben.say("vouch", object! {"key" => ana.me()}, &[], &[]).expect("a line");
+
     // Ben spends ana's promise on work by ana, and it is gone.
     let second = ask(ben, ana.me(), ana.me());
     puddle.until("the second request", |_| ana.book().deals.contains_key(&second));

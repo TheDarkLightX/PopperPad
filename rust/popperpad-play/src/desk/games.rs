@@ -43,7 +43,11 @@ pub fn pay_text(terms: &Terms) -> String {
     let unit = unit_word(terms);
     match terms.reward {
         Reward::Dealt { rate: 0, .. } => "nothing, only thanks".into(),
-        Reward::Dealt { rate, .. } => format!("{} {unit} for every case checked", grouped(rate)),
+        Reward::Dealt { rate, .. } => {
+            let piece = popperpad_kernels::get(&terms.family).map_or("piece", Family::piece);
+            let unit = if rate == 1 && unit == "units" { "unit" } else { unit };
+            format!("{} {unit} for every {piece} checked", grouped(rate))
+        }
         Reward::Sealed(prices) if prices.pot == 0 => "nothing, only standing".into(),
         Reward::Sealed(prices) if terms.play == Play::Duel => {
             format!("{} {unit} to whoever settles it first", grouped(prices.pot))
@@ -139,6 +143,13 @@ impl LocalDesk {
             "target" => match terms.reward { Reward::Sealed(prices) => Some(prices.target), Reward::Dealt { .. } => None },
             "people" => view.map_or(0, |view| everybody(view).len()), "cause" => cause(&terms.about).or(popperpad_kernels::get(&terms.family).map(Family::cause)),
             "piece" => popperpad_kernels::get(&terms.family).map(Family::piece),
+            "measure" => popperpad_kernels::get(&terms.family).map(Family::measure),
+            // When the next patches are handed out.
+            "next_round" => match stands.round {
+                Some(n) if n + 1 < terms.clock.rounds => Some(window(terms, n + 1).start),
+                None if now < terms.clock.opens => Some(terms.clock.opens),
+                _ => None,
+            },
             // The host asks this computer to keep time. For people the owner knows it does so by itself.
             "watch" => terms.witnesses.contains(&self.engine.me()).then(|| self.engine.speaks(terms)),
         }
@@ -176,6 +187,8 @@ impl LocalDesk {
                 },
             },
             "source" => format!("{} · {}", terms.id, terms.family),
+            // For somebody the owner knows, this computer keeps time by itself and there is nothing to stop.
+            "stranger" => self.engine.part(id).is_some_and(|part| part.watch) && !self.knows(&terms.host),
             "readable" => family.is_some(), "witnesses" => terms.witnesses.iter().map(|key| self.person(key)).collect::<Vec<_>>(),
         };
         let page = with(self.brief(&known, now), more);

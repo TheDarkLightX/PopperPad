@@ -203,6 +203,13 @@ impl Session {
                 file.write_all(&bytes(&given[1])).expect("a written file");
                 Json::Null
             }
+            "add_padding" => {
+                let opened = OpenOptions::new().append(true).open(path(&given[0]));
+                let size = integer(&given[1]).try_into().expect("a small number");
+                let written = opened.and_then(|mut file| file.write_all(&b" ".repeat(size)));
+                written.expect("a longer file");
+                Json::Null
+            }
             "remove" => {
                 let path = path(&given[0]);
                 if path.is_dir() {

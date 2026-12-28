@@ -20,7 +20,12 @@ fn told(result: Result<Ran, Stop>) -> String {
 }
 
 fn numbers(value: &Value) -> Vec<i64> {
-    value.as_list().unwrap().iter().map(|item| item.as_int().unwrap()).collect()
+    value
+        .as_list()
+        .unwrap()
+        .iter()
+        .map(|item| item.as_int().unwrap())
+        .collect()
 }
 
 /// Pairs that differ from seed to seed.
@@ -33,7 +38,11 @@ fn mix(n: u64) -> u64 {
 fn all_can_be_sent_and_read() {
     for (name, _) in EXAMPLES {
         let program = program(name);
-        assert_eq!(Program::from_json(&program.to_json()), Ok(program.clone()), "{name}");
+        assert_eq!(
+            Program::from_json(&program.to_json()),
+            Ok(program.clone()),
+            "{name}"
+        );
         assert_eq!(compile(&program.format()), Ok(program), "{name}");
     }
 }
@@ -48,18 +57,29 @@ fn lemoine_checks_every_number_of_a_stretch() {
     let witness = |n: i64| (2..).find(|q| is_prime(*q) && is_prime(n - 2 * q)).unwrap();
     let answer: Vec<i64> = (0..200).map(|i| witness(first + 2 * i)).collect();
     let check = |answer: &[i64], first: i64, count: i64| {
-        play("lemoine", &[Value::from(answer), Value::Int(first), Value::Int(count)])
+        play(
+            "lemoine",
+            &[Value::from(answer), Value::Int(first), Value::Int(count)],
+        )
     };
     let ran = check(&answer, first, 200).unwrap();
     assert_eq!(ran.value, Value::Int(200));
     assert!(ran.fuel < 2_000_000, "{}", ran.fuel);
     // One number that was skipped or faked spoils the stretch.
-    assert_eq!(told(check(&answer[1..], first, 200)), "one q is needed for every number");
+    assert_eq!(
+        told(check(&answer[1..], first, 200)),
+        "one q is needed for every number"
+    );
     let mut faked = answer.clone();
     faked[117] = 4;
     assert_eq!(told(check(&faked, first, 200)), "q is not a prime number");
-    faked[117] = (2..).find(|q| is_prime(*q) && !is_prime(first + 234 - 2 * q)).unwrap();
-    assert_eq!(told(check(&faked, first, 200)), "n - 2 * q is not a prime number");
+    faked[117] = (2..)
+        .find(|q| is_prime(*q) && !is_prime(first + 234 - 2 * q))
+        .unwrap();
+    assert_eq!(
+        told(check(&faked, first, 200)),
+        "n - 2 * q is not a prime number"
+    );
     assert!(told(check(&answer, first + 1, 200)).contains("begins with an odd number"));
 }
 
@@ -71,10 +91,19 @@ fn lemoine_is_not_fooled_by_numbers_that_look_prime() {
         run(&program, &args, Limits::new(1 << 20, 1 << 10)).is_ok()
     };
     // Products of primes that pass the test for the first bases: up to 7, 13, 17 and 23.
-    for liar in [3_215_031_751, 3_474_749_660_383, 341_550_071_728_321, 3_825_123_056_546_413_051] {
+    for liar in [
+        3_215_031_751,
+        3_474_749_660_383,
+        341_550_071_728_321,
+        3_825_123_056_546_413_051,
+    ] {
         assert!(!settles(3, liar + 6), "{liar}");
     }
-    for prime in [2_147_483_647, 2_305_843_009_213_693_951, 9_223_372_036_854_775_783] {
+    for prime in [
+        2_147_483_647,
+        2_305_843_009_213_693_951,
+        9_223_372_036_854_775_783,
+    ] {
         assert!(settles(3, prime + 6), "{prime}");
     }
     for n in 7..150 {
@@ -89,7 +118,11 @@ fn lemoine_is_not_fooled_by_numbers_that_look_prime() {
 fn the_colouring_is_right_and_uses_few_colours() {
     let colour = |n: i64, edges: &[(i64, i64)]| {
         let list: Vec<Value> = edges.iter().map(|(a, b)| vec![*a, *b].into()).collect();
-        let colours = numbers(&play("colouring", &[Value::Int(n), Value::List(list)]).unwrap().value);
+        let colours = numbers(
+            &play("colouring", &[Value::Int(n), Value::List(list)])
+                .unwrap()
+                .value,
+        );
         assert_eq!(colours.len() as i64, n);
         for (a, b) in edges {
             assert_ne!(colours[*a as usize], colours[*b as usize], "{a} {b}");
@@ -105,7 +138,9 @@ fn the_colouring_is_right_and_uses_few_colours() {
     petersen.extend((0..5).flat_map(|i| [(i, i + 5), (5 + i, 5 + (i + 2) % 5)]));
     assert_eq!(colour(10, &petersen), 3);
     // Two sides without edges inside: always two colours.
-    let sides: Vec<_> = (0..300).map(|n| ((mix(n) % 20) as i64, 20 + (mix(n + 999) % 20) as i64)).collect();
+    let sides: Vec<_> = (0..300)
+        .map(|n| ((mix(n) % 20) as i64, 20 + (mix(n + 999) % 20) as i64))
+        .collect();
     assert_eq!(colour(40, &sides), 2);
     assert_eq!(colour(3, &[]), 1);
 }
@@ -113,7 +148,13 @@ fn the_colouring_is_right_and_uses_few_colours() {
 #[test]
 fn quiet_finds_the_best_known_energies() {
     let energy = |signs: &[i64]| {
-        let shifted = |k: usize| signs.iter().zip(&signs[k..]).map(|(a, b)| a * b).sum::<i64>();
+        let shifted = |k: usize| {
+            signs
+                .iter()
+                .zip(&signs[k..])
+                .map(|(a, b)| a * b)
+                .sum::<i64>()
+        };
         (1..signs.len()).map(|k| shifted(k).pow(2)).sum::<i64>()
     };
     // Proven for these lengths: 5, 7, 11 and 13 have Barker sequences.
@@ -123,7 +164,11 @@ fn quiet_finds_the_best_known_energies() {
             panic!("two values");
         };
         let signs = numbers(signs);
-        assert_eq!((signs.len() as i64, energy(&signs)), (n, best), "length {n}");
+        assert_eq!(
+            (signs.len() as i64, energy(&signs)),
+            (n, best),
+            "length {n}"
+        );
         assert_eq!(least.as_int(), Some(best));
         assert!(signs.iter().all(|sign| sign.abs() == 1));
     }
@@ -172,7 +217,11 @@ fn the_network_checker_agrees_with_trying_every_input() {
         for at in 0..network.len() {
             let mut less = network.clone();
             less.remove(at);
-            assert_eq!(check(n, &less).is_ok(), n < 16 && sorts(n, &less), "{n} without {at}");
+            assert_eq!(
+                check(n, &less).is_ok(),
+                n < 16 && sorts(n, &less),
+                "{n} without {at}"
+            );
         }
     }
     let mut both = [0, 0];
@@ -181,7 +230,10 @@ fn the_network_checker_agrees_with_trying_every_input() {
         let length = 3 + mix(seed + 7_000) % 24;
         let pair = |i: u64| {
             let a = (mix(seed * 1_000 + i) % (n as u64 - 1)) as i64;
-            (a, a + 1 + (mix(seed * 3_000 + i) % (n - 1 - a) as u64) as i64)
+            (
+                a,
+                a + 1 + (mix(seed * 3_000 + i) % (n - 1 - a) as u64) as i64,
+            )
         };
         let network: Vec<_> = (0..length).map(pair).collect();
         let right = sorts(n, &network);

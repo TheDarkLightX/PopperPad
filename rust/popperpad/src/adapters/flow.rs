@@ -154,7 +154,7 @@ pub fn gather_from_pad(
     previous_bundle_refs: &[String],
 ) -> Result<Gathered> {
     let mut room = MAX_TOTAL_PAYLOAD_BYTES;
-    let mut take = |payload: Vec<u8>| {
+    let mut take = |payload: Vec<u8>| -> Result<Vec<u8>> {
         let left = room.checked_sub(payload.len() as u64);
         room = left.ok_or_else(|| Error::validation("bundle payloads exceed total byte limit"))?;
         Ok(payload)

@@ -61,6 +61,8 @@ pub type Memo = BTreeMap<(Ref, Ref), Option<u64>>;
 #[derive(Debug, Clone, Default)]
 pub struct Feed {
     pub lines: Vec<Arc<Entry>>,
+    /// The date of the last line that counts, whether or not it is about swaps.
+    pub at: u64,
     /// Nothing can follow any more, because the key broke its own chain.
     pub ended: bool,
     pub proof: Option<[Arc<Entry>; 2]>,
@@ -70,11 +72,37 @@ impl Feed {
     /// Nothing dated before the deadline can still turn up in this feed.
     #[must_use]
     pub fn past(&self, deadline: u64) -> bool {
-        self.ended || self.lines.last().is_some_and(|last| last.at >= deadline)
+        self.ended || self.at >= deadline
     }
 }
 
-/// The unbroken start of every feed. Order and repeats do not matter.
+/// The feeds of a store that takes lines in only when they follow the one before.
+///
+/// `lines` can leave out everything that is not about swaps ([`KINDS`]), in any order. `heads` has the date of the last
+/// line of every feed that never told two stories. Read those that did in full, with [`feeds`].
+#[must_use]
+pub fn checked(
+    lines: impl IntoIterator<Item = Arc<Entry>>,
+    heads: impl IntoIterator<Item = (Key, u64)>,
+) -> BTreeMap<Key, Feed> {
+    let feed = |at| Feed {
+        at,
+        ..Feed::default()
+    };
+    let mut out: BTreeMap<Key, Feed> = heads.into_iter().map(|(who, at)| (who, feed(at))).collect();
+    for line in lines {
+        if let Some(feed) = out.get_mut(&line.feed) {
+            feed.lines.push(line);
+        }
+    }
+    for feed in out.values_mut() {
+        feed.lines.sort_unstable_by_key(|line| line.seq);
+    }
+    out
+}
+
+/// The unbroken start of every feed, from all lines a reader has. Order and repeats do not matter, but a line that is
+/// left out ends its feed right there: nobody can tell what it said.
 #[must_use]
 pub fn feeds(lines: impl IntoIterator<Item = Arc<Entry>>) -> BTreeMap<Key, Feed> {
     let mut table: BTreeMap<Key, Vec<Arc<Entry>>> = BTreeMap::new();
@@ -111,6 +139,7 @@ fn unbroken(mut rows: Vec<Arc<Entry>>) -> Feed {
             out.ended = true;
             break;
         }
+        out.at = line.at;
         out.lines.push(line);
     }
     out
@@ -367,7 +396,10 @@ pub fn closed_both_ways(a: &Entry, b: &Entry) -> bool {
     }
 }
 
-/// Everything about swaps that a line can say and that something is computed from.
+/// The kinds of lines that something is computed from here.
+pub const KINDS: [&str; 6] = ["order", "deliver", "challenge", "give", "trust", "circle"];
+
+/// What one of them can say.
 enum Swap {
     Order(Box<Order>),
     Give(Give),
@@ -780,17 +812,27 @@ struct Later {
     spends: Vec<(Key, Ref)>,
 }
 
-/// Compute every balance from the lines. The order of the lines does not matter.
-///
-/// `games` are what `replay` made of games. Those that pay in [`CREDITS`] make promises of their hosts. `check` is
-/// asked at most [`MAX_TRIES`] times for each person and question, and never again for what `memo` holds.
+/// Compute every balance from all lines a reader has, in any order. See [`fold_feeds`].
 pub fn fold<'a>(
     lines: impl IntoIterator<Item = Arc<Entry>>,
     games: impl IntoIterator<Item = (&'a Terms, &'a Game)>,
     judge: &dyn Judge,
     memo: &mut Memo,
 ) -> Ledger {
-    let (feeds, mut book, mut later) = (feeds(lines), Ledger::default(), Later::default());
+    fold_feeds(feeds(lines), games, judge, memo)
+}
+
+/// Compute every balance from what counts of everybody's feeds: [`feeds`] or [`checked`].
+///
+/// `games` are what `replay` made of games. Those that pay in [`CREDITS`] make promises of their hosts. `check` is
+/// asked at most [`MAX_TRIES`] times for each person and question, and never again for what `memo` holds.
+pub fn fold_feeds<'a>(
+    feeds: BTreeMap<Key, Feed>,
+    games: impl IntoIterator<Item = (&'a Terms, &'a Game)>,
+    judge: &dyn Judge,
+    memo: &mut Memo,
+) -> Ledger {
+    let (mut book, mut later) = (Ledger::default(), Later::default());
     for (who, feed) in &feeds {
         book.read(*who, feed, &mut later);
     }
@@ -989,11 +1031,7 @@ impl Desk<'_> {
             deal.windows.insert(window, state);
         }
         // A question for a window that is over would already be in the owner's feed.
-        let now = self.feeds[&order.author]
-            .lines
-            .last()
-            .map_or(0, |last| last.at);
-        let over = keep.ended(order.due, now);
+        let over = keep.ended(order.due, self.feeds[&order.author].at);
         deal.silent = over - deal.asked.range(..over).count() as u64;
         if deal.paid() + deal.lost() < keep.times {
             deal.state = State::Running;
@@ -1401,9 +1439,9 @@ impl Ledger {
     pub fn quiet(&self, order: &Ref, now: u64) -> Option<u64> {
         let deal = self.deals.get(order)?;
         let keep = deal.order.keep.as_ref()?;
-        let last = self.feeds.get(&deal.order.author)?.lines.last()?;
+        let last = self.feeds.get(&deal.order.author)?.at;
         let (heard, over) = (
-            keep.ended(deal.order.due, last.at),
+            keep.ended(deal.order.due, last),
             keep.ended(deal.order.due, now),
         );
         (heard..over).find(|window| !deal.asked.contains_key(window))

@@ -6,7 +6,7 @@ use crate::node::{Node, Pace};
 use popperpad_commons::name::Key;
 use popperpad_commons::{object, Result};
 use popperpad_kernels::templates;
-use popperpad_net::Store;
+use popperpad_net::{open_home, Store};
 use std::path::Path;
 
 /// A round of an hour takes a minute and a half.
@@ -22,7 +22,9 @@ pub struct Pond {
 
 impl Pond {
     pub fn open(home: &Path) -> Result<Self> {
-        let pace = Pace::fast(SPEED);
+        // The last visit ran ahead of the real time, and nobody can write lines that are older than their last.
+        let latest = open_home(&home.join("host"))?.heads()?.iter().map(|head| head.at).max().unwrap_or(0);
+        let pace = Pace::fast(SPEED, latest + 1);
         let host = Node::start(&home.join("host"), pace.clone(), Some(([127, 0, 0, 1], 0).into()))?;
         let address = format!("http://{}", host.address().expect("the host was started as a relay"));
         let mut others = vec![host];
@@ -31,6 +33,9 @@ impl Pond {
         }
         let mine = Node::start(&home.join("mine"), pace, None)?;
         for node in others[1..].iter().chain([&mine]) {
+            for old in node.engine.store.peers()? {
+                node.engine.store.drop_peer(&old.address)?;      // the host gets another port each time
+            }
             node.engine.store.add_peer(&address, "hand", node.engine.now())?;
         }
         // The clock runs fast here, so quiet hours would come round every few minutes.

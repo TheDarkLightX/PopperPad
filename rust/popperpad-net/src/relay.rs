@@ -419,7 +419,7 @@ impl Asked {
             Some(query) => {
                 let digits = query.strip_prefix("from=")?;
                 let plain = digits.bytes().all(|byte| byte.is_ascii_digit());
-                digits.parse().ok().filter(|_| plain)
+                digits.parse().ok().filter(|from| plain && *from <= MAX_INT)
             }
         };
         let (what, name) = path.strip_prefix("/v1/")?.split_once('/').map_or_else(

@@ -2,6 +2,8 @@
 import { h } from "./dom.js";
 import { act, app, get, post, refresh, repaint, say } from "./app.js";
 import { icon, swan, who } from "./art.js";
+import { keepTime } from "./watch.js";
+import { answerFrom, formOf } from "./answers.js";
 import { button, link, quiet, ready, section, view, wave } from "./ui.js";
 import { lakeMap } from "./lakemap.js";
 import { recordLine, roundClock, single } from "./charts.js";
@@ -46,6 +48,7 @@ function whole(it, part) {
       "div",
       { class: "wide" },
       it.faults?.map(fault),
+      !["done", "stopped"].includes(it.state) && keepTime(it),
       it.waiting &&
         h(
           "p",
@@ -183,8 +186,9 @@ function sides(map, it) {
         h(
           "p",
           {},
-          `${many(map.tries ?? 0, "person", "people")} looked for a case that breaks it`,
-          map.counter ? "." : " and found none. However many white swans you count, one black swan settles it.",
+          map.tries
+            ? `${many(map.tries, "person", "people")} looked for a case that breaks it${map.counter ? "." : " and found none. However many white swans you count, one black swan settles it."}`
+            : "Nobody has looked yet. You could be the first.",
         ),
         map.proof && [h("p", {}, "Proof from ", who(map.proof.by), ": ", map.proof.text), picture(map.proof.picture)],
       ),
@@ -276,14 +280,14 @@ function search(it) {
       "p",
       {},
       it.joined
-        ? "It tries to find a better answer within your limits, and sends the best one in each round."
-        : "It searches within your limits, and sends in the best answer it finds before each round closes.",
+        ? "It tries to find a better answer within your limits, and seals its best one in each round."
+        : "It searches within your limits, and seals the best answer it finds before each round closes.",
     ),
     it.mine &&
       h(
         "p",
         {},
-        `Your best so far waits to be sent: ${num(it.mine.score)}${it.map?.label ? " " + it.map.label : ""}${it.mine.by_hand ? ", by hand" : ""}.`,
+        `Your best so far: ${num(it.mine.score)}${it.map?.label ? " " + it.map.label : ""}${it.mine.by_hand ? ", found by hand" : ""}. A better one replaces it until the round closes.`,
       ),
     app.home.helper.state === "off" &&
       h("p", { class: "muted" }, "Helping is off. Nothing runs until you turn it on at Home."),
@@ -381,41 +385,20 @@ function join(it) {
   );
 }
 
-/** Reads what a person would type: JSON, or plain numbers with spaces, commas and new lines. */
-export function readAnswer(text) {
-  const trimmed = text.trim();
-  if (!trimmed) throw new Error("Write an answer first.");
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    /* perhaps plain numbers */
-  }
-  const lines = trimmed.split(/\n+/).map((line) =>
-    line
-      .trim()
-      .replace(/^[[(]|[\])],?$/g, "")
-      .split(/[\s,;]+/)
-      .filter(Boolean)
-      .map(Number),
-  );
-  if (lines.flat().some((n) => !Number.isSafeInteger(n)))
-    throw new Error("We couldn't read that. Write whole numbers with commas between them.");
-  return lines.length === 1 ? lines[0] : lines;
-}
-
 const sending = (it) => {
   const last = it.steps?.at(-1);
-  return `Nobody can read it until it is opened, the host included. This computer seals it shortly before ${when(it.closes_at)}, and opens it ${last ? `between ${when(last.from)} and ${clock(last.to)}` : "after the round closes"}. PopperPad has to be running both times, or it won't count.`;
+  return `Sent in, it goes out sealed at once: nobody can read it before it is opened, the host included. Until ${when(it.closes_at)} a better one can replace it. This computer opens it ${last ? `between ${when(last.from)} and ${clock(last.to)}` : "after the round closes"}. PopperPad has to be running then, or it won't count.`;
 };
 
 function answer(it) {
   const f = form(it.ref),
     duel = it.play === "duel",
-    example = it.example_answer;
+    { hint, proof } = formOf(it.family),
+    proving = duel && proof && f.side === "proof";
   const run = (kind) => () => {
     let value;
     try {
-      value = readAnswer(f.text);
+      value = answerFrom(it.family, f.text, proving);
     } catch (error) {
       f.result = { ok: false, say: error.message };
       repaint();
@@ -435,6 +418,7 @@ function answer(it) {
     { class: "note" },
     h("h3", {}, duel ? "Settle it" : "Beat the record"),
     duel &&
+      proof &&
       h(
         "div",
         { class: "filter two", role: "group", "aria-label": "What you have" },
@@ -460,13 +444,7 @@ function answer(it) {
       "div",
       { class: "field" },
       h("label", { for: "answer" }, "Your answer"),
-      h(
-        "p",
-        { class: "hint", id: "answer-hint" },
-        duel && f.side === "proof"
-          ? "Paste the proof here. The rules say which kind this problem reads."
-          : "Numbers with commas between them. Rows go on lines of their own.",
-      ),
+      h("p", { class: "hint", id: "answer-hint" }, proving ? proof : hint),
       h("textarea", {
         id: "answer",
         class: "code",
@@ -485,18 +463,6 @@ function answer(it) {
       { class: "row" },
       button("Try it here", run("try"), { kind: "main", busy: "answer" }),
       open(it) && f.result?.ok && button("Send it in", run("enter"), { kind: "plain", busy: "answer" }),
-      example &&
-        button(
-          "Fill in an example",
-          () => {
-            f.text = JSON.stringify(example);
-            f.result = null;
-            repaint();
-            const box = document.getElementById("answer");
-            if (box) box.value = f.text;
-          },
-          { kind: "bare" },
-        ),
     ),
     result(f),
     h("p", { class: "muted" }, "Trying sends nothing. ", sending(it)),
@@ -652,7 +618,7 @@ function why(it) {
         "It doesn't depend on who you are, how fast you were, or how many others joined. Ten names earn what one name earns.",
       ),
     ];
-  } else if (pay && it.play === "relay") {
+  } else if (pay && (it.play === "relay" || (it.play === "field" && pay.pot > 0))) {
     const now = it.record ?? pay.start,
       aim = Math.max(now + 1, Math.min(f.aim ?? now + 1, pay.target)),
       sum = rise(pay, now, aim);
@@ -663,7 +629,7 @@ function why(it) {
             h(
               "p",
               {},
-              `The whole pot of ${num(pay.pot)} is for going from ${num(pay.start)} to ${num(pay.target)}${it.map?.label ? " " + it.map.label : ""}. Each round pays for the distance its best answer covered.`,
+              `The whole pot of ${num(pay.pot)} is for going from ${num(pay.start)} to ${num(pay.target)}${it.map?.label ? " " + it.map.label : ""}. Each round pays for the distance its best ${it.play === "field" ? "program" : "answer"} covered.`,
             ),
             slide("If you reach", aim, now + 1, pay.target, (n) => {
               f.aim = n;
@@ -677,7 +643,8 @@ function why(it) {
             h(
               "p",
               { class: "muted" },
-              `${num(sum.after)} is ${num(pay.pot)} × ${num(aim - pay.start)} ÷ ${num(pay.target - pay.start)}. ${num(sum.before)} was paid for reaching ${num(now)}.`,
+              `${num(sum.after)} is ${num(pay.pot)} × ${num(aim - pay.start)} ÷ ${num(pay.target - pay.start)}.`,
+              now > pay.start && ` ${num(sum.before)} was paid for reaching ${num(now)}.`,
             ),
             h(
               "p",
@@ -739,6 +706,7 @@ function board(it) {
     rows = (extra ?? it).board ?? [];
   if (!rows.length) return null;
   const scored = it.play === "field" || it.play === "relay",
+    earned = it.play !== "field" || it.pay?.pot > 0,
     name = it.play === "field" ? "Score" : scored ? "Best" : "Checked";
   return section(
     f.all ? "Everyone in it" : "People near you",
@@ -761,7 +729,7 @@ function board(it) {
           {},
           h("th", { scope: "col" }, "Who"),
           h("th", { scope: "col" }, name),
-          it.play !== "field" && h("th", { scope: "col" }, "Earned"),
+          earned && h("th", { scope: "col" }, "Earned"),
         ),
       ),
       h(
@@ -772,8 +740,8 @@ function board(it) {
             "tr",
             { class: row.who.me ? "me" : "", key: row.who.id },
             h("th", { scope: "row" }, who(row.who)),
-            h("td", {}, num(scored ? row.best : row.units)),
-            it.play !== "field" && h("td", {}, num(row.paid)),
+            h("td", {}, scored && row.best == null ? "none yet" : num(scored ? row.best : row.units)),
+            earned && h("td", {}, num(row.paid)),
           ),
         ),
       ),
@@ -831,7 +799,7 @@ const source = (it) =>
         {},
         `Watched by `,
         it.witnesses.map((person, i) => [i > 0 && ", ", who(person)]),
-        ". They confirm what arrived and when, so the host can't deny it.",
+        ". They note what arrived and when. An answer that was sealed and opened in time has to be counted: if the host leaves one out, every computer sees it.",
       ),
     h("p", { class: "muted" }, "The exact copy of these rules, for anyone who wants to replay the game."),
     h("p", {}, h("code", {}, it.source)),

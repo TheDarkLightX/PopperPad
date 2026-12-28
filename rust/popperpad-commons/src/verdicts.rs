@@ -5,6 +5,14 @@
 //! questions are asked in the best of all 5,040 orders: none needs fewer tests in the code or fewer questions on
 //! average.
 
+use crate::host::{host_move, Desk};
+use crate::name::{Key, Ref};
+use crate::page;
+use crate::pages::Settle;
+use crate::replay::{Game, Settlements};
+use crate::rounds::{Facts, Invited, World};
+use std::collections::BTreeMap;
+
 /// What is known about one answer, as this reader sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Known {
@@ -165,4 +173,39 @@ impl Outcome {
             Self::Waiting | Self::Unconfirmed | Self::NeedsBytes | Self::Owed
         )
     }
+}
+
+// --- without the host ----------------------------------------------------------------------------------------------
+
+/// What people are owed for rounds that the host has not settled, or settled wrongly, going by the lines alone.
+///
+/// This is what an honest host would write now. A host that falls silent or denies an answer does not take away what
+/// the lines show. While lines are still missing, or too few witnesses have written since the deadline, it says
+/// nothing about that round.
+#[must_use]
+pub fn on_record(facts: &Facts, game: &Game, world: &dyn World, now: u64) -> BTreeMap<Key, u64> {
+    let mut owed = BTreeMap::new();
+    for round in game.rounds.iter().filter(|round| round.settle.is_none()) {
+        // The same game, as if this were the only round that is open.
+        let mut alone = game.clone();
+        alone.rounds.retain(|other| other.settle.is_some() || other.n == round.n);
+        (alone.halted, alone.needs) = (false, Vec::new());
+        for (who, amount) in settled(facts, &alone, world, now).iter().flat_map(Settle::paid) {
+            *owed.entry(*who).or_insert(0) += amount;
+        }
+    }
+    owed
+}
+
+fn settled(facts: &Facts, game: &Game, world: &dyn World, now: u64) -> Option<Settle> {
+    let desk = Desk {
+        now,
+        // A settlement names nobody new, so it needs neither.
+        invited: &Invited::new(),
+        settlements: &Settlements::new(),
+        patience: 0,
+    };
+    let due = host_move(facts, game, &desk, world).filter(|due| due.kind == "settle")?;
+    let (name, raw) = (due.body.get("page")?.as_str()?, due.page?);
+    Settle::read(&page::read(&raw, &Ref::parse(name).ok()?).ok()?).ok()
 }

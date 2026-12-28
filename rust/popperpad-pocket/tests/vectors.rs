@@ -54,7 +54,7 @@ const PROGRAMS: [(&str, &str); 48] = [
     ("no item", "xs = [1, 2]\nreturn xs[2]"),
     ("no value", "if 0: x = 1\nreturn x"),
     ("endless", "while True: pass"),
-    ("too much memory", "xs = [0]\nwhile True: xs = xs + xs"),
+    ("too much memory", "return len([0] * 150000)"),
     ("garbage", "for i in range(100): xs = [i] * 1000\nreturn xs[5]"),
     ("large numbers", "return [9223372036854775807, -9223372036854775807 - 1, 9007199254740992]"),
     ("shared lists", "xs = [[0] * 2] * 2\nxs[0][1] = 5\nreturn xs"),
@@ -64,7 +64,11 @@ const PROGRAMS: [(&str, &str); 48] = [
 ];
 
 fn list(text: &str) -> Vec<Value> {
-    Value::try_from(&loads(text).unwrap()).unwrap().as_list().unwrap().to_vec()
+    Value::try_from(&loads(text).unwrap())
+        .unwrap()
+        .as_list()
+        .unwrap()
+        .to_vec()
 }
 
 /// Name, source and values for `main`.
@@ -78,9 +82,12 @@ fn cases() -> Vec<(String, String, Vec<Value>)> {
                  return fib(n - 1) + fib(n - 2)\n\ndef idle(a, b):\n    c = 1\n    d = 2\n";
     cases.push(("calls".into(), calls.into(), list("[12]")));
     for (name, args) in [
-        ("lemoine", "[[3, 2, 3, 5], 11, 4]"),
-        ("lemoine", "[[3, 2, 3, 6], 11, 4]"),
-        ("colouring", "[6, [[0, 1], [1, 2], [2, 3], [3, 4], [4, 0], [5, 0], [5, 1], [5, 2]]]"),
+        ("lemoine", "[[3, 3, 2, 2], 11, 4]"),
+        ("lemoine", "[[3, 3, 2, 4], 11, 4]"),
+        (
+            "colouring",
+            "[6, [[0, 1], [1, 2], [2, 3], [3, 4], [4, 0], [5, 0], [5, 1], [5, 2]]]",
+        ),
         ("quiet", "[13, 1, 5]"),
         ("network", "[4, [[0, 1], [2, 3], [0, 2], [1, 3], [1, 2]]]"),
         ("network", "[4, [[0, 1], [2, 3], [0, 2], [1, 3]]]"),
@@ -132,10 +139,20 @@ fn results_prices_and_stored_forms_are_as_published() {
                 Ok(ran) => {
                     assert_eq!(Some(&Json::from(&ran.value)), end.get("value"), "{name}");
                     assert_eq!(Some(&Json::from(ran.fuel)), end.get("fuel"), "{name}: fuel");
-                    assert_eq!(Some(&Json::from(ran.memory)), end.get("memory"), "{name}: memory");
+                    assert_eq!(
+                        Some(&Json::from(ran.memory)),
+                        end.get("memory"),
+                        "{name}: memory"
+                    );
                 }
-                Err(Stop::Fault { say, .. }) => assert_eq!(end.get("say").unwrap().as_str(), Some(&*say), "{name}"),
-                Err(stop) => assert_eq!(end.get("stop").unwrap().as_str(), Some(&*stop.to_string()), "{name}"),
+                Err(Stop::Fault { say, .. }) => {
+                    assert_eq!(end.get("say").unwrap().as_str(), Some(&*say), "{name}")
+                }
+                Err(stop) => assert_eq!(
+                    end.get("stop").unwrap().as_str(),
+                    Some(&*stop.to_string()),
+                    "{name}"
+                ),
             }
         }
     }
@@ -149,6 +166,9 @@ fn print_vectors() {
     let Json::Array(cases) = measured() else {
         unreachable!()
     };
-    let lines: Vec<String> = cases.iter().map(|case| dumps(case, Layout::Compact).unwrap()).collect();
+    let lines: Vec<String> = cases
+        .iter()
+        .map(|case| dumps(case, Layout::Compact).unwrap())
+        .collect();
     println!("[\n{}\n]", lines.join(",\n"));
 }

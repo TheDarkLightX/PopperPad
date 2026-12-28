@@ -17,6 +17,10 @@ impl LocalDesk {
         Ok(lines.iter().filter_map(|entry| key(entry.body.get("key")?).ok()).collect())
     }
 
+    pub(super) fn knows(&self, who: &Key) -> bool {
+        self.engine.store.known(Some("contact")).is_ok_and(|known| known.contains(who))
+    }
+
     /// People I vouched for and who vouched for me.
     pub(super) fn friends(&self) -> Result<Vec<Key>> {
         let me = self.engine.me();

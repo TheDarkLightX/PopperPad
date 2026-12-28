@@ -1,8 +1,8 @@
 //! What goes into a program and comes out of it.
 
 use crate::heap::MAX_LISTS;
-use popperpad_core::{Error, Json, Result};
 use num_traits::ToPrimitive;
+use popperpad_core::{Error, Json, Result};
 
 /// A whole number or a list.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -34,12 +34,16 @@ impl Value {
                 Some(number) => Ok(Self::Int(number)),
                 None => Err(Error::value("a number does not fit into 64 bits")),
             },
-            Json::Array(_) if depth == MAX_LISTS => Err(Error::value("too many lists inside each other")),
+            Json::Array(_) if depth == MAX_LISTS => {
+                Err(Error::value("too many lists inside each other"))
+            }
             Json::Array(items) => {
                 let items = items.iter().map(|item| Self::read(item, depth + 1));
                 items.collect::<Result<_>>().map(Self::List)
             }
-            _ => Err(Error::value("a program only takes whole numbers and lists of them")),
+            _ => Err(Error::value(
+                "a program only takes whole numbers and lists of them",
+            )),
         }
     }
 }

@@ -84,9 +84,9 @@ function plate(game) {
 
 function state(game) {
   if (game.play === "relay")
-    return game.record == null
-      ? "Nobody has set a record yet"
-      : `The record is ${num(game.record)}, the goal ${num(game.target)}`;
+    return game.progress?.done > 0
+      ? `The record is ${num(game.record)}, the goal ${num(game.target)}${game.measure ? " " + game.measure : ""}`
+      : `Nobody has moved the record yet. The goal is ${num(game.target)}${game.measure ? " " + game.measure : ""}`;
   if (game.play === "duel") return game.state === "done" ? "Settled" : "It stands so far";
   if (game.play === "field") return game.state === "done" ? "Finished" : "A new draw every round";
   return `${share(game.progress.done, game.progress.total)}% clear`;

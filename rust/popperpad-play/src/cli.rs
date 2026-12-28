@@ -190,8 +190,8 @@ pub fn commons(command: &Commons, out: Out<'_>) -> Result<()> {
                 "games" => engine.games().len(), "relays" => engine.store.peers()?.len(),
             })
         }),
-        Commons::Games(view) => view.desk(out, "/api/games"),
-        Commons::Join { view, game, patches } => view.show(out, |engine| {
+        Commons::Games(view) => view.games(out),
+        Commons::Join { view, game, patches } => view.act(out, |engine| {
             let id = Ref::parse(game)?;
             engine.join(&id, *patches)?;
             Ok(object! {"joined" => id, "patches" => *patches})
@@ -204,7 +204,7 @@ pub fn commons(command: &Commons, out: Out<'_>) -> Result<()> {
             let rows = templates::all().into_iter().map(|item| object! {"name" => item.name, "title" => item.title});
             Ok(object! {"templates" => rows.collect::<Vec<_>>()})
         }),
-        Commons::Host { view, what: Some(what) } => view.show(out, |engine| {
+        Commons::Host { view, what: Some(what) } => view.act(out, |engine| {
             let body = match templates::all().into_iter().find(|template| template.name == what) {
                 Some(template) => template.body(engine.now(), &[])?,
                 None => {
@@ -228,17 +228,17 @@ pub fn commons(command: &Commons, out: Out<'_>) -> Result<()> {
             Ok(())
         }
         Commons::Invite(view) => {
-            view.show(out, |engine| Ok(object! {"link" => invite::make(&engine.store, engine.now())?}))
+            view.act(out, |engine| Ok(object! {"link" => invite::make(&engine.store, engine.now())?}))
         }
-        Commons::Accept { view, link } => view.show(out, |engine| {
+        Commons::Accept { view, link } => view.act(out, |engine| {
             let desk = LocalDesk::new(engine.clone(), false);
             desk.post("/api/people/accept", &object! {"link" => link.as_str()}).map_err(plain)
         }),
-        Commons::Connect { view, address } => view.show(out, |engine| {
+        Commons::Connect { view, address } => view.act(out, |engine| {
             engine.store.add_peer(address, "hand", engine.now())?;
             Ok(object! {"relay" => address.as_str()})
         }),
-        Commons::Sync(view) => view.show(out, |engine| {
+        Commons::Sync(view) => view.act(out, |engine| {
             let report = popperpad_net::sync::Sync::new(engine.store.clone()).once(engine.now())?;
             engine.tick()?;
             Ok(object! {"answered" => report.answered, "lines" => report.added, "files" => report.blobs})
@@ -247,7 +247,7 @@ pub fn commons(command: &Commons, out: Out<'_>) -> Result<()> {
             let lines = file::export_file(&engine.store, file)?;
             Ok(object! {"lines" => lines, "file" => file.display().to_string()})
         }),
-        Commons::Import { view, file } => view.show(out, |engine| {
+        Commons::Import { view, file } => view.act(out, |engine| {
             let taken = file::import_file(&engine.store, file, engine.now())?;
             engine.tick()?;
             Ok(object! {"lines" => taken.lines, "files" => taken.blobs, "refused" => taken.refused})
@@ -317,13 +317,36 @@ impl View1 {
         Ok(engine)
     }
 
+    /// The same for commands that change something, which only one program at a time may do.
+    fn act(&self, out: Out<'_>, make: impl FnOnce(&Arc<Engine>) -> Result<Json>) -> Result<()> {
+        let engine = self.engine()?;
+        if !engine.acts() {
+            return Err(Error::value("PopperPad is open with this folder. Do it on its page, or close it first"));
+        }
+        show(out, &make(&engine)?, self.json)
+    }
+
     fn show(&self, out: Out<'_>, make: impl FnOnce(&Arc<Engine>) -> Result<Json>) -> Result<()> {
         show(out, &make(&self.engine()?)?, self.json)
     }
 
-    fn desk(&self, out: Out<'_>, path: &str) -> Result<()> {
-        let desk = LocalDesk::new(self.engine()?, false);
-        show(out, &desk.get(path, &[]).map_err(plain)?, self.json)
+    fn games(&self, out: Out<'_>) -> Result<()> {
+        let list = LocalDesk::new(self.engine()?, false).get("/api/games", &[]).map_err(plain)?;
+        if self.json {
+            return show(out, &list, true);
+        }
+        let games = list.get("games").and_then(Json::as_array).unwrap_or_default();
+        if games.is_empty() {
+            return line(out, "No problems yet. Connect to a relay, accept an invitation, or post one yourself.");
+        }
+        for game in games {
+            let text = |name: &str| game.get(name).map_or_else(String::new, scalar);
+            let host = game.get("host").and_then(|host| host.get("name")).map_or_else(String::new, scalar);
+            let mine = if game.get("joined") == Some(&Json::Bool(true)) { ", joined" } else { "" };
+            line(out, &format!("{}\n  {}, {}{mine}. From {host}. {}.", text("title"), text("play"), text("state"), text("pay_text")))?;
+            line(out, &format!("  {}", text("ref")))?;
+        }
+        Ok(())
     }
 }
 
@@ -374,7 +397,7 @@ fn scalar(value: &Json) -> String {
     match value {
         Json::Null => "none".into(),
         Json::Bool(yes) => if *yes { "yes" } else { "no" }.into(),
-        Json::Int(_) => value.as_u64().map_or_else(|| "a number".into(), grouped),
+        Json::Int(number) => value.as_u64().map_or_else(|| number.to_string(), grouped),
         Json::Str(words) => words.chars().map(|c| if c.is_control() { ' ' } else { c }).collect(),
         Json::Array(_) | Json::Object(_) => "none".into(),
         Json::Float(number) => number.to_string(),

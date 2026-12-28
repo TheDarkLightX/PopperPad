@@ -2,6 +2,7 @@
 
 mod common;
 
+use common::dice::Dice;
 use common::games::*;
 use common::world::{Setup, World};
 use popperpad_commons::entry::{self, follows, told_two_stories, Draft};
@@ -717,19 +718,6 @@ fn a_sealed_game_ends_when_no_witness_is_left() {
 
 // --- the order in which a reader learns things ---------------------------------------------------------------------
 
-/// A small generator of our own, so that the crate needs none.
-struct Dice(u64);
-
-impl Dice {
-    fn below(&mut self, n: usize) -> usize {
-        self.0 = self
-            .0
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        ((self.0 >> 33) % n as u64) as usize
-    }
-}
-
 #[test]
 fn reading_in_any_order_gives_the_same_answer() {
     let mut world = World::new();
@@ -761,7 +749,7 @@ fn reading_in_any_order_gives_the_same_answer() {
     );
     let mut lines: Vec<_> = world.lines().collect();
     for i in 0..20 {
-        let mut dice = Dice(i);
+        let mut dice = Dice::new(i);
         for at in (1..lines.len()).rev() {
             lines.swap(at, dice.below(at + 1));
         }

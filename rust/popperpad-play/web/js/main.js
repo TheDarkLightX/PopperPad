@@ -24,7 +24,7 @@ const PLACES = [
 
 /** Every page: its place in the menu, its name for the window title, what draws it, and what it shows from the server. */
 const PAGES = {
-  home: { place: "home", name: "Home", draw: home, uses: [] },
+  home: { place: "home", name: "Home", draw: home, uses: ["/api/games"] },
   start: { place: "home", name: "Before your computer helps", draw: first, uses: [] },
   problems: {
     place: "problems",
@@ -188,7 +188,7 @@ function frame(content, { bare = false } = {}) {
           "p",
           {},
           h("strong", {}, "This is a practice pond."),
-          " The birds here are programs on this computer, not people. The work is real, the promises are not.",
+          " The birds here are programs on this computer, not people. The work is real, the promises are not. The clock runs faster than yours.",
         ),
       ),
     h("main", { id: "main", key: `${location.hash}|${app.first}` }, content),

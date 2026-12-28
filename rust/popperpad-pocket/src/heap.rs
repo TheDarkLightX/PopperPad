@@ -55,6 +55,16 @@ pub struct Meter {
 }
 
 impl Meter {
+    /// All there is, and nothing was paid ahead.
+    pub fn of(fuel: u64) -> Self {
+        Self {
+            left: fuel,
+            reserve: 0,
+            ahead: 0,
+            careful: false,
+        }
+    }
+
     pub fn pay(&mut self, price: u64) -> Done<()> {
         let all = self.left + self.reserve;
         if price <= self.left {
@@ -340,7 +350,9 @@ impl Heap {
         let items = &self.lists[self.items(list, what)?];
         meter.pay(items.len() as u64)?;
         if let Cell::Int(number) = value {
-            return Ok(items.iter().position(|item| matches!(item, Cell::Int(n) if *n == number)));
+            return Ok(items
+                .iter()
+                .position(|item| matches!(item, Cell::Int(n) if *n == number)));
         }
         for (at, item) in items.iter().enumerate() {
             if self.same(*item, value, meter, 0)? {
@@ -357,30 +369,47 @@ impl Heap {
             (Cell::Int(a), Cell::Int(b)) => b.cmp(&a),
             _ => self.order(b, a, meter, 0)?,
         };
-        Ok(if if least { order.is_lt() } else { order.is_gt() } { b } else { a })
+        Ok(if if least { order.is_lt() } else { order.is_gt() } {
+            b
+        } else {
+            a
+        })
     }
 
     // --- arithmetic ---
 
     pub fn math(&mut self, by: Math, a: Cell, b: Cell, meter: &mut Meter) -> Done<Cell> {
         let (list, times) = match (by, a, b) {
-            (_, Cell::Int(a), Cell::Int(b)) => return whole(by, a, b).map(Cell::Int).map_err(|say| Halt::Fault(say.into())),
-            (Math::Add, Cell::List(a), Cell::List(b)) => return self.join(a as usize, b as usize, meter),
-            (Math::Mul, Cell::List(list), Cell::Int(times)) | (Math::Mul, Cell::Int(times), Cell::List(list)) => {
+            (_, Cell::Int(a), Cell::Int(b)) => {
+                return whole(by, a, b)
+                    .map(Cell::Int)
+                    .map_err(|say| Halt::Fault(say.into()))
+            }
+            (Math::Add, Cell::List(a), Cell::List(b)) => {
+                return self.join(a as usize, b as usize, meter)
+            }
+            (Math::Mul, Cell::List(list), Cell::Int(times))
+            | (Math::Mul, Cell::Int(times), Cell::List(list)) => {
                 (list as usize, u64::try_from(times).unwrap_or(0))
             }
-            (Math::Add, ..) => return fault("+ joins two numbers or two lists: write xs + [x] to add an item"),
+            (Math::Add, ..) => {
+                return fault("+ joins two numbers or two lists: write xs + [x] to add an item")
+            }
             _ => return fault(format!("{} needs numbers, and this is a list", by.sign())),
         };
         let length = (self.lists[list].len() as u64).saturating_mul(times);
         meter.pay(length.saturating_add(price::LIST.into()))?;
-        self.make(length, |heap| heap.lists[list].repeat(usize::try_from(times).unwrap_or(0)))
+        self.make(length, |heap| {
+            heap.lists[list].repeat(usize::try_from(times).unwrap_or(0))
+        })
     }
 
     fn join(&mut self, a: usize, b: usize, meter: &mut Meter) -> Done<Cell> {
         let length = (self.lists[a].len() + self.lists[b].len()) as u64;
         meter.pay(length + u64::from(price::LIST))?;
-        self.make(length, |heap| [&heap.lists[a][..], &heap.lists[b][..]].concat())
+        self.make(length, |heap| {
+            [&heap.lists[a][..], &heap.lists[b][..]].concat()
+        })
     }
 
     /// `a += b`: a list grows in place, as in Python.
@@ -416,7 +445,11 @@ impl Heap {
         let Cell::Int(index) = index else {
             return fault("the place in a list is a number, and this is a list");
         };
-        let at = if index < 0 { index + length as i64 } else { index };
+        let at = if index < 0 {
+            index + length as i64
+        } else {
+            index
+        };
         match usize::try_from(at) {
             Ok(at) if at < length => Ok((list as usize, at)),
             _ => fault(format!("there is no item {index} in a list of {length}")),
@@ -444,11 +477,16 @@ impl Heap {
     /// Takes a list of exactly `count` items apart.
     pub fn apart(&self, list: Cell, count: usize) -> Done<&[Cell]> {
         let Cell::List(at) = list else {
-            return fault(format!("{count} names need a list of {count}, and this is a number"));
+            return fault(format!(
+                "{count} names need a list of {count}, and this is a number"
+            ));
         };
         let items = &self.lists[at as usize];
         if items.len() != count {
-            return fault(format!("{count} names need a list of {count}, and this one has {}", items.len()));
+            return fault(format!(
+                "{count} names need a list of {count}, and this one has {}",
+                items.len()
+            ));
         }
         Ok(items)
     }
@@ -465,7 +503,9 @@ impl Heap {
             *given = match part {
                 Cell::Empty => None,
                 Cell::Int(number) => Some(number),
-                Cell::List(_) => return fault("the places in xs[from:to:step] are numbers, and this is a list"),
+                Cell::List(_) => {
+                    return fault("the places in xs[from:to:step] are numbers, and this is a list")
+                }
             };
         }
         let step = given[2].unwrap_or(1);
@@ -473,7 +513,11 @@ impl Heap {
             return fault("the step of xs[from:to:step] cannot be 0");
         }
         // Going up, places run from 0 to the length. Going down, from -1 to the last.
-        let (low, high) = if step > 0 { (0, length) } else { (-1, length - 1) };
+        let (low, high) = if step > 0 {
+            (0, length)
+        } else {
+            (-1, length - 1)
+        };
         let place = |given: Option<i64>, missing: i64| match given {
             Some(at) if at < 0 => at.saturating_add(length).max(low),
             Some(at) => at.min(high),
@@ -492,7 +536,9 @@ impl Heap {
                 // `count` is 0 when `to` is not above `from`.
                 return items[from as usize..from as usize + count as usize].to_vec();
             }
-            (0..count as i64).map(|n| items[(from + n * step) as usize]).collect()
+            (0..count as i64)
+                .map(|n| items[(from + n * step) as usize])
+                .collect()
         })
     }
 
@@ -532,7 +578,7 @@ impl Heap {
         let mut items = items.clone();
         items.sort_by(|a, b| {
             // The weighing paid for this and found no list too deep.
-            let mut paid = Meter { left: u64::MAX, reserve: 0, ahead: 0, careful: false };
+            let mut paid = Meter::of(u64::MAX);
             self.order(*a, *b, &mut paid, 0).unwrap_or(Ordering::Equal)
         });
         items
@@ -552,17 +598,28 @@ impl Heap {
             B::Range => return self.range(given, meter),
             B::Zip => return self.zip(given, meter),
             B::Min | B::Max if given.len() > 1 => {
-                return given[1..].iter().try_fold(first, |best, next| self.best(which == B::Min, best, *next, meter))
+                return given[1..].iter().try_fold(first, |best, next| {
+                    self.best(which == B::Min, best, *next, meter)
+                })
             }
-            B::Abs | B::BitLength | B::Divmod | B::Gcd | B::Int | B::Isqrt | B::Mix | B::Mulmod | B::Popcount | B::Pow => {
-                return self.number(which, given, meter)
-            }
+            B::Abs
+            | B::BitLength
+            | B::Divmod
+            | B::Gcd
+            | B::Int
+            | B::Isqrt
+            | B::Mix
+            | B::Mulmod
+            | B::Popcount
+            | B::Pow => return self.number(which, given, meter),
             _ => {}
         }
         let list = self.items(first, name)?;
         let length = self.lists[list].len();
         match which {
-            B::All | B::Any | B::Max | B::Min | B::Reverse | B::Sum | B::Reversed | B::List => meter.pay(length as u64)?,
+            B::All | B::Any | B::Max | B::Min | B::Reverse | B::Sum | B::Reversed | B::List => {
+                meter.pay(length as u64)?
+            }
             _ => {}
         }
         let items = &self.lists[list];
@@ -575,7 +632,9 @@ impl Heap {
                     return fault(format!("{name} of an empty list"));
                 };
                 let mut rest = rest.iter();
-                return rest.try_fold(*first, |best, next| self.best(which == B::Min, best, *next, meter));
+                return rest.try_fold(*first, |best, next| {
+                    self.best(which == B::Min, best, *next, meter)
+                });
             }
             B::Index => {
                 return match self.find(first, given[1], name, meter)? {
@@ -592,7 +651,11 @@ impl Heap {
                 return Ok(Cell::Int(count));
             }
             B::List => return self.make(length as u64, |heap| heap.lists[list].clone()),
-            B::Reversed => return self.make(length as u64, |heap| heap.lists[list].iter().rev().copied().collect()),
+            B::Reversed => {
+                return self.make(length as u64, |heap| {
+                    heap.lists[list].iter().rev().copied().collect()
+                })
+            }
             B::Sorted => {
                 self.pay_sort(list, meter)?;
                 return self.make(length as u64, |heap| heap.sorted(list));
@@ -600,7 +663,9 @@ impl Heap {
             B::Set => return self.set(list, meter),
             B::Enumerate => {
                 let numbers = |n| Cell::Int(n as i64);
-                return self.pairs(length, 2, meter, |heap, n| vec![numbers(n), heap.lists[list][n]]);
+                return self.pairs(length, 2, meter, |heap, n| {
+                    vec![numbers(n), heap.lists[list][n]]
+                });
             }
             B::Pop => return self.pop(list, given.get(1).copied(), meter),
             B::Sort => {
@@ -624,7 +689,10 @@ impl Heap {
         let mut numbers = [0; 3];
         for (cell, number) in given.iter().zip(&mut numbers) {
             let Cell::Int(value) = cell else {
-                return fault(format!("{} needs numbers, and this is a list", which.name()));
+                return fault(format!(
+                    "{} needs numbers, and this is a list",
+                    which.name()
+                ));
             };
             *number = *value;
         }
@@ -638,14 +706,20 @@ impl Heap {
             B::Isqrt if a < 0 => return fault("isqrt needs a number from 0 up"),
             B::Isqrt => a.isqrt(),
             B::Mix => mix(a),
-            B::Gcd => i64::try_from(gcd(a.unsigned_abs(), b.unsigned_abs())).or_else(|_| fault(TOO_LARGE))?,
+            B::Gcd => i64::try_from(gcd(a.unsigned_abs(), b.unsigned_abs()))
+                .or_else(|_| fault(TOO_LARGE))?,
             B::Divmod => {
                 let halt = |say: &'static str| Halt::Fault(say.into());
                 let quotient = whole(Math::Div, a, b).map_err(halt)?;
                 let rest = whole(Math::Mod, a, b).map_err(halt)?;
                 return self.make(2, |_| vec![Cell::Int(quotient), Cell::Int(rest)]);
             }
-            _ if m <= 0 => return fault(format!("{} divides by its last value, which has to be above 0", which.name())),
+            _ if m <= 0 => {
+                return fault(format!(
+                    "{} divides by its last value, which has to be above 0",
+                    which.name()
+                ))
+            }
             B::Mulmod => mulmod(a, b, m),
             _ if b < 0 => return fault("a power needs an exponent from 0 up"),
             _ => {
@@ -686,8 +760,14 @@ impl Heap {
     fn zip(&mut self, given: &[Cell], meter: &mut Meter) -> Done<Cell> {
         let lists = given.iter().map(|cell| self.items(*cell, "zip"));
         let lists = lists.collect::<Done<Vec<_>>>()?;
-        let count = lists.iter().map(|list| self.lists[*list].len()).min().unwrap_or(0);
-        self.pairs(count, lists.len(), meter, |heap, n| lists.iter().map(|list| heap.lists[*list][n]).collect())
+        let count = lists
+            .iter()
+            .map(|list| self.lists[*list].len())
+            .min()
+            .unwrap_or(0);
+        self.pairs(count, lists.len(), meter, |heap, n| {
+            lists.iter().map(|list| heap.lists[*list][n]).collect()
+        })
     }
 
     /// The sorted list without repeats.
@@ -698,7 +778,7 @@ impl Heap {
             let mut items = heap.sorted(list);
             items.dedup_by(|a, b| {
                 // The sort paid for a comparison of neighbours.
-                let mut paid = Meter { left: u64::MAX, reserve: 0, ahead: 0, careful: false };
+                let mut paid = Meter::of(u64::MAX);
                 heap.same(*a, *b, &mut paid, 0).unwrap_or(false)
             });
             items
@@ -707,7 +787,9 @@ impl Heap {
 
     fn pop(&mut self, list: usize, index: Option<Cell>, meter: &mut Meter) -> Done<Cell> {
         let Some(index) = index else {
-            return self.lists[list].pop().map_or_else(|| fault("pop from an empty list"), Ok);
+            return self.lists[list]
+                .pop()
+                .map_or_else(|| fault("pop from an empty list"), Ok);
         };
         let (_, at) = self.place_of(Cell::List(list as u32), index)?;
         let items = &mut self.lists[list];
@@ -720,7 +802,11 @@ impl Heap {
             return fault("the place in a list is a number, and this is a list");
         };
         let length = self.lists[list].len();
-        let at = if index < 0 { index.saturating_add(length as i64).max(0) } else { index };
+        let at = if index < 0 {
+            index.saturating_add(length as i64).max(0)
+        } else {
+            index
+        };
         let at = usize::try_from(at).unwrap_or(length).min(length);
         meter.pay((length - at) as u64 / price::MOVED)?;
         self.take(1)?;

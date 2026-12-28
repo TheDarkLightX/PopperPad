@@ -132,6 +132,46 @@ pub fn all() -> Vec<Template> {
             pay: Pay::Dealt { count: 200, rate: 1, budget: 40 },
             club: false,
         },
+        vans(false),
+        Template {
+            name: "law-677",
+            title: "A finite table where law 677 holds and law 255 fails",
+            about: "Take one operation ◇ on a finite set. If x = y ◇ (x ◇ ((y ◇ x) ◇ y)) always holds, must x = ((x ◇ x) ◇ x) ◇ x \
+                    hold too? The Equational Theories Project settled 22 million questions like this one. This one is one \
+                    of two it left open for finite sets (December 2025), and its authors guess that such a table exists. \
+                    A table that shows it would settle it. Nobody can win this by proving the opposite here: that needs a \
+                    proof assistant.",
+            play: Play::Duel,
+            family: "magma",
+            params: object! {"if" => "x = y ◇ (x ◇ ((y ◇ x) ◇ y))", "then" => "x = ((x ◇ x) ◇ x) ◇ x"},
+            pay: Pay::Sealed { pot: 1_000, target: 1 },
+            club: false,
+        },
+        Template {
+            name: "matmul-22",
+            title: "Three by three matrices with 22 multiplications",
+            about: "The best known way to multiply two 3 by 3 matrices needs 23 multiplications (Julian Laderman, 1976). \
+                    Nobody knows whether 22 are enough: the best proof says at least 19. A way with 22 over the integers \
+                    would be news, and the search here is a random walk that people have tried for years. Expect nothing, \
+                    and know that an answer would be checked in a millisecond.",
+            play: Play::Duel,
+            family: "matmul",
+            params: object! {"rows" => 3_u64, "inner" => 3_u64, "columns" => 3_u64, "ring" => "integers", "beat" => 23_u64},
+            pay: Pay::Sealed { pot: 1_000, target: 1 },
+            club: false,
+        },
+        Template {
+            name: "code-18-6-5",
+            title: "A 70th word for a code of length 18",
+            about: "Words of 18 bits with 5 ones each, any two differing in at least 6 places. Andries Brouwer's table gives \
+                    69 words as the best known and 72 as the most possible. A code with 70 would close part of that gap and \
+                    go into the table.",
+            play: Play::Relay,
+            family: "constant-weight-code",
+            params: object! {"length" => 18_u64, "distance" => 6_u64, "weight" => 5_u64, "beat" => 69_u64},
+            pay: Pay::Sealed { pot: 1_000, target: 3 },
+            club: false,
+        },
         Template {
             name: "fewer-tests",
             title: "Twenty settings, three positions, fewer tests",
@@ -178,6 +218,7 @@ pub fn club_night() -> Vec<Template> {
             pay: Pay::Sealed { pot: 500, target: 5 },
             club: true,
         },
+        vans(true),
         Template {
             name: "club-ruler",
             title: "No ruler with 9 marks is shorter than 45",
@@ -190,6 +231,31 @@ pub fn club_night() -> Vec<Template> {
             club: true,
         },
     ]
+}
+
+/// Programs that pack parcels into vans, all with the same steps, on parcels drawn after the lock.
+fn vans(club: bool) -> Template {
+    use crate::pocket::{program, CHECK, MAKE, ONE_EACH};
+    let params = object! {
+        "make" => program(MAKE).unwrap_or(Json::Null), "check" => program(CHECK).unwrap_or(Json::Null),
+        // Vans hold 100. A program gets 200,000 steps for each list of 20 parcels, about a fifth of a millisecond.
+        "args" => vec![100_u64], "cases" => 16_u64, "fuel" => 200_000_u64, "work" => 50_000_u64, "memory" => 20_000_u64,
+        "starter" => ONE_EACH,
+    };
+    Template {
+        name: if club { "club-vans" } else { "vans" },
+        title: "Pack the vans",
+        about: "Twenty parcels at a time, and vans that hold 100. Your program says which van each parcel goes into. Fuller \
+                vans mean fewer trips. Every program gets the same steps and the same parcels, drawn after all programs \
+                are sealed, so the best idea wins and not the biggest computer. This is a contest of ideas, not a \
+                problem anybody needs solved.",
+        play: Play::Field,
+        family: "pocket",
+        params,
+        // 1,000 points for a case with every van full.
+        pay: Pay::Sealed { pot: if club { 0 } else { 100 }, target: 16_000 },
+        club,
+    }
 }
 
 /// Strength, settings, positions and the most tests: always at least one test less than the file that NIST offers. The

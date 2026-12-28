@@ -495,7 +495,7 @@ pub fn load_bundle_dir(folder: &Path) -> Result<LoadedBundle> {
     let raw = read_bundle_file(&root, "manifest.json", MAX_MANIFEST_BYTES)?;
     let manifest = Manifest::from_json(&decode_manifest(&raw)?)?;
     let mut room = MAX_TOTAL_PAYLOAD_BYTES;
-    let mut load = |folder: &str, refs: &[String], suffix: &str| {
+    let mut load = |folder: &str, refs: &[String], suffix: &str| -> Result<Payloads> {
         let mut payloads = Payloads::new();
         for reference in refs {
             let name = payload_path(folder, reference, suffix);

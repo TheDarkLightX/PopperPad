@@ -272,3 +272,107 @@ impl Resolver for Checked {
         Ok(good)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rcgen::{generate_simple_self_signed, CertifiedKey};
+    use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+    use rustls::{ServerConfig, ServerConnection, StreamOwned};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use ureq::tls::{Certificate, RootCerts};
+
+    #[test]
+    fn files_travel_with_their_length() {
+        let mut body = Vec::new();
+        for data in [&b"one"[..], b"", b"three"] {
+            add_frame(&mut body, data);
+        }
+        assert_eq!(frames(&body), Ok(vec![&b"one"[..], b"", b"three"]));
+        assert_eq!(frames(b""), Ok(vec![]));
+        for cut in 1..body.len() {
+            // Between two files a shorter body is a whole one with less in it.
+            assert_eq!(
+                frames(&body[..cut]).is_ok(),
+                [7, 11].contains(&cut),
+                "{cut}"
+            );
+        }
+        frames(&[0xff; 8]).expect_err("four gigabytes in four bytes");
+        frames(&[0; 4 * (MAX_FILES + 1)]).expect_err("too many");
+    }
+
+    /// Answers one question over TLS with "hello", under a certificate that nobody vouches for.
+    fn secure_server() -> (u16, Certificate<'static>) {
+        let names = vec!["localhost".to_owned()];
+        let CertifiedKey { cert, signing_key } =
+            generate_simple_self_signed(names).expect("a certificate");
+        let root = Certificate::from_der(cert.der()).to_owned();
+        let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(signing_key.serialize_der()));
+        #[expect(deprecated, reason = "as above")]
+        let provider = Arc::new(ring::default_provider());
+        let config = ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("versions")
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.der().clone()], key)
+            .expect("a matching key");
+        let config = Arc::new(config);
+        let listener = TcpListener::bind(("localhost", 0)).expect("a port");
+        let port = listener.local_addr().expect("a port").port();
+        std::thread::spawn(move || {
+            for socket in listener.incoming().flatten() {
+                let guest = ServerConnection::new(config.clone()).expect("a connection");
+                let mut stream = StreamOwned::new(guest, socket);
+                // A guest that does not trust us leaves here.
+                if stream.read(&mut [0; 4_096]).is_ok() {
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello");
+                }
+            }
+        });
+        (port, root)
+    }
+
+    #[test]
+    fn a_secure_relay_has_to_show_who_it_is() {
+        let (port, root) = secure_server();
+        let address: Address = format!("https://localhost:{port}")
+            .parse()
+            .expect("an address");
+        let until = Instant::now() + Duration::from_secs(20);
+        let link = Link::new(&address, true, until);
+        let error = link
+            .get("/v1/hello", 99)
+            .expect_err("nobody vouches for it");
+        assert!(
+            matches!(&error, Trouble::Away(why) if why.contains("certificate")),
+            "{error:?}"
+        );
+
+        #[expect(deprecated, reason = "as above")]
+        let provider = Arc::new(ring::default_provider());
+        let tls = TlsConfig::builder()
+            .unversioned_rustls_crypto_provider(provider)
+            .root_certs(RootCerts::new_with_certs(&[root]));
+        let config = Agent::config_builder()
+            .proxy(None)
+            .tls_config(tls.build())
+            .build();
+        let link = Link::with(config, &address, true, until);
+        assert_eq!(link.get("/v1/hello", 99), Ok((200, b"hello".to_vec())));
+    }
+
+    #[test]
+    fn a_hint_never_leads_into_a_private_network() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a port");
+        let port = listener.local_addr().expect("a port").port();
+        listener.set_nonblocking(true).expect("a socket");
+        for host in ["127.0.0.1", "localhost"] {
+            let address = format!("http://{host}:{port}").parse().expect("an address");
+            let link = Link::new(&address, false, Instant::now() + Duration::from_secs(5));
+            assert!(matches!(link.get("/v1/hello", 9), Err(Trouble::Away(_))));
+        }
+        assert!(listener.accept().is_err(), "nobody even knocked");
+    }
+}

@@ -38,7 +38,10 @@ fn news_reaches_every_page_until_the_app_stops() {
     let start = Instant::now();
     site.app.stop();
     for page in &mut pages {
-        assert_eq!(page.next(), None);
+        let last = std::iter::from_fn(|| page.line())
+            .filter(|line| !line.is_empty())
+            .last();
+        assert_eq!(last.as_deref(), Some("0"), "ended, not cut off");
     }
     assert!(start.elapsed() < millis(3_000), "{:?}", start.elapsed());
 }
@@ -71,7 +74,8 @@ fn a_quiet_stream_shows_that_it_is_alive() {
     for _ in 0..3 {
         assert_eq!(page.next().as_deref(), Some(": still here"));
     }
-    assert!(start.elapsed() >= millis(300), "{:?}", start.elapsed());
+    let spent = start.elapsed();
+    assert!(spent >= millis(300) && spent < millis(5_000), "{spent:?}");
 }
 
 #[test]

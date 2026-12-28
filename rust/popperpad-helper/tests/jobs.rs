@@ -293,7 +293,8 @@ fn a_job_cannot_take_more_memory_than_it_may() {
 }
 
 #[test]
-fn endless_recursion_ends_the_job_and_nothing_else() {
+fn a_job_that_runs_out_of_memory_says_so_however_it_was_used() {
+    assert_eq!(end("test-nibble"), End::Memory);
     assert_eq!(end("test-deep"), End::Memory);
 }
 

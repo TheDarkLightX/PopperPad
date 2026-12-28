@@ -14,16 +14,13 @@ use popperpad_commons::value::bad;
 use popperpad_commons::{object, Entry, Json, Result};
 use popperpad_kernels::{read_answer, MAX_ANSWER};
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Answers checked in one turn, so that a flood of them cannot stop everything else.
 const CHECKS: usize = 16;
 /// Why the lines and files of somebody I swap with are kept. It gives them no say over what this computer does.
 const PARTNER: &str = "player";
-/// Kinds of lines that swaps are computed from.
-const KINDS: [&str; 7] = ["order", "deliver", "challenge", "give", "trust", "circle", "settle"];
-
 /// A search somebody asked for: (due, order, family, settings, shard).
 pub type Choice = (u64, Ref, String, Json, Option<u64>);
 
@@ -36,6 +33,10 @@ pub struct Books {
     lacking: BTreeSet<Ref>,
     /// Answers of strangers that are being fetched.
     wanted: BTreeSet<Ref>,
+    /// Everybody with a part in a request.
+    people: BTreeSet<Key>,
+    /// Pieces of files that are not kept any more.
+    released: BTreeSet<Ref>,
 }
 
 struct Reader<'a> {
@@ -90,15 +91,29 @@ pub fn valid(line: &Entry) -> Result<()> {
     }
 }
 
-/// Whether a line can change who owes whom.
-#[must_use]
-pub fn matters(entry: &Entry) -> bool {
-    KINDS.contains(&entry.kind.as_str())
-}
-
 impl Engine {
-    pub(crate) fn books_changed(&self) {
-        lock(&self.books).stale = true;
+    /// Note a line that can change who owes whom. Any line of somebody with an open request does: its date shows that
+    /// they were awake, and so what they missed.
+    pub(crate) fn note_swap(&self, entry: &Entry) {
+        let mut books = lock(&self.books);
+        let about = credit::KINDS.contains(&entry.kind.as_str()) || entry.kind == "settle";
+        books.stale |= about || books.people.contains(&entry.feed);
+    }
+
+    /// Everybody's lines about swaps, and when each of them last wrote anything. That date decides what is late.
+    fn swap_feeds(&self) -> Result<BTreeMap<Key, credit::Feed>> {
+        let mut lines = Vec::new();
+        for kind in credit::KINDS {
+            lines.extend(self.store.of_kind(kind)?);
+        }
+        let heads = self.store.heads()?;
+        let whole = heads.iter().filter(|head| head.split.is_none()).map(|head| (head.feed, head.at));
+        let mut feeds = credit::checked(lines, whole);
+        // Somebody who told two stories is read up to the point where they part, for which every line is needed.
+        for head in heads.iter().filter(|head| head.split.is_some()) {
+            feeds.extend(credit::feeds(self.store.feed(&head.feed, 0, usize::MAX >> 1)?));
+        }
+        Ok(feeds)
     }
 
     /// Who owes whom, computed again when something about it arrived.
@@ -108,25 +123,23 @@ impl Engine {
         if let Some(book) = books.book.as_ref().filter(|_| !books.stale) {
             return book.clone();
         }
-        let mut lines = Vec::new();
-        for kind in KINDS {
-            match self.store.of_kind(kind) {
-                Ok(more) => lines.extend(more),
-                Err(error) => {
-                    // An empty book would look as if nobody owed anybody anything, so the last good one stays.
-                    self.trouble(&error);
-                    return books.book.clone().unwrap_or_default();
-                }
+        let feeds = match self.swap_feeds() {
+            Ok(feeds) => feeds,
+            Err(error) => {
+                // An empty book would look as if nobody owed anybody anything, so the last good one stays.
+                self.trouble(&error);
+                return books.book.clone().unwrap_or_default();
             }
-        }
+        };
         let games = self.games();
         let read: Vec<_> = games.iter().filter_map(|known| Some((&known.terms, known.view.as_deref()?))).collect();
         let games = read.iter().filter(|(_, view)| !view.game.rounds.is_empty()).map(|(terms, view)| (*terms, &view.game));
         let reader = Reader { engine: self, left: Cell::new(CHECKS), lacking: RefCell::default() };
-        let book = Arc::new(credit::fold(lines, games, &reader, &mut books.memo));
+        let book = Arc::new(credit::fold_feeds(feeds, games, &reader, &mut books.memo));
         // Whatever was left unchecked is looked at in the next turn.
         books.stale = reader.left.get() == 0;
         books.lacking = reader.lacking.into_inner();
+        books.people = book.deals.values().flat_map(|deal| [Some(deal.order.author), deal.order.to]).flatten().collect();
         books.book = Some(book.clone());
         book
     }
@@ -175,6 +188,7 @@ impl Engine {
         }
         self.store.know(&[deal.order.author], PARTNER, self.now())?;
         self.store.set_setting(&format!("yes:{id}"), Some("1"))?;
+        lock(&self.books).released.clear();
         self.ring();
         Ok(())
     }
@@ -233,21 +247,57 @@ impl Engine {
         }
         let book = self.book();
         self.fetch_answers(&book, now)?;
+        self.clear_shelf(&book, now)?;
+        // Trouble with one request stops no other.
+        let mut done = Ok(());
         for duty in duties(&book, me, now) {
-            match duty.task {
-                // The owner of a kept file has gone quiet. Until they write again, nothing more is done for them.
-                Task::Work | Task::Stop => {}
-                Task::Show | Task::Answer => self.show_file(&duty)?,
-                Task::Ask => {
-                    let mut nonce = [0; 32];
-                    getrandom::fill(&mut nonce).map_err(|error| popperpad_commons::Error::new("OSError", error.to_string()))?;
-                    let body = object! {"order" => duty.id, "window" => duty.window, "nonce" => hex::encode(nonce)};
-                    self.say("challenge", body, &[], &[])?;
-                }
-                Task::Close => {
-                    self.say("circle", object! {"close" => duty.id, "done" => true}, &[], &[])?;
-                }
+            let result = self.do_duty(&duty);
+            if done.is_ok() {
+                done = result;
             }
+        }
+        done
+    }
+
+    fn do_duty(&self, duty: &Duty) -> Result<()> {
+        match duty.task {
+            Task::Work => Ok(()),                       // the crew does it
+            Task::Show | Task::Answer => self.show_file(duty),
+            Task::Ask => {
+                let mut nonce = [0; 32];
+                getrandom::fill(&mut nonce).map_err(|error| popperpad_commons::Error::new("OSError", error.to_string()))?;
+                let body = object! {"order" => duty.id, "window" => duty.window, "nonce" => hex::encode(nonce)};
+                self.say("challenge", body, &[], &[]).map(|_| ())
+            }
+            Task::Close => self.say("circle", object! {"close" => duty.id, "done" => true}, &[], &[]).map(|_| ()),
+            // The owner of a kept file has gone quiet. It stays for one more whole window, in case they come back.
+            Task::Stop => {
+                let slot = format!("quiet:{}", duty.id);
+                if self.store.setting(&slot)?.is_none() {
+                    self.store.set_setting(&slot, Some(&self.now().to_string()))?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Give the space of files back whose time is over, or whose owner stayed away.
+    fn clear_shelf(&self, book: &Ledger, now: u64) -> Result<()> {
+        let me = self.me();
+        let (mut needed, mut over) = (BTreeSet::new(), BTreeSet::new());
+        for (id, deal) in book.deals.iter().filter(|(id, deal)| deal.order.to == Some(me) && self.took(id)) {
+            let Some(keep) = &deal.order.keep else { continue };
+            let end = deal.order.due + (keep.times + 1) * keep.every;
+            let quiet = self.store.setting(&format!("quiet:{id}"))?.and_then(|since| since.parse::<u64>().ok());
+            let left = quiet.is_some_and(|since| now >= since + 2 * keep.every);
+            let lost = matches!(deal.state, State::Refused | State::Missed);
+            if now >= end || left || lost { &mut over } else { &mut needed }.extend(keep.blobs.iter().copied());
+        }
+        let mut books = lock(&self.books);
+        let free: Vec<Ref> = over.difference(&needed).filter(|name| !books.released.contains(*name)).copied().collect();
+        if !free.is_empty() {
+            self.store.release(&free)?;
+            books.released.extend(free);
         }
         Ok(())
     }
@@ -265,7 +315,8 @@ impl Engine {
         let Some(data) = self.kept_file(keep) else { return Ok(()) };
         let tree = shelf::Tree::of(&data)?;
         if tree.root() != keep.root {
-            return bad("a file to keep is not the one that was promised");
+            // The owner named pieces that do not make up the promised file. Nobody could ever answer for it.
+            return self.deliver(&duty.id, None, None);
         }
         let leaf = |i: u64| -> Result<Vec<u8>> {
             let start = usize::try_from(i).expect("a leaf of a file in memory") * LEAF;
@@ -287,7 +338,7 @@ impl Engine {
 
     /// When each person last wrote something.
     #[must_use]
-    pub fn last_seen(&self) -> std::collections::BTreeMap<Key, u64> {
+    pub fn last_seen(&self) -> BTreeMap<Key, u64> {
         self.store.heads().unwrap_or_default().into_iter().map(|head| (head.feed, head.at)).collect()
     }
 }

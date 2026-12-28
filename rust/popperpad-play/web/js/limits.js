@@ -38,10 +38,15 @@ const put = (edit) => () => {
   repaint();
 };
 
+/** Something the rules depend on can't be seen here, and the owner said to go on without. The server then allows less. */
+export const gentle = (form, helper) => Boolean(form.unwatched && helper.blind);
+
 /** The line about heat. A computer that hides its temperature gets no promise about it. */
-function warmth(form, sensors) {
-  if (sensors?.celsius == null && form.unwatched)
-    return "never for heat, because this computer doesn't tell its temperature. So it helps gently: one core, at most a quarter of the time. ";
+function warmth(form, { sensors, blind }) {
+  if (sensors?.celsius == null)
+    return blind === "heat"
+      ? "never for heat, because this computer doesn't tell its temperature"
+      : "when it gets warm";
   return [
     "when it gets warmer than ",
     step(
@@ -58,19 +63,19 @@ function warmth(form, sensors) {
         : null,
       `${form.celsius} °C`,
     ),
-    sensors?.celsius != null && h("span", { class: "muted" }, ` It is ${sensors.celsius} °C now.`),
+    h("span", { class: "muted" }, ` It is ${sensors.celsius} °C now.`),
   ];
 }
 
 /** Rows of [lead, sentence]. The consent page and the settings use the same ones, so they cannot drift apart. */
-export function rules(form, sensors) {
+export function rules(form, helper) {
   return [
     [
       "It stops",
       h(
         "span",
         {},
-        warmth(form, sensors),
+        warmth(form, helper),
         h(
           "label",
           { class: "tick-row" },
@@ -82,6 +87,7 @@ export function rules(form, sensors) {
             }),
           }),
           "whenever it runs on battery",
+          helper.blind === "power" && ", but this computer doesn't tell",
         ),
         h(
           "label",
@@ -112,41 +118,43 @@ export function rules(form, sensors) {
     ],
     [
       "It uses",
-      h(
-        "span",
-        {},
-        step(
-          "Cores",
-          form.cores > 1
-            ? put(() => {
-                form.cores -= 1;
-              })
-            : null,
-          form.cores < form.max_cores
-            ? put(() => {
-                form.cores += 1;
-              })
-            : null,
-          form.cores,
-          ` of your ${form.max_cores} cores`,
-        ),
-        ", and lets your own programs go first.",
-        h(
-          "label",
-          { class: "range-row" },
-          h("span", {}, `At most ${form.share}% of that time`),
-          h("input", {
-            type: "range",
-            min: 10,
-            max: 100,
-            step: 10,
-            value: form.share,
-            oninput: change((node) => {
-              form.share = Number(node.value);
-            }),
-          }),
-        ),
-      ),
+      gentle(form, helper)
+        ? "one core, at most a quarter of the time, and lets your own programs go first. That is little, because nobody can watch the heat or the battery here."
+        : h(
+            "span",
+            {},
+            step(
+              "Cores",
+              form.cores > 1
+                ? put(() => {
+                    form.cores -= 1;
+                  })
+                : null,
+              form.cores < form.max_cores
+                ? put(() => {
+                    form.cores += 1;
+                  })
+                : null,
+              form.cores,
+              ` of your ${form.max_cores} cores`,
+            ),
+            ", and lets your own programs go first.",
+            h(
+              "label",
+              { class: "range-row" },
+              h("span", {}, `At most ${form.share}% of that time`),
+              h("input", {
+                type: "range",
+                min: 10,
+                max: 100,
+                step: 10,
+                value: form.share,
+                oninput: change((node) => {
+                  form.share = Number(node.value);
+                }),
+              }),
+            ),
+          ),
     ],
   ];
 }
@@ -194,15 +202,15 @@ export const protections = (list) =>
   );
 
 export function limitsForm(done) {
-  const { limits, sensors } = app.home.helper,
-    form = draft(limits);
+  const { helper: it } = app.home,
+    form = draft(it.limits);
   return h(
     "div",
     { class: "rules" },
     h(
       "dl",
       {},
-      rules(form, sensors).map(([lead, body]) => h("div", {}, h("dt", {}, lead), h("dd", {}, body))),
+      rules(form, it).map(([lead, body]) => h("div", {}, h("dt", {}, lead), h("dd", {}, body))),
       (form.keep_going !== undefined || form.unwatched !== undefined) &&
         h(
           "div",
@@ -221,7 +229,7 @@ export function limitsForm(done) {
           ),
         ),
     ),
-    protections(app.home.helper.protections),
+    protections(it.protections),
     h(
       "div",
       { class: "row" },

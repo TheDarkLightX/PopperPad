@@ -657,7 +657,7 @@ fn observe(
     ended: Ended,
 ) -> Result<RunRecipeResult> {
     let mut blobs = Vec::new();
-    let mut put = |data: &[u8], media_type: &str| {
+    let mut put = |data: &[u8], media_type: &str| -> Result<String> {
         let reference = store.put(data)?.reference;
         blobs.push((data.to_vec(), media_type.to_owned()));
         Ok(reference)

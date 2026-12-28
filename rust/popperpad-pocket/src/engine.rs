@@ -68,15 +68,25 @@ impl Machine {
             over: false,
             code,
         };
-        machine.bring(main, args).map_err(|halt| machine.stop(halt))?;
-        Ok(machine)
+        match machine.bring(main, args) {
+            Ok(()) => Ok(machine),
+            Err(Halt::Fault(say)) => Err(Stop::Fault {
+                line: main.line,
+                say: say.into_owned(),
+            }),
+            Err(halt) => Err(machine.stop(halt)),
+        }
     }
 
     fn bring(&mut self, main: Entry, args: &[Value]) -> Done<()> {
         if args.len() != usize::from(main.takes) {
-            return fault(format!("main takes {} values, and {} are given", main.takes, args.len()));
+            return fault(format!(
+                "main takes {} values, and {} are given",
+                main.takes,
+                args.len()
+            ));
         }
-        let mut meter = Meter { left: self.left, reserve: 0, ahead: 0, careful: false };
+        let mut meter = Meter::of(self.left);
         meter.pay(main.price.into())?;
         for (place, arg) in self.places.iter_mut().zip(args) {
             *place = self.heap.bring(arg, &mut meter, 0)?;
@@ -105,7 +115,8 @@ impl Machine {
             let price = u64::from(code.owed[self.at]);
             if self.heap.due {
                 if let Some(live) = code.sweeps[self.at] {
-                    self.heap.sweep(&self.places[..self.base + usize::from(live)]);
+                    self.heap
+                        .sweep(&self.places[..self.base + usize::from(live)]);
                 }
             }
             let exit = if price > all {
@@ -141,17 +152,24 @@ impl Machine {
     }
 
     fn give(&mut self, cell: Cell) -> Done<Ran> {
-        let mut meter = Meter { left: self.left + self.reserve, reserve: 0, ahead: 0, careful: false };
+        let mut meter = Meter::of(self.left + self.reserve);
         let value = self.heap.give(cell, &mut meter, 0)?;
         (self.left, self.reserve) = (meter.left, 0);
-        Ok(Ran { value, fuel: self.used(), memory: self.heap.peak() })
+        Ok(Ran {
+            value,
+            fuel: self.used(),
+            memory: self.heap.peak(),
+        })
     }
 
     fn stop(&self, halt: Halt) -> Stop {
         match halt {
             Halt::Fuel => Stop::OutOfFuel,
             Halt::Memory => Stop::OutOfMemory,
-            Halt::Fault(say) => Stop::Fault { line: self.code.lines[self.at], say: say.into_owned() },
+            Halt::Fault(say) => Stop::Fault {
+                line: self.code.lines[self.at],
+                say: say.into_owned(),
+            },
         }
     }
 
@@ -176,7 +194,11 @@ impl Machine {
                 at = $to;
                 let price = u64::from(owed[at]);
                 if CAREFUL || price > left {
-                    leave!(if CAREFUL { Exit::Halt(Halt::Fuel) } else { Exit::Enter });
+                    leave!(if CAREFUL {
+                        Exit::Halt(Halt::Fuel)
+                    } else {
+                        Exit::Enter
+                    });
                 }
                 left -= price;
                 continue;
@@ -199,8 +221,17 @@ impl Machine {
         // Work whose price depends on what the values are. `$with` gets a meter.
         macro_rules! slow {
             ($with:expr) => {{
-                let ahead = if CAREFUL { 0 } else { u64::from(owed[at] - code.own[at]) };
-                let mut meter = Meter { left, reserve, ahead, careful: false };
+                let ahead = if CAREFUL {
+                    0
+                } else {
+                    u64::from(owed[at] - code.own[at])
+                };
+                let mut meter = Meter {
+                    left,
+                    reserve,
+                    ahead,
+                    careful: false,
+                };
                 let value = check!($with(&mut meter));
                 (left, reserve) = (meter.left, meter.reserve);
                 if heap.due && !meter.careful {
@@ -279,23 +310,35 @@ impl Machine {
                 Op::Has { a, name } => {
                     if matches!(at!(a), Cell::Empty) {
                         let name = &code.texts[name as usize];
-                        leave!(Exit::Halt(Halt::Fault(format!("{name} has no value yet").into())));
+                        leave!(Exit::Halt(Halt::Fault(
+                            format!("{name} has no value yet").into()
+                        )));
                     }
                     next!();
                 }
 
                 Op::Add { a, b, c } => math!(Math::Add, a, at!(b), at!(c), i64::checked_add),
-                Op::AddN { a, b, n } => math!(Math::Add, a, at!(b), Cell::Int(n.into()), i64::checked_add),
+                Op::AddN { a, b, n } => {
+                    math!(Math::Add, a, at!(b), Cell::Int(n.into()), i64::checked_add)
+                }
                 Op::Sub { a, b, c } => math!(Math::Sub, a, at!(b), at!(c), i64::checked_sub),
-                Op::SubN { a, b, n } => math!(Math::Sub, a, at!(b), Cell::Int(n.into()), i64::checked_sub),
+                Op::SubN { a, b, n } => {
+                    math!(Math::Sub, a, at!(b), Cell::Int(n.into()), i64::checked_sub)
+                }
                 Op::Mul { a, b, c } => math!(Math::Mul, a, at!(b), at!(c), i64::checked_mul),
-                Op::MulN { a, b, n } => math!(Math::Mul, a, at!(b), Cell::Int(n.into()), i64::checked_mul),
+                Op::MulN { a, b, n } => {
+                    math!(Math::Mul, a, at!(b), Cell::Int(n.into()), i64::checked_mul)
+                }
                 Op::Div { a, b, c } => math!(Math::Div, a, at!(b), at!(c), quotient),
                 Op::DivN { a, b, n } => math!(Math::Div, a, at!(b), Cell::Int(n.into()), quotient),
                 Op::Mod { a, b, c } => math!(Math::Mod, a, at!(b), at!(c), remainder),
                 Op::ModN { a, b, n } => math!(Math::Mod, a, at!(b), Cell::Int(n.into()), remainder),
                 Op::And { a, b, c } => math!(Math::And, a, at!(b), at!(c), |x, y| Some(x & y)),
-                Op::AndN { a, b, n } => math!(Math::And, a, at!(b), Cell::Int(n.into()), |x, y| Some(x & y)),
+                Op::AndN { a, b, n } => {
+                    math!(Math::And, a, at!(b), Cell::Int(n.into()), |x, y| Some(
+                        x & y
+                    ))
+                }
                 Op::Or { a, b, c } => math!(Math::Or, a, at!(b), at!(c), |x, y| Some(x | y)),
                 Op::Xor { a, b, c } => math!(Math::Xor, a, at!(b), at!(c), |x, y| Some(x ^ y)),
                 Op::Shl { a, b, c } => math!(Math::Shl, a, at!(b), at!(c), left_by),
@@ -312,7 +355,9 @@ impl Machine {
                     let (x, y) = (at!(a), at!(b));
                     set!(a, |meter: &mut Meter| heap.grow(x, y, meter))
                 }
-                Op::Opposite { a, b } => math!(Math::Sub, a, Cell::Int(0), at!(b), i64::checked_sub),
+                Op::Opposite { a, b } => {
+                    math!(Math::Sub, a, Cell::Int(0), at!(b), i64::checked_sub)
+                }
                 Op::Flip { a, b } => math!(Math::Xor, a, at!(b), Cell::Int(-1), |x, y| Some(x ^ y)),
                 Op::Not { a, b } => {
                     at!(a) = Cell::Int((!heap.truth(at!(b))).into());
@@ -320,22 +365,44 @@ impl Machine {
                 }
                 Op::Compare { by, a, b, c } => {
                     let (x, y) = (at!(b), at!(c));
-                    set!(a, |meter: &mut Meter| heap.compare(by, x, y, meter).map(|holds| Cell::Int(holds.into())))
+                    set!(a, |meter: &mut Meter| heap
+                        .compare(by, x, y, meter)
+                        .map(|holds| Cell::Int(holds.into())))
                 }
 
                 Op::Jump { to } => enter!(to as usize),
-                Op::If { a, to } => enter!(if heap.truth(at!(a)) { to as usize } else { at + 1 }),
-                Op::Unless { a, to } => enter!(if heap.truth(at!(a)) { at + 1 } else { to as usize }),
+                Op::If { a, to } => enter!(if heap.truth(at!(a)) {
+                    to as usize
+                } else {
+                    at + 1
+                }),
+                Op::Unless { a, to } => enter!(if heap.truth(at!(a)) {
+                    at + 1
+                } else {
+                    to as usize
+                }),
                 Op::IfEq { a, b, to } => branch!(Order::Eq, at!(a), at!(b), i64::eq, to),
                 Op::IfNe { a, b, to } => branch!(Order::Ne, at!(a), at!(b), i64::ne, to),
                 Op::IfLt { a, b, to } => branch!(Order::Lt, at!(a), at!(b), i64::lt, to),
                 Op::IfLe { a, b, to } => branch!(Order::Le, at!(a), at!(b), i64::le, to),
-                Op::IfEqN { a, n, to } => branch!(Order::Eq, at!(a), Cell::Int(n.into()), i64::eq, to),
-                Op::IfNeN { a, n, to } => branch!(Order::Ne, at!(a), Cell::Int(n.into()), i64::ne, to),
-                Op::IfLtN { a, n, to } => branch!(Order::Lt, at!(a), Cell::Int(n.into()), i64::lt, to),
-                Op::IfLeN { a, n, to } => branch!(Order::Le, at!(a), Cell::Int(n.into()), i64::le, to),
-                Op::IfGtN { a, n, to } => branch!(Order::Gt, at!(a), Cell::Int(n.into()), i64::gt, to),
-                Op::IfGeN { a, n, to } => branch!(Order::Ge, at!(a), Cell::Int(n.into()), i64::ge, to),
+                Op::IfEqN { a, n, to } => {
+                    branch!(Order::Eq, at!(a), Cell::Int(n.into()), i64::eq, to)
+                }
+                Op::IfNeN { a, n, to } => {
+                    branch!(Order::Ne, at!(a), Cell::Int(n.into()), i64::ne, to)
+                }
+                Op::IfLtN { a, n, to } => {
+                    branch!(Order::Lt, at!(a), Cell::Int(n.into()), i64::lt, to)
+                }
+                Op::IfLeN { a, n, to } => {
+                    branch!(Order::Le, at!(a), Cell::Int(n.into()), i64::le, to)
+                }
+                Op::IfGtN { a, n, to } => {
+                    branch!(Order::Gt, at!(a), Cell::Int(n.into()), i64::gt, to)
+                }
+                Op::IfGeN { a, n, to } => {
+                    branch!(Order::Ge, at!(a), Cell::Int(n.into()), i64::ge, to)
+                }
 
                 Op::New { a } => set!(a, |_: &mut Meter| heap.new_list()),
                 Op::Push { a, b } => {
@@ -359,12 +426,15 @@ impl Machine {
                         }
                     }
                     let list = at!(b);
-                    set!(a, |meter: &mut Meter| heap.call(crate::tree::Builtin::Pop, &[list], meter))
+                    set!(a, |meter: &mut Meter| heap.call(
+                        crate::tree::Builtin::Pop,
+                        &[list],
+                        meter
+                    ))
                 }
                 Op::Get { a, b, c } => {
                     if let (&Cell::List(list), &Cell::Int(index)) = (&at!(b), &at!(c)) {
-                        // A place below 0 becomes one that no list has.
-                        if let Some(cell) = heap.lists[list as usize].get(index as usize) {
+                        if let Some(cell) = item(&heap.lists[list as usize], index) {
                             at!(a) = *cell;
                             next!();
                         }
@@ -374,7 +444,7 @@ impl Machine {
                 }
                 Op::GetN { a, b, n } => {
                     if let &Cell::List(list) = &at!(b) {
-                        if let Some(cell) = heap.lists[list as usize].get(n as usize) {
+                        if let Some(cell) = item(&heap.lists[list as usize], n.into()) {
                             at!(a) = *cell;
                             next!();
                         }
@@ -384,7 +454,10 @@ impl Machine {
                 }
                 Op::Put { a, b, c } => {
                     if let (&Cell::List(list), &Cell::Int(index)) = (&at!(a), &at!(b)) {
-                        if let Some(cell) = heap.lists[list as usize].get_mut(index as usize) {
+                        let items = &mut heap.lists[list as usize];
+                        if let Some(cell) =
+                            usize::try_from(index).ok().and_then(|at| items.get_mut(at))
+                        {
                             *cell = at!(c);
                             next!();
                         }
@@ -398,7 +471,11 @@ impl Machine {
                 }
                 Op::Slice { a, b } => {
                     let [list, from, to, step] = [0, 1, 2, 3].map(|n| at!(b.wrapping_add(n)));
-                    set!(a, |meter: &mut Meter| heap.slice(list, [from, to, step], meter))
+                    set!(a, |meter: &mut Meter| heap.slice(
+                        list,
+                        [from, to, step],
+                        meter
+                    ))
                 }
                 Op::Apart { a, b, n } => {
                     let items = check!(heap.apart(at!(b), n.into()));
@@ -423,18 +500,29 @@ impl Machine {
                 Op::Some { a, least } => {
                     if matches!(at!(a), Cell::Empty) {
                         let name = if least { "min" } else { "max" };
-                        leave!(Exit::Halt(Halt::Fault(format!("{name} of an empty list").into())));
+                        leave!(Exit::Halt(Halt::Fault(
+                            format!("{name} of an empty list").into()
+                        )));
                     }
                     next!();
                 }
 
-                Op::Call { a, at: first, function } => {
+                Op::Call {
+                    a,
+                    at: first,
+                    function,
+                } => {
                     if self.frames.len() + 1 >= MAX_CALLS {
-                        let say = "more than 1000 calls inside each other: use a loop and a list instead";
+                        let say =
+                            "more than 1000 calls inside each other: use a loop and a list instead";
                         leave!(Exit::Halt(Halt::Fault(say.into())));
                     }
                     let entry = code.functions[function as usize];
-                    self.frames.push(Frame { at: at + 1, base: self.base, to: a });
+                    self.frames.push(Frame {
+                        at: at + 1,
+                        base: self.base,
+                        to: a,
+                    });
                     self.base += usize::from(first);
                     if self.places.len() < self.base + WINDOW {
                         self.places.resize(2 * (self.base + WINDOW), Cell::Empty);
@@ -455,7 +543,12 @@ impl Machine {
                     at!(frame.to) = cell;
                     enter!(frame.at);
                 }
-                Op::Builtin { which, a, at: first, given } => {
+                Op::Builtin {
+                    which,
+                    a,
+                    at: first,
+                    given,
+                } => {
                     let first = usize::from(first);
                     let given = &p[first..first + usize::from(given)];
                     set!(a, |meter: &mut Meter| heap.call(which, given, meter))
@@ -497,8 +590,10 @@ impl Machine {
                     enter!(to as usize);
                 }
                 Op::Next { a, b, to } => {
-                    if let (&Cell::List(list), &Cell::Int(place)) = (&at!(a), &at!(a.wrapping_add(1))) {
-                        if let Some(cell) = heap.lists[list as usize].get(place as usize) {
+                    if let (&Cell::List(list), &Cell::Int(place)) =
+                        (&at!(a), &at!(a.wrapping_add(1)))
+                    {
+                        if let Some(cell) = item(&heap.lists[list as usize], place) {
                             at!(b) = *cell;
                             at!(a.wrapping_add(1)) = Cell::Int(place + 1);
                             enter!(to as usize);
@@ -507,8 +602,10 @@ impl Machine {
                     enter!(at + 1);
                 }
                 Op::NextPair { a, b, c, to } => {
-                    if let (&Cell::List(list), &Cell::Int(place)) = (&at!(a), &at!(a.wrapping_add(1))) {
-                        if let Some(cell) = heap.lists[list as usize].get(place as usize) {
+                    if let (&Cell::List(list), &Cell::Int(place)) =
+                        (&at!(a), &at!(a.wrapping_add(1)))
+                    {
+                        if let Some(cell) = item(&heap.lists[list as usize], place) {
                             let items = check!(heap.apart(*cell, 2));
                             at!(b) = items[0];
                             at!(c) = items[1];
@@ -520,7 +617,11 @@ impl Machine {
                 }
                 Op::Fail { text } => {
                     let text = &code.texts[text as usize];
-                    let say = if text.is_empty() { "an assert does not hold" } else { text };
+                    let say = if text.is_empty() {
+                        "an assert does not hold"
+                    } else {
+                        text
+                    };
                     leave!(Exit::Halt(Halt::Fault(say.to_owned().into())));
                 }
             }
@@ -530,7 +631,14 @@ impl Machine {
 
 /// The places of the function whose first place is `base`.
 fn window(places: &mut [Cell], base: usize) -> &mut Window {
-    (&mut places[base..base + WINDOW]).try_into().expect("a window of the right size")
+    (&mut places[base..base + WINDOW])
+        .try_into()
+        .expect("a window of the right size")
+}
+
+/// The item at a place from 0 up. Every other place is left to [`Heap::get`].
+fn item(items: &[Cell], at: i64) -> Option<&Cell> {
+    items.get(usize::try_from(at).ok()?)
 }
 
 fn quotient(a: i64, b: i64) -> Option<i64> {

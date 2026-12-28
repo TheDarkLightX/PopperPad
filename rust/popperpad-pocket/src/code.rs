@@ -15,81 +15,309 @@ use crate::{refuse, Refused};
 pub enum Op {
     /// Only pays.
     Rest,
-    Number { a: u8, n: i32 },
-    Large { a: u8, at: u32 },
-    Empty { a: u8 },
-    Copy { a: u8, b: u8 },
+    Number {
+        a: u8,
+        n: i32,
+    },
+    Large {
+        a: u8,
+        at: u32,
+    },
+    Empty {
+        a: u8,
+    },
+    Copy {
+        a: u8,
+        b: u8,
+    },
     /// Stops if a name has no value yet.
-    Has { a: u8, name: u32 },
-    Add { a: u8, b: u8, c: u8 },
-    AddN { a: u8, b: u8, n: i32 },
-    Sub { a: u8, b: u8, c: u8 },
-    SubN { a: u8, b: u8, n: i32 },
-    Mul { a: u8, b: u8, c: u8 },
-    MulN { a: u8, b: u8, n: i32 },
-    Div { a: u8, b: u8, c: u8 },
-    DivN { a: u8, b: u8, n: i32 },
-    Mod { a: u8, b: u8, c: u8 },
-    ModN { a: u8, b: u8, n: i32 },
-    And { a: u8, b: u8, c: u8 },
-    AndN { a: u8, b: u8, n: i32 },
-    Or { a: u8, b: u8, c: u8 },
-    Xor { a: u8, b: u8, c: u8 },
-    Shl { a: u8, b: u8, c: u8 },
-    Shr { a: u8, b: u8, c: u8 },
-    ShrN { a: u8, b: u8, n: i32 },
-    Pow { a: u8, b: u8, c: u8 },
+    Has {
+        a: u8,
+        name: u32,
+    },
+    Add {
+        a: u8,
+        b: u8,
+        c: u8,
+    },
+    AddN {
+        a: u8,
+        b: u8,
+        n: i32,
+    },
+    Sub {
+        a: u8,
+        b: u8,
+        c: u8,
+    },
+    SubN {
+        a: u8,
+        b: u8,
+        n: i32,
+    },
+    Mul {
+        a: u8,
+        b: u8,
+        c: u8,
+    },
+    MulN {
+        a: u8,
+        b: u8,
+        n: i32,
+    },
+    Div {
+        a: u8,
+        b: u8,
+        c: u8,
+    },
+    DivN {
+        a: u8,
+        b: u8,
+        n: i32,
+    },
+    Mod {
+        a: u8,
+        b: u8,
+        c: u8,
+    },
+    ModN {
+        a: u8,
+        b: u8,
+        n: i32,
+    },
+    And {
+        a: u8,
+        b: u8,
+        c: u8,
+    },
+    AndN {
+        a: u8,
+        b: u8,
+        n: i32,
+    },
+    Or {
+        a: u8,
+        b: u8,
+        c: u8,
+    },
+    Xor {
+        a: u8,
+        b: u8,
+        c: u8,
+    },
+    Shl {
+        a: u8,
+        b: u8,
+        c: u8,
+    },
+    Shr {
+        a: u8,
+        b: u8,
+        c: u8,
+    },
+    ShrN {
+        a: u8,
+        b: u8,
+        n: i32,
+    },
+    Pow {
+        a: u8,
+        b: u8,
+        c: u8,
+    },
     /// `a += b`
-    Grow { a: u8, b: u8 },
-    Opposite { a: u8, b: u8 },
-    Flip { a: u8, b: u8 },
-    Not { a: u8, b: u8 },
-    Compare { by: Order, a: u8, b: u8, c: u8 },
-    Jump { to: u32 },
-    If { a: u8, to: u32 },
-    Unless { a: u8, to: u32 },
-    IfEq { a: u8, b: u8, to: u32 },
-    IfNe { a: u8, b: u8, to: u32 },
-    IfLt { a: u8, b: u8, to: u32 },
-    IfLe { a: u8, b: u8, to: u32 },
-    IfEqN { a: u8, n: i16, to: u32 },
-    IfNeN { a: u8, n: i16, to: u32 },
-    IfLtN { a: u8, n: i16, to: u32 },
-    IfLeN { a: u8, n: i16, to: u32 },
-    IfGtN { a: u8, n: i16, to: u32 },
-    IfGeN { a: u8, n: i16, to: u32 },
-    New { a: u8 },
-    Push { a: u8, b: u8 },
-    Pop { a: u8, b: u8 },
-    Get { a: u8, b: u8, c: u8 },
-    GetN { a: u8, b: u8, n: i32 },
-    Put { a: u8, b: u8, c: u8 },
-    Len { a: u8, b: u8 },
+    Grow {
+        a: u8,
+        b: u8,
+    },
+    Opposite {
+        a: u8,
+        b: u8,
+    },
+    Flip {
+        a: u8,
+        b: u8,
+    },
+    Not {
+        a: u8,
+        b: u8,
+    },
+    Compare {
+        by: Order,
+        a: u8,
+        b: u8,
+        c: u8,
+    },
+    Jump {
+        to: u32,
+    },
+    If {
+        a: u8,
+        to: u32,
+    },
+    Unless {
+        a: u8,
+        to: u32,
+    },
+    IfEq {
+        a: u8,
+        b: u8,
+        to: u32,
+    },
+    IfNe {
+        a: u8,
+        b: u8,
+        to: u32,
+    },
+    IfLt {
+        a: u8,
+        b: u8,
+        to: u32,
+    },
+    IfLe {
+        a: u8,
+        b: u8,
+        to: u32,
+    },
+    IfEqN {
+        a: u8,
+        n: i16,
+        to: u32,
+    },
+    IfNeN {
+        a: u8,
+        n: i16,
+        to: u32,
+    },
+    IfLtN {
+        a: u8,
+        n: i16,
+        to: u32,
+    },
+    IfLeN {
+        a: u8,
+        n: i16,
+        to: u32,
+    },
+    IfGtN {
+        a: u8,
+        n: i16,
+        to: u32,
+    },
+    IfGeN {
+        a: u8,
+        n: i16,
+        to: u32,
+    },
+    New {
+        a: u8,
+    },
+    Push {
+        a: u8,
+        b: u8,
+    },
+    Pop {
+        a: u8,
+        b: u8,
+    },
+    Get {
+        a: u8,
+        b: u8,
+        c: u8,
+    },
+    GetN {
+        a: u8,
+        b: u8,
+        n: i32,
+    },
+    Put {
+        a: u8,
+        b: u8,
+        c: u8,
+    },
+    Len {
+        a: u8,
+        b: u8,
+    },
     /// The list in `b`, then where it begins, ends and how far to go at once.
-    Slice { a: u8, b: u8 },
+    Slice {
+        a: u8,
+        b: u8,
+    },
     /// Takes the list in `b` apart into `a`, `a + 1` and so on.
-    Apart { a: u8, b: u8, n: u8 },
+    Apart {
+        a: u8,
+        b: u8,
+        n: u8,
+    },
     /// `a, b = c`
-    Pair { a: u8, b: u8, c: u8 },
+    Pair {
+        a: u8,
+        b: u8,
+        c: u8,
+    },
     /// The smaller or larger of both into `a`, which may still be empty.
-    Best { least: bool, a: u8, b: u8 },
+    Best {
+        least: bool,
+        a: u8,
+        b: u8,
+    },
     /// Stops if nothing was put into `a`.
-    Some { a: u8, least: bool },
-    Call { a: u8, at: u8, function: u32 },
-    Builtin { which: Builtin, a: u8, at: u8, given: u8 },
+    Some {
+        a: u8,
+        least: bool,
+    },
+    Call {
+        a: u8,
+        at: u8,
+        function: u32,
+    },
+    Builtin {
+        which: Builtin,
+        a: u8,
+        at: u8,
+        given: u8,
+    },
     /// Checks the three numbers in `a`, `a + 1`, `a + 2`, then looks for the first turn at `to`.
-    Range { a: u8, to: u32 },
+    Range {
+        a: u8,
+        to: u32,
+    },
     /// The next number into `b` and on to `to`, or past the loop.
-    Turn { a: u8, b: u8, to: u32 },
+    Turn {
+        a: u8,
+        b: u8,
+        to: u32,
+    },
     /// The same for steps of 1.
-    Count { a: u8, b: u8, to: u32 },
+    Count {
+        a: u8,
+        b: u8,
+        to: u32,
+    },
     /// Checks the list in `a`, then looks for the first turn at `to`. The place in the list is in `a + 1`.
-    Over { a: u8, to: u32 },
-    Next { a: u8, b: u8, to: u32 },
+    Over {
+        a: u8,
+        to: u32,
+    },
+    Next {
+        a: u8,
+        b: u8,
+        to: u32,
+    },
     /// The same for two names.
-    NextPair { a: u8, b: u8, c: u8, to: u32 },
-    Return { a: u8 },
-    Fail { text: u32 },
+    NextPair {
+        a: u8,
+        b: u8,
+        c: u8,
+        to: u32,
+    },
+    Return {
+        a: u8,
+    },
+    Fail {
+        text: u32,
+    },
 }
 
 impl Op {
@@ -120,12 +348,17 @@ impl Op {
 
     /// The engine pays for a run of steps when it enters the run. A run ends with these.
     fn ends_run(mut self) -> bool {
-        self.target().is_some() || matches!(self, Self::Call { .. } | Self::Return { .. } | Self::Fail { .. })
+        self.target().is_some()
+            || matches!(
+                self,
+                Self::Call { .. } | Self::Return { .. } | Self::Fail { .. }
+            )
     }
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct Entry {
+    pub line: u32,
     pub start: u32,
     pub takes: u8,
     pub names: u8,
@@ -201,8 +434,12 @@ pub fn write(functions: &[Function]) -> Written<Code> {
         due: 0,
         dead: false,
     };
-    functions.iter().try_for_each(|function| writer.function(function))?;
-    let main = functions.iter().position(|function| function.name == "main");
+    functions
+        .iter()
+        .try_for_each(|function| writer.function(function))?;
+    let main = functions
+        .iter()
+        .position(|function| function.name == "main");
     writer.code.main = main.expect("a checked program has a main");
     Ok(writer.finish())
 }
@@ -267,7 +504,8 @@ impl<'a> Writer<'a> {
 
     /// The check of a tree makes sure that every place and every number of values fits.
     fn small(&self, number: usize) -> Written<u8> {
-        u8::try_from(number).or_else(|_| refuse(self.line, "this function holds too many values at once"))
+        u8::try_from(number)
+            .or_else(|_| refuse(self.line, "this function holds too many values at once"))
     }
 
     fn free(&mut self) -> Written<u8> {
@@ -283,13 +521,16 @@ impl<'a> Writer<'a> {
 
     fn function(&mut self, function: &'a Function) -> Written {
         self.names = names_of(function);
-        self.sure = (0..self.names.len()).map(|at| at < function.takes.len()).collect();
+        self.sure = (0..self.names.len())
+            .map(|at| at < function.takes.len())
+            .collect();
         self.top = self.names.len();
         self.most = self.top;
         self.line = function.line;
         self.dead = false;
         let start = self.code.ops.len();
         self.code.functions.push(Entry {
+            line: function.line.0,
             start: start as u32,
             takes: self.small(function.takes.len())?,
             names: self.small(self.names.len())?,
@@ -331,7 +572,9 @@ impl<'a> Writer<'a> {
                 let mut sure = vec![true; self.sure.len()];
                 let mut join = |writer: &mut Self| {
                     if !writer.dead {
-                        sure.iter_mut().zip(&writer.sure).for_each(|(all, one)| *all &= *one);
+                        sure.iter_mut()
+                            .zip(&writer.sure)
+                            .for_each(|(all, one)| *all &= *one);
                     }
                 };
                 for (at, arm) in arms.iter().enumerate() {
@@ -376,7 +619,9 @@ impl<'a> Writer<'a> {
                 let places = names.iter().map(|name| self.name(name)).collect::<Vec<_>>();
                 let before = self.sure.clone();
                 self.turns(items, &places, |writer, next, end| {
-                    places.iter().for_each(|place| writer.sure[*place as usize] = true);
+                    places
+                        .iter()
+                        .for_each(|place| writer.sure[*place as usize] = true);
                     writer.inside(body, next, end)
                 })?;
                 self.sure = before;
@@ -482,11 +727,25 @@ impl<'a> Writer<'a> {
                 let list = self.held(list)?;
                 let index = self.held(index)?;
                 let item = self.free()?;
-                self.emit(Op::Get { a: item, b: list, c: index }, OPERATION);
+                self.emit(
+                    Op::Get {
+                        a: item,
+                        b: list,
+                        c: index,
+                    },
+                    OPERATION,
+                );
                 self.top += 1;
                 let value = self.arg(value)?;
                 self.apply(by, item, item, value)?;
-                self.emit(Op::Put { a: list, b: index, c: item }, OPERATION);
+                self.emit(
+                    Op::Put {
+                        a: list,
+                        b: index,
+                        c: item,
+                    },
+                    OPERATION,
+                );
                 Ok(())
             }
         }
@@ -529,7 +788,13 @@ impl<'a> Writer<'a> {
                     self.number(step, 1);
                 }
                 self.top = place(3);
-                self.emit(Op::Range { a: first, to: next.0 as u32 }, OPERATION);
+                self.emit(
+                    Op::Range {
+                        a: first,
+                        to: next.0 as u32,
+                    },
+                    OPERATION,
+                );
                 true
             }
             _ => {
@@ -537,7 +802,13 @@ impl<'a> Writer<'a> {
                 let at = self.place(usize::from(first) + 1)?;
                 self.number(at, 0);
                 self.top = usize::from(first) + 2;
-                self.emit(Op::Over { a: first, to: next.0 as u32 }, OPERATION);
+                self.emit(
+                    Op::Over {
+                        a: first,
+                        to: next.0 as u32,
+                    },
+                    OPERATION,
+                );
                 false
             }
         };
@@ -547,7 +818,14 @@ impl<'a> Writer<'a> {
         let item = self.free()?;
         if !plain {
             let n = self.small(names.len())?;
-            self.emit(Op::Apart { a: item, b: item, n }, 0);
+            self.emit(
+                Op::Apart {
+                    a: item,
+                    b: item,
+                    n,
+                },
+                0,
+            );
             for (at, a) in names.iter().enumerate() {
                 let b = self.place(usize::from(item) + at)?;
                 self.move_to(*a, b);
@@ -557,7 +835,12 @@ impl<'a> Writer<'a> {
             self.here(ready);
         }
         // The names of a list that is being built lie above the loop.
-        let live = names.iter().map(|name| usize::from(*name) + 1).max().unwrap_or(0).max(self.top);
+        let live = names
+            .iter()
+            .map(|name| usize::from(*name) + 1)
+            .max()
+            .unwrap_or(0)
+            .max(self.top);
         self.top = live;
         let start = self.code.ops.len();
         inside(self, next, end)?;
@@ -565,12 +848,22 @@ impl<'a> Writer<'a> {
         self.here(next);
         self.line = line;
         let (a, to) = (first, turn.0 as u32);
-        let price = STEP + if names.len() > 1 { names.len() as u32 } else { 0 };
+        let price = STEP
+            + if names.len() > 1 {
+                names.len() as u32
+            } else {
+                0
+            };
         let b = if plain { names[0] } else { item };
         let look = match names {
             _ if ranged && unit => Op::Count { a, b, to },
             _ if ranged => Op::Turn { a, b, to },
-            [b, c] => Op::NextPair { a, b: *b, c: *c, to },
+            [b, c] => Op::NextPair {
+                a,
+                b: *b,
+                c: *c,
+                to,
+            },
             _ => Op::Next { a, b, to },
         };
         self.emit(look, price);
@@ -855,7 +1148,9 @@ impl<'a> Writer<'a> {
 
     fn call(&mut self, name: &str, args: &'a [Expr], a: u8) -> Written {
         let builtin = Builtin::of(name);
-        if let (Some(which), [Expr::Each(item, loops)]) = (builtin.filter(|which| which.folds()), args) {
+        if let (Some(which), [Expr::Each(item, loops)]) =
+            (builtin.filter(|which| which.folds()), args)
+        {
             return self.fold(which, item, loops, a);
         }
         let price = builtin.map_or(0, |which| price::fixed(which, args.len()));
@@ -884,12 +1179,30 @@ impl<'a> Writer<'a> {
         }
         let (at, given) = (self.place(first)?, self.small(args.len())?);
         if let Some(which) = builtin {
-            self.emit(Op::Builtin { which, a, at, given }, price);
+            self.emit(
+                Op::Builtin {
+                    which,
+                    a,
+                    at,
+                    given,
+                },
+                price,
+            );
             return Ok(());
         }
-        let function = self.functions.iter().position(|function| function.name == name);
+        let function = self
+            .functions
+            .iter()
+            .position(|function| function.name == name);
         let function = function.expect("a checked call has a function");
-        self.emit(Op::Call { a, at, function: function as u32 }, self.prices[function]);
+        self.emit(
+            Op::Call {
+                a,
+                at,
+                function: function as u32,
+            },
+            self.prices[function],
+        );
         Ok(())
     }
 
@@ -904,7 +1217,14 @@ impl<'a> Writer<'a> {
                 self.number(held, 0);
                 self.each(loops, None, &mut |writer, _| {
                     let c = writer.held(item)?;
-                    writer.emit(Op::Add { a: held, b: held, c }, OPERATION);
+                    writer.emit(
+                        Op::Add {
+                            a: held,
+                            b: held,
+                            c,
+                        },
+                        OPERATION,
+                    );
                     Ok(())
                 })?;
             }
@@ -943,13 +1263,18 @@ impl<'a> Writer<'a> {
         inside: &mut dyn FnMut(&mut Self, Label) -> Written,
     ) -> Written {
         let Some((turn, rest)) = loops.split_first() else {
-            return inside(self, next.expect("a list that is built has at least one loop"));
+            return inside(
+                self,
+                next.expect("a list that is built has at least one loop"),
+            );
         };
         let (top, before, known) = (self.top, self.sure.clone(), self.inner.len());
         // The loop holds two or three places itself, and its names come behind them.
         let first = top + if is_range(&turn.items) { 3 } else { 2 };
         let places = first..first + turn.names.len();
-        let places = places.map(|at| self.place(at)).collect::<Written<Vec<_>>>()?;
+        let places = places
+            .map(|at| self.place(at))
+            .collect::<Written<Vec<_>>>()?;
         self.turns(&turn.items, &places, |writer, next, _| {
             let names = turn.names.iter().map(String::as_str);
             writer.inner.extend(names.zip(places.iter().copied()));
@@ -1009,7 +1334,13 @@ impl<'a> Writer<'a> {
                     if at + 1 == steps.len() {
                         self.branch_on(*by, left, right, want, label)?;
                     } else {
-                        self.branch_on(*by, left, right, false, if want { decided } else { label })?;
+                        self.branch_on(
+                            *by,
+                            left,
+                            right,
+                            false,
+                            if want { decided } else { label },
+                        )?;
                     }
                     left = right;
                 }
@@ -1020,7 +1351,14 @@ impl<'a> Writer<'a> {
             }
             _ => {
                 let a = self.held(tree)?;
-                self.emit(if want { Op::If { a, to } } else { Op::Unless { a, to } }, 0);
+                self.emit(
+                    if want {
+                        Op::If { a, to }
+                    } else {
+                        Op::Unless { a, to }
+                    },
+                    0,
+                );
             }
         }
         self.top = top;
@@ -1036,7 +1374,14 @@ impl<'a> Writer<'a> {
             let (b, c) = (self.put_down(x)?, self.put_down(y)?);
             let a = self.free()?;
             self.emit(Op::Compare { by, a, b, c }, OPERATION);
-            self.emit(if want { Op::If { a, to } } else { Op::Unless { a, to } }, 0);
+            self.emit(
+                if want {
+                    Op::If { a, to }
+                } else {
+                    Op::Unless { a, to }
+                },
+                0,
+            );
             self.top = top;
             return Ok(());
         }

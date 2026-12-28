@@ -6,8 +6,9 @@ mod swaps;
 use common::games::sweep;
 use common::world::World;
 use popperpad_commons::credit::{
-    closed_both_ways, duties, feeds, find_circles, fold, Broke, Circle, Closing, Duty, Give,
-    Ledger, Memo, Offer, Order, Proposal, State, Task, Trust, Why, MAX_TRIES,
+    checked, closed_both_ways, duties, feeds, find_circles, fold, fold_feeds, Broke, Circle,
+    Closing, Duty, Give, Ledger, Memo, Offer, Order, Proposal, State, Task, Trust, Why, KINDS,
+    MAX_TRIES,
 };
 use popperpad_commons::value::MAX_INT;
 use popperpad_commons::{object, Entry, Json, Key, Ref};
@@ -259,7 +260,7 @@ fn history(seed: u64, steps: usize) -> World {
         // Few people whose promises go round, so that many lines spend from the same pot.
         let issuer = NAMES[dice.roll(2)];
         let amount = 1 + dice.roll(9) as u64;
-        match dice.roll(12) {
+        match dice.roll(13) {
             0..=2 => {
                 let made = world.order(who, ask(to, amount));
                 orders.push((to, made));
@@ -299,7 +300,7 @@ fn history(seed: u64, steps: usize) -> World {
                 let circle = world.circle(who, &debts, to, until);
                 circles.push((ring, to, circle));
             }
-            _ if !circles.is_empty() => {
+            11 if !circles.is_empty() => {
                 let (ring, closer, circle) = circles[dice.roll(circles.len())].clone();
                 for who in ring {
                     if dice.roll(3) > 0 {
@@ -542,6 +543,45 @@ fn a_feed_ends_where_its_two_stories_part() {
         .explain(ben, ana, None, |_| "X".into())
         .iter()
         .any(|line| line.contains("contradicts itself")));
+}
+
+#[test]
+fn a_store_that_checked_every_chain_can_leave_out_other_lines() {
+    for seed in 0..10 {
+        let mut world = history(2_000 + seed, 90);
+        let ids = NAMES.map(|name| world.id(name));
+        let heads = ids.map(|who| {
+            let feed = world
+                .people
+                .values()
+                .find(|person| person.id == who)
+                .map(|person| &person.feed);
+            (
+                who,
+                feed.and_then(|feed| feed.last()).map_or(0, |last| last.at),
+            )
+        });
+        let mut swaps: Vec<Arc<Entry>> = world.all();
+        swaps.retain(|line| KINDS.contains(&line.kind.as_str()));
+        assert!(swaps.len() < world.all().len());
+        Dice(seed).shuffle(&mut swaps);
+        let judge = Checker {
+            world: &world,
+            checks: Cell::new(0),
+        };
+        let some = fold_feeds(checked(swaps.clone(), heads), [], &judge, &mut Memo::new());
+        let all = world.book();
+        assert_eq!(
+            some.balances().collect::<Vec<_>>(),
+            all.balances().collect::<Vec<_>>()
+        );
+        assert!(some.deals == all.deals && some.circles == all.circles);
+        for who in ids {
+            assert_eq!(duties(&some, who, world.now), duties(&all, who, world.now));
+        }
+        // Without the heads, a line that is left out is a gap, and what stands behind it is not believed.
+        assert!(fold(swaps, [], &judge, &mut Memo::new()).deals.len() < all.deals.len());
+    }
 }
 
 #[test]

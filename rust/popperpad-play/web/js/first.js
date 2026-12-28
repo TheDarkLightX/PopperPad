@@ -1,6 +1,8 @@
 // The first minute: catch a mistake, say yes or no to helping, see the first job done.
 import { h, store } from "./dom.js";
-import { app, go, helper, loadHome, repaint } from "./app.js";
+import { act, app, get, go, helper, post, refresh, repaint } from "./app.js";
+import { call } from "./api.js";
+import { who } from "./art.js";
 import { button, view } from "./ui.js";
 import { anyway } from "./home.js";
 import { draft, outgoing, protections, rules } from "./limits.js";
@@ -13,17 +15,29 @@ const turn = (step) => () => {
   repaint();
 };
 
-/** Somebody is waiting for their very first job, so ask every second until it is there. */
-async function lookOut() {
-  for (let i = 0; i < 90 && ["done", "slow"].includes(app.first); i++) {
-    await new Promise((next) => setTimeout(next, 1000));
-    const home = await loadHome();
-    if (home?.since?.length) return;
-    if (i === 20) {
-      app.first = "slow";
-      repaint();
-    }
-  }
+/** Where a new helper starts: an open problem with patches left, and one with a real good cause before practice. */
+function beginning() {
+  const fit = (get("/api/games").value?.games ?? []).filter(
+    (game) =>
+      game.play === "sweep" &&
+      game.piece &&
+      !game.host.me &&
+      ["open", "closing", "soon"].includes(game.state) &&
+      game.progress.done < game.progress.total,
+  );
+  return fit.find((game) => game.cause && game.cause !== "Practice") ?? fit[0];
+}
+
+/** Work for a helper comes when a round opens. Until then it can check again what others say, which takes a moment. */
+async function begin(game) {
+  if (game && !game.joined) await post(`/api/games/${encodeURIComponent(game.ref)}/join`, { shards: 4 });
+  await refresh("/api/games");
+  const { items } = await call("/api/library?query=");
+  const claim = items?.find((item) => item.checks > 0 && item.state !== "not settled");
+  if (!claim) return;
+  const told = await post(`/api/library/${encodeURIComponent(claim.ref)}/check`, {}, 120);
+  app.checked = { claim, ...told };
+  repaint();
 }
 
 function catchIt() {
@@ -96,7 +110,8 @@ function consent() {
   const it = app.home.helper;
   if (it.state === "unable" || !it.can_run) return unable();
   const form = draft(it.limits),
-    more = rules(form, it.sensors);
+    more = rules(form, it),
+    game = beginning();
   const row = ([lead, body]) => h("div", {}, h("dt", {}, lead), h("dd", {}, body));
   const yes = async () => {
     begun();
@@ -105,7 +120,7 @@ function consent() {
     delete app.forms.limits;
     app.first = "done";
     go("home");
-    void lookOut();
+    void act("begin", () => begin(game));
   };
   return [
     view({
@@ -119,7 +134,16 @@ function consent() {
       h(
         "dl",
         { class: "rules" },
-        row(["It will", "check small maths jobs that people have posted."]),
+        row([
+          "It will",
+          h(
+            "span",
+            {},
+            "check small maths jobs that people have posted",
+            game && [", starting with ", h("strong", {}, h("bdi", {}, game.title)), " from ", who(game.host)],
+            ".",
+          ),
+        ]),
         row([
           "It only runs",
           "the maths tools that came with PopperPad. Some jobs bring a tiny program in PopperPad's own language. It can count and compare. It cannot open files or use the internet.",
@@ -161,9 +185,7 @@ function unable() {
     full: true,
     scene: { mood: "unable" },
     lead: [
-      app.home.helper.why && !/^[a-z_]+$/.test(app.home.helper.why)
-        ? app.home.helper.why
-        : "We can't read its temperature, so we won't risk it.",
+      app.home.helper.cannot?.say ?? "We can't read its temperature, so we won't risk it.",
       anyway() && " Gently means one core, at most a quarter of the time.",
     ],
     kids: h(

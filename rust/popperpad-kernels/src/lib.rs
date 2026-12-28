@@ -16,6 +16,7 @@ mod matmul;
 mod pocket;
 pub mod puzzles;
 mod read;
+pub mod records;
 mod rng;
 mod sat;
 mod straus;

@@ -359,24 +359,20 @@ fn a_host_cannot_call_a_round_off_after_an_answer_is_open() {
             if bad == 1 {
                 relay_round(&mut world, &game, 0, ALL, &[("ben", 0)]);
             }
-            let hidden = world.people["wit3"].feed.len();
             relay_round(&mut world, &game, bad, ALL, &[("ana", 1)]);
             let paid = world.read(&game);
             assert!(paid.faults.is_empty() && !paid.owed.is_empty());
-            // The third witness never stamped the lock. It only wrote something when the round was over.
-            let last = world.person("wit3").feed.split_off(hidden).pop().unwrap();
-            world.person("wit3").feed.push(last.clone());
-            let line = world.people["host"].feed.iter().rfind(|line| line.kind == "lock");
-            let line = line.unwrap().id;
-            let stamp = |stamp: &&Entry| {
-                let seen = stamp.body.get("seen").and_then(Json::as_array);
-                seen.is_some_and(|seen| seen.contains(&line.into()))
+            let lock = paid.rounds.last().unwrap().first_line;
+            let shows = |line: &Entry| {
+                let seen = line.body.get("seen").and_then(Json::as_array);
+                seen.is_some_and(|seen| seen.contains(&lock.into()))
             };
-            let at = world.people["wit2"].feed.iter().position(|line| stamp(&line));
-            let old = world.people["wit2"].feed[at.unwrap() - 1].clone();
+            // The third witness says it never saw the lock.
+            world.person("wit3").feed.retain(|line| !shows(line));
+            let at = world.people["wit2"].feed.iter().position(shows).unwrap();
+            let old = world.people["wit2"].feed[at - 1].clone();
             lie(&mut world, "settle", |page| {
                 rewrite_upto(page, &old);
-                rewrite_upto(page, &last);
                 set(page, "void", "lock");
                 set(page, "seed", Json::Null);
                 for name in ["drops", "struck", "scores", "paid", "missed"] {

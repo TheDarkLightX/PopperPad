@@ -1,6 +1,5 @@
-//! Random programs that mostly make sense, and random damage to stored ones.
+//! Random programs that mostly make sense.
 
-use popperpad_core::Json;
 use popperpad_pocket::Value;
 
 /// SplitMix64, so that a seed gives the same programs everywhere.
@@ -69,7 +68,11 @@ fn given(random: &mut Random, kind: Kind) -> Value {
     match kind {
         Number => Value::Int(random.below(30) as i64),
         _ if random.one_in(30) => value(random, 3),
-        _ => Value::List((0..random.below(6)).map(|_| given(random, kind.inside())).collect()),
+        _ => Value::List(
+            (0..random.below(6))
+                .map(|_| given(random, kind.inside()))
+                .collect(),
+        ),
     }
 }
 
@@ -87,7 +90,16 @@ struct Writer<'a> {
     out: String,
     level: usize,
     loops: usize,
+    /// Whether the program has [`CHURN`].
+    churns: bool,
 }
+
+/// Makes enough short-lived lists for a sweep, while whoever calls it is in the middle of something.
+const CHURN: &str = "def churn():
+    for i in range(8):
+        dust = [i] * 9000
+    return 2
+";
 
 /// The text of a program, and what kind of values `main` expects.
 pub fn program(random: &mut Random) -> (String, Vec<Value>) {
@@ -107,11 +119,20 @@ pub fn program(random: &mut Random) -> (String, Vec<Value>) {
         out: String::new(),
         level: 0,
         loops: 0,
+        churns: false,
     };
+    writer.churns = writer.random.one_in(3);
+    if writer.churns {
+        writer.out += CHURN;
+    }
     for n in 0..writer.functions.len() {
         let (name, takes, gives) = {
             let function = &writer.functions[n];
-            (function.name.clone(), function.takes.clone(), function.gives)
+            (
+                function.name.clone(),
+                function.takes.clone(),
+                function.gives,
+            )
         };
         writer.function(&name, &takes, gives);
     }
@@ -173,7 +194,12 @@ impl Writer<'_> {
     }
 
     fn name(&mut self, kind: Kind) -> Option<String> {
-        let known: Vec<&String> = self.names.iter().filter(|name| name.1 == kind).map(|name| &name.0).collect();
+        let known: Vec<&String> = self
+            .names
+            .iter()
+            .filter(|name| name.1 == kind)
+            .map(|name| &name.0)
+            .collect();
         if known.is_empty() {
             return None;
         }
@@ -204,7 +230,12 @@ impl Writer<'_> {
                 let kind = some_kind(self.random);
                 let value = self.expr(kind, 2);
                 if let Some(name) = self.name(kind) {
-                    let sign = if kind == Number { self.random.pick(&["+=", "+=", "-=", "*=", "//=", "%=", "^="]) } else { "+=" };
+                    let sign = if kind == Number {
+                        self.random
+                            .pick(&["+=", "+=", "-=", "*=", "//=", "%=", "^="])
+                    } else {
+                        "+="
+                    };
                     self.line(&format!("{name} {sign} {value}"));
                 }
             }
@@ -295,8 +326,15 @@ impl Writer<'_> {
                         let count = 2 + self.random.below(2);
                         let mut names = vec![self.new_name(kind.inside()), self.new_name(Number)];
                         names.extend((2..count).map(|_| self.new_name(kind.inside())));
-                        let more = if count == 3 { format!(", {items}") } else { String::new() };
-                        format!("for {} in zip({items}, {other}{more}):", unlike(&names).join(", "))
+                        let more = if count == 3 {
+                            format!(", {items}")
+                        } else {
+                            String::new()
+                        };
+                        format!(
+                            "for {} in zip({items}, {other}{more}):",
+                            unlike(&names).join(", ")
+                        )
                     }
                     "enumerate" => {
                         let (x, y) = (self.new_name(Number), self.new_name(kind.inside()));
@@ -325,8 +363,16 @@ impl Writer<'_> {
         let end = self.expr(Number, 1);
         match self.random.below(10) {
             0 => format!("range({end}, {})", self.expr(Number, 1)),
-            1 => format!("range({end}, {}, {})", self.expr(Number, 1), self.expr(Number, 1)),
-            2 => format!("range(9, {}, -{})", self.random.below(4), 1 + self.random.below(3)),
+            1 => format!(
+                "range({end}, {}, {})",
+                self.expr(Number, 1),
+                self.expr(Number, 1)
+            ),
+            2 => format!(
+                "range(9, {}, -{})",
+                self.random.below(4),
+                1 + self.random.below(3)
+            ),
             _ => format!("range({})", self.random.below(12)),
         }
     }
@@ -353,13 +399,20 @@ impl Writer<'_> {
             0 => self.any(2),
             1 => format!("{a} in {}", self.any_list(1)),
             2 => format!("(not ({a} < {b}) and {})", self.expr(Number, 1)),
-            _ => format!("{a} {} {b}", self.random.pick(&["<", "<=", ">", ">=", "==", "!="])),
+            _ => format!(
+                "{a} {} {b}",
+                self.random.pick(&["<", "<=", ">", ">=", "==", "!="])
+            ),
         }
     }
 
     fn expr(&mut self, kind: Kind, depth: usize) -> String {
         // Sometimes the wrong kind, which is mostly a fault.
-        let kind = if self.random.one_in(500) { some_kind(self.random) } else { kind };
+        let kind = if self.random.one_in(500) {
+            some_kind(self.random)
+        } else {
+            kind
+        };
         match kind {
             Number => self.number(depth),
             _ => self.list(kind, depth),
@@ -367,6 +420,9 @@ impl Writer<'_> {
     }
 
     fn number(&mut self, depth: usize) -> String {
+        if self.churns && self.random.one_in(12) {
+            return "churn()".into();
+        }
         if depth == 0 || self.random.one_in(4) {
             if let Some(name) = self.name(Number).filter(|_| !self.random.one_in(3)) {
                 return name;
@@ -383,21 +439,37 @@ impl Writer<'_> {
         let down = depth - 1;
         match self.random.below(22) {
             0..=5 => {
-                let sign = self.random.pick(&["+", "+", "-", "*", "//", "%", "&", "|", "^", "<<", ">>", "**"]);
+                let sign = self.random.pick(&[
+                    "+", "+", "-", "*", "//", "%", "&", "|", "^", "<<", ">>", "**",
+                ]);
                 let left = self.expr(Number, down);
                 let safe = !self.random.one_in(8);
                 match sign {
-                    "//" | "%" | "<<" | ">>" | "**" if safe => format!("({left} {sign} {})", 1 + self.random.below(5)),
+                    "//" | "%" | "<<" | ">>" | "**" if safe => {
+                        format!("({left} {sign} {})", 1 + self.random.below(5))
+                    }
                     _ => format!("({left} {sign} {})", self.expr(Number, down)),
                 }
             }
-            6 => format!("({}(-{}))", self.random.pick(&["", "~", "not ", "-"]), self.expr(Number, down)),
+            6 => format!(
+                "({}(-{}))",
+                self.random.pick(&["", "~", "not ", "-"]),
+                self.expr(Number, down)
+            ),
             7 | 8 => format!("({})", self.test()),
             9 => {
                 let kind = some_kind(self.random);
-                let (a, b, c) = (self.expr(kind, down), self.expr(kind, down), self.expr(kind, down));
+                let (a, b, c) = (
+                    self.expr(kind, down),
+                    self.expr(kind, down),
+                    self.expr(kind, down),
+                );
                 let sign = self.random.pick(&["<", "<=", "==", "!="]);
-                let other = if kind == Number { "<" } else { self.random.pick(&["<", ">=", "==", "in", "not in"]) };
+                let other = if kind == Number {
+                    "<"
+                } else {
+                    self.random.pick(&["<", ">=", "==", "in", "not in"])
+                };
                 format!("({a} {sign} {b} {other} {c})")
             }
             10 | 11 => match self.name(List) {
@@ -408,13 +480,34 @@ impl Writer<'_> {
             13 => {
                 let list = self.expr(List, down);
                 let name = self.random.pick(&["sum", "min", "max", "any", "all"]);
-                format!("{name}({list}{})", if self.random.one_in(9) { "" } else { " + [1]" })
+                format!(
+                    "{name}({list}{})",
+                    if self.random.one_in(9) { "" } else { " + [1]" }
+                )
             }
             14 => self.fold(down),
-            15 => format!("({} if {} else {})", self.expr(Number, down), self.test(), self.expr(Number, down)),
-            16 => format!("({} {} {})", self.any(down), self.random.pick(&["and", "or"]), self.expr(Number, down)),
+            15 => format!(
+                "({} if {} else {})",
+                self.expr(Number, down),
+                self.test(),
+                self.expr(Number, down)
+            ),
+            16 => format!(
+                "({} {} {})",
+                self.any(down),
+                self.random.pick(&["and", "or"]),
+                self.expr(Number, down)
+            ),
             17 => {
-                let name = self.random.pick(&["abs", "popcount", "isqrt", "mix", "bit_length", "int", "bool"]);
+                let name = self.random.pick(&[
+                    "abs",
+                    "popcount",
+                    "isqrt",
+                    "mix",
+                    "bit_length",
+                    "int",
+                    "bool",
+                ]);
                 let number = self.expr(Number, down);
                 if self.random.one_in(8) {
                     return format!("{name}({number})");
@@ -422,7 +515,11 @@ impl Writer<'_> {
                 format!("{name}(abs({number}))")
             }
             18 => {
-                let (a, b, c) = (self.expr(Number, down), self.expr(Number, down), self.expr(Number, down));
+                let (a, b, c) = (
+                    self.expr(Number, down),
+                    self.expr(Number, down),
+                    self.expr(Number, down),
+                );
                 match self.random.below(6) {
                     0 => format!("gcd({a}, {b})"),
                     1 => format!("pow({a}, abs({b}), abs({c}) + 1)"),
@@ -455,14 +552,24 @@ impl Writer<'_> {
                 return name;
             }
             let plain = ["[]", "[1, 2, 3]", "[3, 1, 2, 1]", "range(9)", "[5] * 4"];
-            let nested = ["[]", "[[1, 2], [0]]", "[[3, 1], [2, 1], [3, 1]]", "[range(3), []]", "[[1, 2]] * 3"];
-            return self.random.pick(if kind == List { &plain } else { &nested }).into();
+            let nested = [
+                "[]",
+                "[[1, 2], [0]]",
+                "[[3, 1], [2, 1], [3, 1]]",
+                "[range(3), []]",
+                "[[1, 2]] * 3",
+            ];
+            return self
+                .random
+                .pick(if kind == List { &plain } else { &nested })
+                .into();
         }
         let down = depth - 1;
         match self.random.below(16) {
             0 | 1 => {
                 let count = self.random.below(5);
-                let items: Vec<String> = (0..count).map(|_| self.expr(kind.inside(), down)).collect();
+                let items: Vec<String> =
+                    (0..count).map(|_| self.expr(kind.inside(), down)).collect();
                 format!("[{}]", items.join(", "))
             }
             2 => format!("({} + {})", self.expr(kind, down), self.expr(kind, down)),
@@ -471,7 +578,13 @@ impl Writer<'_> {
                 format!("({} * {times})", self.expr(kind, down))
             }
             4 => {
-                let mut part = || if self.random.one_in(3) { String::new() } else { format!("{}", self.random.below(9) as i64 - 4) };
+                let mut part = || {
+                    if self.random.one_in(3) {
+                        String::new()
+                    } else {
+                        format!("{}", self.random.below(9) as i64 - 4)
+                    }
+                };
                 let (from, to, step) = (part(), part(), part());
                 let step = if step == "0" { "" } else { &step };
                 format!("{}[{from}:{to}:{step}]", self.expr(kind, down))
@@ -480,10 +593,21 @@ impl Writer<'_> {
                 let name = self.random.pick(&["sorted", "set", "list", "reversed"]);
                 format!("{name}({})", self.expr(kind, down))
             }
-            7 if kind == Nested => format!("zip({}, {})", self.expr(List, down), self.expr(List, down)),
-            7 => format!("divmod({}, {})", self.expr(Number, down), 1 + self.random.below(9)),
+            7 if kind == Nested => {
+                format!("zip({}, {})", self.expr(List, down), self.expr(List, down))
+            }
+            7 => format!(
+                "divmod({}, {})",
+                self.expr(Number, down),
+                1 + self.random.below(9)
+            ),
             8..=11 => self.each(kind.inside(), down, "[", "]"),
-            12 => format!("({} if {} else {})", self.expr(kind, down), self.test(), self.expr(kind, down)),
+            12 => format!(
+                "({} if {} else {})",
+                self.expr(kind, down),
+                self.test(),
+                self.expr(kind, down)
+            ),
             13 if kind == Nested => format!("enumerate({})", self.expr(List, down)),
             13 => match self.name(Nested) {
                 Some(list) => format!("({list}[{}] if {list} else [])", self.index(&list)),
@@ -495,7 +619,11 @@ impl Writer<'_> {
 
     fn fold(&mut self, depth: usize) -> String {
         let name = self.random.pick(&["sum", "min", "max", "any", "all"]);
-        let kind = if name == "sum" || self.random.one_in(2) { Number } else { List };
+        let kind = if name == "sum" || self.random.one_in(2) {
+            Number
+        } else {
+            List
+        };
         self.each(kind, depth, &format!("{name}("), ")")
     }
 
@@ -505,7 +633,11 @@ impl Writer<'_> {
         for _ in 0..1 + usize::from(self.random.one_in(4)) {
             let from = if self.random.one_in(3) { Nested } else { List };
             let plain = self.random.one_in(2);
-            let items = if plain { self.range() } else { self.expr(from, depth) };
+            let items = if plain {
+                self.range()
+            } else {
+                self.expr(from, depth)
+            };
             let inside = if plain { Number } else { from.inside() };
             let name = ["i", "j", "v1"][self.random.below(3)].to_owned();
             if self.random.one_in(6) {
@@ -529,13 +661,18 @@ impl Writer<'_> {
     }
 
     fn call(&mut self, kind: Kind, depth: usize) -> String {
-        let known: Vec<usize> = (0..self.functions.len()).filter(|n| self.functions[*n].gives == kind).collect();
+        let known: Vec<usize> = (0..self.functions.len())
+            .filter(|n| self.functions[*n].gives == kind)
+            .collect();
         if known.is_empty() {
             return self.expr(kind, 0);
         }
         let function = &self.functions[known[self.random.below(known.len())]];
         let (name, takes) = (function.name.clone(), function.takes.clone());
-        let args: Vec<String> = takes.into_iter().map(|kind| self.expr(kind, depth)).collect();
+        let args: Vec<String> = takes
+            .into_iter()
+            .map(|kind| self.expr(kind, depth))
+            .collect();
         format!("{name}({})", args.join(", "))
     }
 }
@@ -551,56 +688,4 @@ fn unlike(names: &[String]) -> Vec<String> {
         out.push(name);
     }
     out
-}
-
-/// Replaces, removes, doubles or swaps parts of the code of a stored program.
-pub fn damage(random: &mut Random, program: &mut Json) {
-    let Json::Object(program) = program else {
-        return;
-    };
-    let Some(Json::Array(functions)) = program.get_mut("functions") else {
-        return;
-    };
-    let mut codes: Vec<Vec<Json>> = functions
-        .iter()
-        .map(|function| function.get("code").and_then(Json::as_array).unwrap().to_vec())
-        .collect();
-    let all: Vec<Json> = codes.iter().flatten().cloned().collect();
-    let words = [
-        "=", "=,", ".", "if", "elif", "else", "while", "for", "in", "break", "continue", "return", "assert", "(", ")",
-        "[", "]", "[]", "[:]", "[for", "<>", "?", "", "and", "not", "+", "+=", "<", "-x", "True", "main", "f0", "len",
-        ".append", ".pop", "range", "sum", "v0", "9223372036854775807", "9007199254740992", "12", "x y", "None", "neu\n",
-    ];
-    for _ in 0..1 + random.below(3) {
-        let which = random.below(codes.len());
-        let code = &mut codes[which];
-        if code.is_empty() {
-            continue;
-        }
-        let at = random.below(code.len());
-        let part = match random.below(5) {
-            0 => Json::from(random.pick(&words)),
-            1 => [Json::Null, Json::from(true), Json::from(-1_i64), Json::Float(1.0), Json::from(u64::MAX)][random.below(5)].clone(),
-            2 => Json::from(random.below(4)),
-            _ => all[random.below(all.len())].clone(),
-        };
-        match random.below(5) {
-            0 | 1 => code[at] = part,
-            2 => {
-                code.remove(at);
-            }
-            3 => code.insert(at, part),
-            _ => {
-                let end = (at + random.below(12)).min(code.len());
-                let part: Vec<Json> = code[at..end].to_vec();
-                let to = random.below(code.len());
-                code.splice(to..to, part);
-            }
-        }
-    }
-    for (function, code) in functions.iter_mut().zip(codes) {
-        if let Json::Object(function) = function {
-            function.insert("code".into(), Json::Array(code));
-        }
-    }
 }

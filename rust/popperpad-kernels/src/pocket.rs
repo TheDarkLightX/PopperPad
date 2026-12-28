@@ -423,6 +423,17 @@ impl Search for Ready {
     }
 }
 
+// --- vans ---
+
+/// Cases are lists of parcels, the answer puts each into a van, and the mark is how full the vans are.
+pub const MAKE: &str = "def main(number, index, limit):\n    return [mix(number + i) % (limit // 2) + 1 for i in range(20)]\n";
+pub const CHECK: &str = "def main(parcels, vans, limit):\n    assert len(vans) == len(parcels), \"one van for every parcel\"\n    load = [0] * len(parcels)\n    for parcel, van in zip(parcels, vans):\n        assert 0 <= van < len(parcels), \"no such van\"\n        load[van] += parcel\n        assert load[van] <= limit, \"a van is too full\"\n    used = len([1 for x in load if x > 0])\n    return 1000 * sum(parcels) // (used * limit)\n";
+/// The first van with room, the plain way.
+#[cfg(test)]
+pub const FIRST_FIT: &str = "def main(parcels):\n    vans = []\n    out = []\n    for parcel in parcels:\n        put = len(vans)\n        for i in range(len(vans)):\n            if vans[i] + parcel <= 100:\n                put = i\n                break\n        if put == len(vans):\n            vans.append(0)\n        vans[put] += parcel\n        out.append(put)\n    return out\n";
+/// Each parcel in a van of its own: the starting program, which leaves much to improve.
+pub const ONE_EACH: &str = "def main(parcels):\n    return list(range(len(parcels)))\n";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -458,12 +469,6 @@ mod tests {
         let last = (0..100).map(|_| none.step(1_000)).find(|p| p.over).unwrap();
         assert!(last.best.is_none());
     }
-
-    /// Cases are lists of parcels, the answer puts each into a van, and the mark is how full the vans are.
-    pub const MAKE: &str = "def main(number, index, limit):\n    return [mix(number + i) % (limit // 2) + 1 for i in range(20)]\n";
-    pub const CHECK: &str = "def main(parcels, vans, limit):\n    assert len(vans) == len(parcels), \"one van for every parcel\"\n    load = [0] * len(parcels)\n    for parcel, van in zip(parcels, vans):\n        assert 0 <= van < len(parcels), \"no such van\"\n        load[van] += parcel\n        assert load[van] <= limit, \"a van is too full\"\n    used = len([1 for x in load if x > 0])\n    return 1000 * sum(parcels) // (used * limit)\n";
-    pub const FIRST_FIT: &str = "def main(parcels):\n    vans = []\n    out = []\n    for parcel in parcels:\n        put = len(vans)\n        for i in range(len(vans)):\n            if vans[i] + parcel <= 100:\n                put = i\n                break\n        if put == len(vans):\n            vans.append(0)\n        vans[put] += parcel\n        out.append(put)\n    return out\n";
-    const ONE_EACH: &str = "def main(parcels):\n    return list(range(len(parcels)))\n";
 
     fn field_params() -> Json {
         object! {

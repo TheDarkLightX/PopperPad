@@ -399,12 +399,49 @@ fn a_relay_that_never_answers_delays_nobody() {
             std::thread::sleep(Duration::from_millis(20));
         }
     });
+    // A program that stops does not wait for it either.
+    let other = Computer::new();
+    other.knows(liar.address);
+    let begin = Instant::now();
+    std::thread::scope(|scope| {
+        scope.spawn(|| other.meet());
+        std::thread::sleep(Duration::from_millis(100));
+        other.sync.stop();
+    });
+    assert!(begin.elapsed() < Duration::from_secs(3));
     // The next turn does not ask the silent one again while the first question is still open.
     honest.say("note", object! {"n" => 1});
     let begin = Instant::now();
     let report = guest.meet();
     assert_eq!((report.answered, report.added), (1, 1));
     assert!(begin.elapsed() < Duration::from_secs(6));
+}
+
+#[test]
+fn a_page_to_log_in_is_not_held_against_a_relay() {
+    let Scene {
+        honest,
+        relay,
+        lines,
+    } = scene();
+    // Until somebody logs in, a hotel answers everything with its own page.
+    static LOGGED_IN: AtomicBool = AtomicBool::new(false);
+    let hotel = Liar::start(relay.address(), |guest, turn| {
+        say(
+            guest,
+            if LOGGED_IN.load(Ordering::SeqCst) {
+                &turn.body
+            } else {
+                b"<html>Welcome!</html>"
+            },
+        );
+    });
+    let guest = Computer::new();
+    guest.knows(hotel.address);
+    assert_eq!(guest.meet().lies.len(), 1);
+    LOGGED_IN.store(true, Ordering::SeqCst);
+    assert_eq!(guest.meet_at(NOW + 1).added, lines);
+    assert_eq!(guest.all(), honest.all());
 }
 
 #[test]

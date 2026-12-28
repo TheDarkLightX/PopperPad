@@ -267,8 +267,9 @@ def _stories() -> Iterator[list[Any]]:
     ]  # fmt: skip
     yield [*here, *(_publish(_answer(ADDED), answer, receipt="PAD/a.json") for answer in (NOT_FOUND, _answer(b"no room", 500), b""))]
     yield [*_written(SIGNED), _publish(_answer(ADDED.replace(b"cid", b"bafy")), PINNED), ["replace", "in/manifest.json", "then", "later"], _publish(_answer(ADDED), PINNED, receipt="PAD/a.json")]
-    for adds in ADDS:
-        yield [*here, _publish(_answer(adds), PINNED)]
+    yield [*here, *(_publish(_answer(adds), PINNED, receipt=f"PAD/{at}.json") for at, adds in enumerate(ADDS))]
+    yield [*here, *(_publish(wire, receipt=f"PAD/{at}.json") for at, wire in enumerate(WIRE)), *(_publish(_answer(ADDED), wire, receipt=f"PAD/{at}.b") for at, wire in enumerate(WIRE))]
+    yield [*here, *(_publish(_answer(message, 500)) for message in MESSAGES), *(_publish(_answer(ADDED), _answer(message, 302)) for message in MESSAGES)]
     yield [*_written({**SMALL, "indexes/refs.json": b"x" * 10}), _publish(_answer(ADDED))]
     yield [
         receipt, _verify(PINNED, SENT), _verify(NOT_PINNED, SENT), _verify(NOT_FOUND, SENT), _verify(PINNED, NOT_FOUND), _verify(PINNED), _verify(), _import(SENT), _import(SENT), ["records"], _import(NOT_FOUND, at="b"), _import(at="c"), ["doctor", True],
@@ -280,17 +281,17 @@ def _stories() -> Iterator[list[Any]]:
     changes: tuple[Files, ...] = ({"more": b""}, {"objects/x": b"1"}, {"manifest.json": SMALL["manifest.json"] + b" "}, {bundle.ONE: b"{}"}, {bundle.ONE: SMALL[bundle.ONE] + b" "}, {"manifest.json": b"{}"}, {"indexes/refs.json": b"{}"})
     yield [receipt, *(ask(*pinned, _answer(_folder({**SMALL, **change}))) for change in changes for ask, pinned in ((_verify, (PINNED,)), (_import, ()))), *(_verify(PINNED, _answer(_folder({name: data for name, data in SMALL.items() if name != lost}))) for lost in SMALL)]
     for archive in _tars():
-        yield [receipt, _import(_answer(archive)), _verify(PINNED, _answer(archive))]
+        yield [receipt, _import(_answer(archive))]
+    yield [receipt, *(_verify(PINNED, _answer(archive)) for archive in (PLAIN, PLAIN[:512], _tar([CID, ("cid/a/b", None)]), b"\1" * 512))]
     yield [receipt, _import(_answer(_tar([CID, ("other", None)]))), _import(_answer(_tar([("x", b"")]))), _import(_answer(_tar([])))]
     for wire in WIRE:
-        yield [receipt, _verify(wire, SENT), _verify(PINNED, wire), _import(wire)]
-        yield [*here, _publish(wire), _publish(_answer(ADDED), wire)]
+        yield [receipt, _verify(wire), _verify(PINNED, wire), _import(wire)]
     for message in MESSAGES:
-        yield [receipt, _verify(_answer(message, 500)), _verify(PINNED, _answer(message, 404)), *here, _publish(_answer(message, 500)), _publish(_answer(ADDED), _answer(message, 302))]
+        yield [receipt, _verify(_answer(message, 500)), _verify(PINNED, _answer(message, 404))]
     for data in _receipts():
-        yield [_raw_receipt(data), _verify(PINNED, SENT), _import(SENT)]
-    yield [receipt, *here, *(step for api in APIS for step in (_verify(PINNED, SENT, api=api), _publish(api=api)))]
-    yield [receipt, *here, *(_ask("verify", "PAD/r.json", "--timeout", time, answers=(PINNED, SENT)) for time in ("0", "1", "604800", "604801", "-1", "9" * 400, "x", "1.5", " 7 "))]
+        yield [_raw_receipt(data), _verify(PINNED), _import()]
+    yield [receipt, *here, *(step for api in APIS for step in (_verify(PINNED, api=api), _publish(api=api)))]
+    yield [receipt, *here, *(_ask("verify", "PAD/r.json", "--timeout", time, answers=(PINNED,)) for time in ("0", "1", "604800", "604801", "-1", "9" * 400, "x", "1.5", " 7 "))]
 
 
 def random_call(rng: random.Random) -> list[Any]:

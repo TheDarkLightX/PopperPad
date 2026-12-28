@@ -3,6 +3,7 @@
 use super::{field, number_of, text_of, unknown, with, Answer, LocalDesk, Refuse};
 use popperpad_commons::credit::{find_circles, Closing, Deal, Ledger, Offer, Order, State, SHARE};
 use popperpad_commons::name::{Key, Ref};
+use popperpad_commons::rounds::World;
 use popperpad_commons::shelf::{self, Keep, MAX_SIZE};
 use popperpad_commons::standing::{records, Deeds, Reader};
 use popperpad_commons::value::{key, MAX_INT};
@@ -11,6 +12,8 @@ use std::io::Read;
 
 /// Requests by strangers that are shown. Those to me and by me are always there.
 const MOST_ASKED: usize = 50;
+/// Letters of an answer that the page shows as they are. Anything longer is better looked at as a picture.
+const MOST_SHOWN: usize = 2_000;
 /// A circle needs everybody's yes, so only people who were here within three days are asked, for two days.
 const AWAKE: u64 = 3 * 86_400;
 const CIRCLE_LASTS: u64 = 2 * 86_400;
@@ -20,7 +23,9 @@ const LONGEST: usize = 4;
 impl LocalDesk {
     pub(super) fn swaps(&self) -> Answer {
         let (book, me, now) = (self.engine.book(), self.engine.me(), self.engine.now());
-        let orders = book.deals.values().filter(|deal| deal.order.keep.is_none());
+        // A file to keep is a request until I say yes. From then on it stands on the shelf.
+        let asks_me = |deal: &&Deal| deal.order.to == Some(me) && deal.state == State::Open && !self.engine.took(&deal.order.id);
+        let orders = book.deals.values().filter(|deal| deal.order.keep.is_none() || asks_me(deal));
         let (own, others): (Vec<&Deal>, Vec<&Deal>) = orders
             .filter(|deal| now < deal.order.due || deal.order.author == me || deal.order.to == Some(me))
             .partition(|deal| deal.order.author == me || deal.order.to == Some(me));
@@ -63,7 +68,7 @@ impl LocalDesk {
                 "owes_me" => book.owes(who, me), "i_owe" => book.owes(me, who), "last_seen" => at, "kept" => kept,
                 "trust" => object! {
                     "limit" => trust.map_or_else(|| book.line(me, who), |trust| trust.limit.min(MAX_INT)),
-                    "share" => trust.map_or(SHARE, |trust| trust.share),
+                    "share" => trust.map_or(SHARE, |trust| trust.share), "line" => book.line(me, who),
                 },
                 "missed" => missed, "friend" => friends.contains(&who), "room" => book.room(me, who),
                 "why" => book.explain(me, who, Some(me), |key| crate::people::name(&self.engine.store, key)),
@@ -116,12 +121,42 @@ impl LocalDesk {
             State::Open | State::Running => "asked",
         };
         let family = popperpad_kernels::get(&order.family);
-        let title = family.map_or_else(|| order.family.clone(), |family| family.describe(&order.params, order.shard));
+        let title = match (&order.keep, family) {
+            (Some(_), _) => format!("Keep a file for them: {}", order.text),
+            (None, Some(family)) => family.describe(&order.params, order.shard),
+            (None, None) => order.family.clone(),
+        };
+        let text = if order.keep.is_some() { "" } else { order.text.as_str() };
         object! {
-            "ref" => order.id, "from" => self.person(&order.author), "to" => order.to.map(|who| self.person(&who)),
-            "title" => title, "text" => order.text.as_str(), "units" => order.price, "price" => order.price,
+            "ref" => order.id, "family" => order.family.as_str(), "from" => self.person(&order.author), "to" => order.to.map(|who| self.person(&who)),
+            "title" => title, "text" => text, "units" => order.price, "price" => order.price,
             "pay_text" => self.pay_words(order), "due" => order.due, "state" => state, "mine" => order.author == me,
-            "to_me" => order.to == Some(me), "covered" => deal.covered,
+            "to_me" => order.to == Some(me), "covered" => deal.covered, "outcome" => self.outcome(deal),
+            "keep" => order.keep.as_ref().map(|keep| object! {"size" => keep.size, "every" => keep.every, "times" => keep.times}),
+        }
+    }
+
+    /// The bytes of the answer that held, with who gave it and when.
+    pub(super) fn answered(&self, deal: &Deal) -> Option<(Key, u64, std::sync::Arc<[u8]>)> {
+        let help = deal.helps.last()?;
+        let line = self.engine.store.entry(&help.line).ok().flatten()?;
+        let name = popperpad_commons::value::reference(line.body.get("answer")?).ok()?;
+        Some((help.by, help.at, self.engine.blob(&name)?))
+    }
+
+    /// What came back for a request, for the person who asked and the one who answered.
+    fn outcome(&self, deal: &Deal) -> Json {
+        let (order, me) = (&deal.order, self.engine.me());
+        let family = popperpad_kernels::get(&order.family);
+        let (Some(family), Some((by, at, raw))) = (family, self.answered(deal)) else { return Json::Null };
+        if order.author != me && by != me {
+            return Json::Null;
+        }
+        let answer = popperpad_kernels::read_answer(&raw).unwrap_or(Json::Null);
+        object! {
+            "by" => self.person(&by), "at" => at,
+            "text" => String::from_utf8_lossy(&raw).chars().take(MOST_SHOWN).collect::<String>(),
+            "picture" => family.picture(&order.params, order.shard, &answer).unwrap_or(Json::Null),
         }
     }
 
