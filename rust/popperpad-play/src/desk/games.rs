@@ -280,7 +280,7 @@ impl LocalDesk {
         };
         let page = with(self.brief(&known, now), more);
         let Some(view) = &known.view else {
-            let empty = object! {"faults" => Vec::<Json>::new(), "rounds" => Vec::<Json>::new(), "board" => Vec::<Json>::new(), "map" => Json::Null};
+            let empty = object! {"faults" => Vec::<Json>::new(), "rounds" => Vec::<Json>::new(), "board" => Vec::<Json>::new(), "map" => Json::Null, "waiting" => true};
             return Ok(with(page, empty));
         };
         Ok(with(

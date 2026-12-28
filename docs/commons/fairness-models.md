@@ -93,6 +93,14 @@ lines.
   of them has a deed that others believe. The plan is that only an answer the asker thanked for counts.
 - **Pages can be made slow.** One stranger with a few thousand games or requests makes the lists of problems and swaps take
   ten seconds and more, and what strangers write about swaps stays in memory until PopperPad ends. Both need limits.
+- **A forged line that comes first stays.** Every line can need a second signature, but your computer still keeps the first
+  of two lines that contradict each other. Whoever can forge the first signature can freeze a diary that way. This matters
+  once such computers exist.
+- **A wrong clock still harms a host.** After a jump of the clock a host waits until it has heard from others. If that
+  happens before the clock is right again, it deals the rounds of the skipped time without anybody in them.
+- **An answer can be lost.** If it is found while nothing can be written, for example because the disk is full, the search
+  starts again. And an answer from a stranger to an open request can be dropped again when strangers fill their space.
+- **An open answer can stay unpaid** when one of three witnesses sleeps and another one works against the finder.
 - **A finished frontier goes on talking.** People ask, witnesses stamp and the host deals empty rounds until the last round
   of the game is over. It costs space, not money.
 - **A seat never lapses**, so a large computer that works under many keys keeps the seats it once earned.

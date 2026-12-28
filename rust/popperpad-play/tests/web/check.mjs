@@ -138,6 +138,8 @@ const close = async (page, { allow = null } = {}) => {
     [],
     "the browser complained",
   );
+  // A request that a check answers itself may still be on its way, and the page asks again whenever it likes.
+  for (const open of page.context().pages()) await open.unrouteAll({ behavior: "ignoreErrors" });
   await page.context().close();
 };
 
@@ -203,6 +205,7 @@ job("first minute: catch a mistake, say yes, see the first job", async (at) => {
   assert.equal(await page.evaluate(() => document.activeElement.id), "title", "focus follows the page");
   await page.getByRole("button", { name: "Let my computer help too" }).click();
   await page.getByRole("heading", { name: "Before your computer helps" }).waitFor();
+  await page.getByText("starting with").waitFor(); // the list of games may arrive after the heading
   assert.deepEqual(
     page.sent.filter(([path]) => path === "/api/helper"),
     [],
@@ -1082,16 +1085,16 @@ job("the second signature is asked for only when the owner says so", async (at) 
 
 job("a problem that is still on its way appears by itself", async (at) => {
   const page = await open(at, "working", { hash: "problems" });
-  let asked = 0;
+  let here = false;
   await page.route("**/api/games/vans", async (route) => {
-    asked += 1;
-    if (asked > 1) return route.continue();
+    if (here) return route.continue();
     const error = { code: "unknown", say: "We don't know this one yet.", do: null };
     return route.fulfill({ status: 404, json: { error } });
   });
   await page.evaluate(() => (location.hash = "#/problems/vans"));
   await said(page, "hasn't reached this computer yet");
   assert.equal(await page.getByRole("link", { name: "All problems" }).count(), 1, "there is a way back");
+  here = true;
   await page.getByRole("textbox", { name: /program/i }).waitFor();
   await close(page, { allow: /404/ });
 });
