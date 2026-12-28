@@ -171,7 +171,7 @@ holder's items count in order while they are covered.
 | `Credit.gone_le_income` | Nobody gives away more than came in. | Every item sets aside at least what it moves. |
 | `Credit.conservation` | Everything an issuer promised is still owed to somebody or has come back. | As above. For one reader's knowledge, not across readers. |
 | `Credit.moves_must_be_set_aside` | Without that, units appear from nowhere. | An example. |
-| `Credit.always_inside_the_line` | If I take promises only while they fit my line, they always stay inside it. | Only promises taken in return for something. Gifts are not counted as a loss. The program advises this and does not force it. |
+| `Credit.always_inside_the_line` | If I take promises only while they fit my line, they always stay inside it. | Only promises taken in return for something. Gifts are not counted as a loss. The program refuses anything beyond it unless the owner says that they go first. |
 | `Credit.loss_bound` | Any set of keys can cost me at most `share` percent of the work they did for me, however many keys it is. | As above. Work is counted at the price I agreed to, and every line starts at zero. |
 | `Credit.a_welcome_line_has_no_bound` | Trusting each new key with one promise has no bound. | An example of why. |
 

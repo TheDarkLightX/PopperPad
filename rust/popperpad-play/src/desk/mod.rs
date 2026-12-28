@@ -41,7 +41,12 @@ impl From<Error> for Refuse {
 impl Refuse {
     #[must_use]
     pub fn new(code: &'static str, say: impl Into<String>) -> Self {
-        Self { say: say.into(), act: None, code, status: 400 }
+        Self {
+            say: say.into(),
+            act: None,
+            code,
+            status: 400,
+        }
     }
 
     #[must_use]
@@ -60,20 +65,35 @@ impl Refuse {
 /// An error of the rules as a sentence.
 fn capital(text: &str) -> String {
     let mut letters = text.chars();
-    let first = letters.next().map(|letter| letter.to_uppercase().collect::<String>()).unwrap_or_default();
-    let end = if text.ends_with(['.', '?', '!']) { "" } else { "." };
+    let first = letters
+        .next()
+        .map(|letter| letter.to_uppercase().collect::<String>())
+        .unwrap_or_default();
+    let end = if text.ends_with(['.', '?', '!']) {
+        ""
+    } else {
+        "."
+    };
     format!("{first}{}{end}", letters.as_str())
 }
 
 fn unknown() -> Refuse {
-    Refuse::new("unknown", "We don't know this one yet. It may still be on its way.")
-        .act("Try again in a minute")
-        .status(404)
+    Refuse::new(
+        "unknown",
+        "We don't know this one yet. It may still be on its way.",
+    )
+    .act("Try again in a minute")
+    .status(404)
 }
 
 impl Desk for LocalDesk {
     fn get(&self, path: &str, query: &[(String, String)]) -> Answer {
-        let asked = |name: &str| query.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
+        let asked = |name: &str| {
+            query
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+        };
         let parts: Vec<&str> = path.trim_start_matches("/api/").split('/').collect();
         match parts[..] {
             ["home"] => self.home(),
@@ -106,6 +126,7 @@ impl Desk for LocalDesk {
             ["you", "words"] => self.words(body),
             ["you", "restore"] => self.restore(body),
             ["you", "sure"] => self.sure(),
+            ["you", "strict"] => self.strict(body),
             ["people", "invite"] => self.invite(),
             ["people", "accept"] => self.accept(body),
             ["people", "relay"] => self.relay(body),
@@ -117,7 +138,14 @@ impl Desk for LocalDesk {
 
     fn changes(&self, after: u64, patience: Duration) -> (u64, Vec<Json>) {
         let latest = self.engine.wait(after, patience);
-        (latest, if latest > after { vec![object! {"type" => "home"}] } else { Vec::new() })
+        (
+            latest,
+            if latest > after {
+                vec![object! {"type" => "home"}]
+            } else {
+                Vec::new()
+            },
+        )
     }
 
     fn watched(&self, open: bool) {
@@ -135,27 +163,39 @@ fn person_of(text: &str) -> Result<Key, Refuse> {
 }
 
 fn field<'a>(body: &'a Json, name: &str) -> Result<&'a Json, Refuse> {
-    body.get(name).ok_or_else(|| Refuse::new("shape", format!("The page left out \"{name}\". Reload it.")))
+    body.get(name)
+        .ok_or_else(|| Refuse::new("shape", format!("The page left out \"{name}\". Reload it.")))
 }
 
 fn text_of(body: &Json, name: &str) -> Result<String, Refuse> {
     match field(body, name)?.as_str() {
         Some(text) => Ok(text.trim().to_owned()),
-        None => Err(Refuse::new("shape", format!("\"{name}\" should be a text."))),
+        None => Err(Refuse::new(
+            "shape",
+            format!("\"{name}\" should be a text."),
+        )),
     }
 }
 
 fn number_of(body: &Json, name: &str) -> Result<u64, Refuse> {
     match field(body, name)?.as_u64() {
         Some(number) if number <= MAX_INT => Ok(number),
-        _ => Err(Refuse::new("shape", format!("\"{name}\" should be a whole number from 0 up."))),
+        _ => Err(Refuse::new(
+            "shape",
+            format!("\"{name}\" should be a whole number from 0 up."),
+        )),
     }
 }
 
 impl LocalDesk {
     #[must_use]
     pub fn new(engine: Arc<Engine>, practice: bool) -> Self {
-        Self { engine, puzzles: Mutex::default(), relay: Mutex::default(), practice }
+        Self {
+            engine,
+            puzzles: Mutex::default(),
+            relay: Mutex::default(),
+            practice,
+        }
     }
 
     fn table(&self) -> std::sync::MutexGuard<'_, puzzles::Table> {
@@ -172,7 +212,10 @@ impl LocalDesk {
     /// Whether somebody earned a seat of their own in any game this computer follows.
     fn seated(&self, key: &Key) -> bool {
         self.engine.games().iter().any(|known| {
-            let earned = known.view.as_ref().and_then(|view| view.game.history.earned.get(key).copied());
+            let earned = known
+                .view
+                .as_ref()
+                .and_then(|view| view.game.history.earned.get(key).copied());
             earned.is_some_and(|units| units >= known.terms.bar)
         })
     }

@@ -5,7 +5,7 @@
 #![allow(clippy::disallowed_types)]
 
 use popperpad_commons::entry::{write, Draft};
-use popperpad_commons::name::Key;
+use popperpad_commons::name::{Key, Keys};
 use popperpad_commons::terms::{read, Play};
 use popperpad_core::{object, Json};
 use popperpad_kernels::{all, read_answer, score, write_answer, Family, Found, Use};
@@ -269,7 +269,6 @@ fn hostile_settings_are_refused_quickly() {
 
 #[test]
 fn a_game_scores_answers_through_its_terms() {
-    let host = Key([7; 32]);
     for family in all() {
         for usage in family.uses() {
             let Use::Game(play) = usage else { continue };
@@ -295,7 +294,10 @@ fn a_game_scores_answers_through_its_terms() {
                 "seats" => object! {"lobby" => 4_u64, "bar" => 1_u64, "honors" => Vec::<Key>::new()},
             };
             let draft = Draft {
-                feed: host,
+                keys: Keys {
+                    line: [7; 32],
+                    bind: [7; 32],
+                },
                 seq: 0,
                 prev: None,
                 at: 50,

@@ -10,7 +10,7 @@ use popperpad_commons::seed::Bytes;
 use popperpad_commons::shelf::{pieces, Keep, Tree, LEAF};
 use popperpad_commons::terms::Terms;
 use popperpad_commons::value::{bad, decode, encode, Bounds};
-use popperpad_commons::{object, Entry, Json, Key, Ref, Result};
+use popperpad_commons::{object, Entry, Json, Key, Keys, Ref, Result};
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
 use std::sync::Arc;
@@ -309,7 +309,7 @@ impl Kept {
     }
 }
 
-/// A line that only a benchmark believes in: nobody ever checks this signature.
+/// A line that only a benchmark believes in: nobody ever checks these keys and this signature.
 pub fn unsigned(
     feed: Key,
     seq: u64,
@@ -319,14 +319,18 @@ pub fn unsigned(
     body: Json,
 ) -> Arc<Entry> {
     let draft = popperpad_commons::entry::Draft {
-        feed,
+        keys: Keys {
+            line: feed.0,
+            bind: feed.0,
+        },
         seq,
         prev,
         at,
         kind,
         body,
     };
-    Arc::new(popperpad_commons::entry::write(draft, |_| [0; 64]).expect("a line"))
+    let line = popperpad_commons::entry::write(draft, |_| [0; 64]).expect("a line");
+    Arc::new(Entry { feed, ..line })
 }
 
 pub fn bytes(value: &Json) -> Vec<u8> {

@@ -14,18 +14,34 @@ impl LocalDesk {
     /// Keys that one person vouched for.
     fn vouched_by(&self, who: &Key) -> Result<BTreeSet<Key>> {
         let lines = self.engine.store.vouches(who)?;
-        Ok(lines.iter().filter_map(|entry| key(entry.body.get("key")?).ok()).collect())
+        Ok(lines
+            .iter()
+            .filter_map(|entry| key(entry.body.get("key")?).ok())
+            .collect())
     }
 
     pub(super) fn knows(&self, who: &Key) -> bool {
-        self.engine.store.known(Some("contact")).is_ok_and(|known| known.contains(who))
+        self.engine
+            .store
+            .known(Some("contact"))
+            .is_ok_and(|known| known.contains(who))
     }
 
     /// People I vouched for and who vouched for me.
     pub(super) fn friends(&self) -> Result<Vec<Key>> {
         let me = self.engine.me();
-        let theirs: BTreeSet<Key> = self.engine.store.vouched_for(&me)?.iter().map(|entry| entry.feed).collect();
-        Ok(self.vouched_by(&me)?.intersection(&theirs).copied().collect())
+        let theirs: BTreeSet<Key> = self
+            .engine
+            .store
+            .vouched_for(&me)?
+            .iter()
+            .map(|entry| entry.feed)
+            .collect();
+        Ok(self
+            .vouched_by(&me)?
+            .intersection(&theirs)
+            .copied()
+            .collect())
     }
 
     pub(super) fn people(&self) -> Answer {
@@ -33,7 +49,11 @@ impl LocalDesk {
         let me = self.engine.me();
         let (friends, vouched) = (self.friends()?, self.vouched_by(&me)?);
         let known: BTreeSet<Key> = store.known(Some("contact"))?.into_iter().collect();
-        let mut heads: Vec<_> = store.heads()?.into_iter().filter(|head| head.feed != me).collect();
+        let mut heads: Vec<_> = store
+            .heads()?
+            .into_iter()
+            .filter(|head| head.feed != me)
+            .collect();
         heads.sort_by_key(|head| (!known.contains(&head.feed), std::cmp::Reverse(head.at)));
         let rows: Vec<Json> = heads
             .iter()
@@ -55,10 +75,15 @@ impl LocalDesk {
             return Err(super::Refuse::new("self", "You already know yourself."));
         }
         if !self.vouched_by(&me)?.contains(who) {
-            self.engine.say("vouch", object! {"key" => *who}, &[], &[])?;
+            self.engine
+                .say("vouch", object! {"key" => *who}, &[], &[])?;
         }
-        self.engine.store.know(&[*who], "contact", self.engine.now())?;
-        Ok(object! {"ok" => true, "say" => "Done. When they vouch for you too, you can share a seat."})
+        self.engine
+            .store
+            .know(&[*who], "contact", self.engine.now())?;
+        Ok(
+            object! {"ok" => true, "say" => "Done. When they vouch for you too, you can share a seat."},
+        )
     }
 
     pub(super) fn invite(&self) -> Answer {
@@ -72,12 +97,19 @@ impl LocalDesk {
         if body.get("look").and_then(Json::as_bool) == Some(true) {
             let invite = invite::Invite::read(&link)?;
             if invite.until <= self.engine.now() {
-                return Err(super::Refuse::new("late", "This link is too old. Ask for a new one."));
+                return Err(super::Refuse::new(
+                    "late",
+                    "This link is too old. Ask for a new one.",
+                ));
             }
-            return Ok(object! {"who" => self.person(&invite.from), "until" => invite.until, "joined" => false});
+            return Ok(
+                object! {"who" => self.person(&invite.from), "until" => invite.until, "joined" => false},
+            );
         }
         let who = invite::accept(&self.engine.store, &link, self.engine.now())?;
         self.vouch(&who)?;
-        Ok(object! {"ok" => true, "who" => self.person(&who), "joined" => true, "say" => "You know each other now."})
+        Ok(
+            object! {"ok" => true, "who" => self.person(&who), "joined" => true, "say" => "You know each other now."},
+        )
     }
 }

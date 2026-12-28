@@ -10,7 +10,9 @@ publish.workspace = true
 [dependencies]
 popperpad-core = { path = "../popperpad-core" }
 popperpad-commons = { path = "../popperpad-commons" }
-ed25519-dalek = { version = "3", default-features = false, features = ["fast"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
+# The second signature, with the crate that checks it in `popperpad-commons`.
+fips205 = { version = "0.5", default-features = false, features = ["default-rng", "slh-dsa-sha2-128s"] }
 getrandom = "0.4"
 hex = "0.4"
 hkdf = "0.12"
@@ -26,6 +28,7 @@ sha2 = "0.10"
 tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
 # Its resolver, which this crate replaces, may change with every minor version.
 ureq = { version = "~3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+zeroize = "1"
 
 [dev-dependencies]
 # Certificates for a test server.

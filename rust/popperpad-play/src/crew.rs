@@ -533,8 +533,13 @@ impl Crew {
             return None;
         }
         let family = popperpad_kernels::admit(terms).ok()?;
-        let own = engine.best(&terms.id).map(|best| best.answer);
-        let start = own.or_else(|| published(engine, view));
+        // From whichever is better: what this computer has, or the best answer in public.
+        let own = engine
+            .best(&terms.id)
+            .filter(|best| best.score > engine.record(view));
+        let start = own
+            .map(|best| best.answer)
+            .or_else(|| published(engine, view));
         let id = format!("record {} {round}", terms.id);
         // Every computer searches from its own seed, so that many of them do not do the same work.
         let mine = engine

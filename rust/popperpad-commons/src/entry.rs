@@ -2,8 +2,10 @@
 //!
 //! A key writes a numbered chain of lines. Anyone can read a copy from anyone and check it. Two different lines with
 //! the same number prove, to everybody and for good, that the key told two stories.
+//!
+//! A name is the hash of two public keys, so each line carries both keys and can be checked alone.
 
-use crate::name::{Key, Ref};
+use crate::name::{exact, Key, Keys, Ref};
 use crate::value::{bad, decode, encode, Bounds, Fields};
 use popperpad_core::codec::domain_frame;
 use popperpad_core::verifier::verify_ed25519_signature;
@@ -17,7 +19,7 @@ const BOUNDS: Bounds = Bounds {
     depth: 16,
     nodes: 2_048,
 };
-const FIELDS: [&str; 7] = ["at", "body", "feed", "kind", "prev", "seq", "sig"];
+const FIELDS: [&str; 8] = ["at", "body", "feed", "keys", "kind", "prev", "seq", "sig"];
 
 /// Readers ignore kinds they do not know, so a feed stays readable when newer programs add some. In use today:
 ///
@@ -26,10 +28,13 @@ const FIELDS: [&str; 7] = ["at", "body", "feed", "kind", "prev", "seq", "sig"];
 /// - players: `ask`, `result`, `seal`, `open`, `look`
 /// - witnesses: `pledge`, `drop`, `stamp`
 /// - swaps: `offer`, `order`, `challenge`, `deliver`, `give`, `circle`, `trust`
+/// - everybody: `bind`, the second signature over all lines before it (see [`crate::bind`])
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub id: Ref,
     pub feed: Key,
+    /// The two public keys whose hash is `feed`.
+    pub keys: Keys,
     pub seq: u64,
     pub prev: Option<Ref>,
     pub at: u64,
@@ -41,7 +46,8 @@ pub struct Entry {
 /// What a line says, before it is signed.
 #[derive(Debug, Clone)]
 pub struct Draft<'a> {
-    pub feed: Key,
+    /// Whose line it is. The name follows from the keys.
+    pub keys: Keys,
     pub seq: u64,
     pub prev: Option<Ref>,
     pub at: u64,
@@ -49,10 +55,10 @@ pub struct Draft<'a> {
     pub body: Json,
 }
 
-/// `sign` holds the private key, so no key ever enters this crate.
+/// `sign` holds the private key of `keys.line`, so no private key ever enters this crate.
 pub fn write(draft: Draft<'_>, sign: impl FnOnce(&[u8]) -> [u8; 64]) -> Result<Entry> {
     let Draft {
-        feed,
+        keys,
         seq,
         prev,
         at,
@@ -60,8 +66,10 @@ pub fn write(draft: Draft<'_>, sign: impl FnOnce(&[u8]) -> [u8; 64]) -> Result<E
         body,
     } = draft;
     shape(seq, prev, kind, &body)?;
+    let feed = keys.name();
     let record = encode(&object! {
-        "at" => at, "body" => body.clone(), "feed" => feed, "kind" => kind, "prev" => prev, "seq" => seq,
+        "at" => at, "body" => body.clone(), "feed" => feed, "keys" => keys, "kind" => kind, "prev" => prev,
+        "seq" => seq,
     })?;
     let raw = with_signature(&record, &sign(&message(&record)));
     if raw.len() > MAX_BYTES {
@@ -72,6 +80,7 @@ pub fn write(draft: Draft<'_>, sign: impl FnOnce(&[u8]) -> [u8; 64]) -> Result<E
     Ok(Entry {
         id: name(&record),
         feed,
+        keys,
         seq,
         prev,
         at,
@@ -81,10 +90,10 @@ pub fn write(draft: Draft<'_>, sign: impl FnOnce(&[u8]) -> [u8; 64]) -> Result<E
     })
 }
 
-/// Accepts only the exact bytes under a valid signature.
+/// Accepts only the exact bytes under a valid signature, by the keys that the name of the feed stands for.
 pub fn read(raw: &[u8]) -> Result<Entry> {
     let (entry, record, signature) = parse(raw)?;
-    if !verify_ed25519_signature(&entry.feed.0, &signature, &message(&record)) {
+    if !verify_ed25519_signature(&entry.keys.line, &signature, &message(&record)) {
         return bad("wrong signature");
     }
     Ok(entry)
@@ -105,17 +114,19 @@ fn parse(raw: &[u8]) -> Result<(Entry, Vec<u8>, [u8; 64])> {
     let (seq, at) = (fields.uint("seq")?, fields.uint("at")?);
     let kind = fields.at("kind").as_str().unwrap_or_default();
     shape(seq, prev, kind, fields.at("body"))?;
-    let digits = fields.at("sig").as_str().unwrap_or_default();
-    let mut signature = [0; 64];
-    if hex::decode_to_slice(digits, &mut signature).is_err() || hex::encode(signature) != digits {
-        return bad("wrong signature encoding");
+    let feed = fields.key("feed")?;
+    let keys = Keys::parse(fields.at("keys").as_str().unwrap_or_default())?;
+    if keys.name() != feed {
+        return bad("these keys have another name");
     }
+    let signature = exact(fields.at("sig").as_str().unwrap_or_default())?;
     // "sig" sorts last, so the signed record is the line without its last field.
     let mut record = raw[..raw.len() - SIGNATURE_BYTES].to_vec();
     record.extend_from_slice(b"}\n");
     let entry = Entry {
         id: name(&record),
-        feed: fields.key("feed")?,
+        feed,
+        keys,
         seq,
         prev,
         at,

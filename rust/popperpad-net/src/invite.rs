@@ -161,7 +161,7 @@ impl Invite {
 }
 
 fn proof(code: &[u8; 16], from: &Key, guest: &Key) -> String {
-    hex::encode(derive(code, &format!("invite\n{from}\n{guest}")))
+    hex::encode(derive::<32>(code, &format!("invite\n{from}\n{guest}")))
 }
 
 /// Open a link. Gives the person it came from. Doing it twice does no harm.

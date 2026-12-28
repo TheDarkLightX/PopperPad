@@ -8,7 +8,7 @@ use popperpad_commons::pages::{First, Scored, Settle, Void};
 use popperpad_commons::rounds::{round_at, window, Step, World};
 use popperpad_commons::terms::{Play, Reward, Terms};
 use popperpad_commons::{object, Error, Json};
-use popperpad_kernels::{read_answer, write_answer, Family};
+use popperpad_kernels::{proof, read_answer, write_answer, Family};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -20,10 +20,15 @@ const NEAR: usize = 2;
 /// Rounds listed on the page of a problem.
 const PAST_ROUNDS: usize = 6;
 const CAUSE: &str = "Good for: ";
+/// Problems whose answers people write as Metamath text.
+const PROOF: &str = "proof";
 
 /// The good cause travels as the last line of the description, so that the terms need no field for it.
 fn cause(about: &str) -> Option<&str> {
-    about.lines().last().and_then(|line| line.strip_prefix(CAUSE))
+    about
+        .lines()
+        .last()
+        .and_then(|line| line.strip_prefix(CAUSE))
 }
 
 /// A host who writes the check says what it is good for, and nobody else can.
@@ -42,7 +47,11 @@ pub fn with_cause(about: &str, cause: &str) -> String {
 }
 
 fn unit_word(terms: &Terms) -> &str {
-    if terms.unit == "credits" { "units" } else { &terms.unit }
+    if terms.unit == "credits" {
+        "units"
+    } else {
+        &terms.unit
+    }
 }
 
 #[must_use]
@@ -52,14 +61,21 @@ pub fn pay_text(terms: &Terms) -> String {
         Reward::Dealt { rate: 0, .. } => "nothing, only thanks".into(),
         Reward::Dealt { rate, .. } => {
             let piece = popperpad_kernels::get(&terms.family).map_or("piece", Family::piece);
-            let unit = if rate == 1 && unit == "units" { "unit" } else { unit };
+            let unit = if rate == 1 && unit == "units" {
+                "unit"
+            } else {
+                unit
+            };
             format!("{} {unit} for every {piece} checked", grouped(rate))
         }
         Reward::Sealed(prices) if prices.pot == 0 => "nothing, only standing".into(),
         Reward::Sealed(prices) if terms.play == Play::Duel => {
             format!("{} {unit} to whoever settles it first", grouped(prices.pot))
         }
-        Reward::Sealed(prices) => format!("{} {unit} for the whole way to the goal", grouped(prices.pot)),
+        Reward::Sealed(prices) => format!(
+            "{} {unit} for the whole way to the goal",
+            grouped(prices.pot)
+        ),
     }
 }
 
@@ -79,19 +95,36 @@ fn standing(known: &Known, now: u64) -> Standing {
     let last = terms.clock.rounds - 1;
     let round = round_at(terms, now);
     let over = now >= window(terms, last).due;
-    let span = window(terms, round.unwrap_or(if now < terms.clock.opens { 0 } else { last }));
+    let span = window(
+        terms,
+        round.unwrap_or(if now < terms.clock.opens { 0 } else { last }),
+    );
     let history = view.map(|view| &view.game.history);
-    let settled = view.map_or(0, |view| view.game.rounds.iter().filter(|round| round.settle.is_some()).count() as u64);
+    let settled = view.map_or(0, |view| {
+        view.game
+            .rounds
+            .iter()
+            .filter(|round| round.settle.is_some())
+            .count() as u64
+    });
     let (done, total, pot_left, record) = match terms.reward {
         Reward::Dealt { rate, budget } => {
             let done = history.map_or(0, |history| history.low + history.done.len() as u64);
-            let left = (terms.count - done).min(budget * (terms.clock.rounds - settled.min(terms.clock.rounds)));
+            let left = (terms.count - done)
+                .min(budget * (terms.clock.rounds - settled.min(terms.clock.rounds)));
             (done, terms.count, left * terms.size * rate, None)
         }
         Reward::Sealed(prices) => {
-            let record = history.and_then(|history| history.record).unwrap_or(prices.start);
+            let record = history
+                .and_then(|history| history.record)
+                .unwrap_or(prices.start);
             let whole = prices.target - prices.start;
-            (record - prices.start, whole, prices.pot - prices.at(record), Some(record))
+            (
+                record - prices.start,
+                whole,
+                prices.pot - prices.at(record),
+                Some(record),
+            )
         }
     };
     let finished = done >= total && !terms.drawn();
@@ -101,14 +134,27 @@ fn standing(known: &Known, now: u64) -> Standing {
         "done"
     } else if now < terms.clock.opens {
         "soon"
-    } else if now >= seal_from(terms, round.unwrap_or(last)) && now < span.close.max(span.start + 1) {
+    } else if now >= seal_from(terms, round.unwrap_or(last)) && now < span.close.max(span.start + 1)
+    {
         "closing"
     } else {
         "open"
     };
     let closes_at = if state == "done" || state == "stopped" {
-        let last = view.and_then(|view| view.game.rounds.iter().filter(|round| round.settle.is_some()).map(|round| round.n).max());
-        window(terms, last.unwrap_or(round.unwrap_or(terms.clock.rounds - 1))).due.min(now)
+        let last = view.and_then(|view| {
+            view.game
+                .rounds
+                .iter()
+                .filter(|round| round.settle.is_some())
+                .map(|round| round.n)
+                .max()
+        });
+        window(
+            terms,
+            last.unwrap_or(round.unwrap_or(terms.clock.rounds - 1)),
+        )
+        .due
+        .min(now)
     } else if now < terms.clock.opens {
         terms.clock.opens
     } else if terms.dealt() {
@@ -116,13 +162,24 @@ fn standing(known: &Known, now: u64) -> Standing {
     } else {
         span.close
     };
-    Standing { state, round, closes_at, done, total, pot_left, record }
+    Standing {
+        state,
+        round,
+        closes_at,
+        done,
+        total,
+        pot_left,
+        record,
+    }
 }
 
 pub(super) fn everybody(view: &View) -> BTreeSet<Key> {
     let facts = &view.facts;
     let asked = facts.asks.values().flat_map(BTreeMap::keys);
-    asked.chain(facts.seals.values().flat_map(BTreeMap::keys)).copied().collect()
+    asked
+        .chain(facts.seals.values().flat_map(BTreeMap::keys))
+        .copied()
+        .collect()
 }
 
 impl LocalDesk {
@@ -135,8 +192,16 @@ impl LocalDesk {
             "soon" => 1,
             _ => 2,
         };
-        games.sort_by_key(|known| (rank(known), std::cmp::Reverse(known.announced), known.terms.id));
-        Ok(object! {"games" => games.iter().map(|known| self.brief(known, now)).collect::<Vec<_>>()})
+        games.sort_by_key(|known| {
+            (
+                rank(known),
+                std::cmp::Reverse(known.announced),
+                known.terms.id,
+            )
+        });
+        Ok(
+            object! {"games" => games.iter().map(|known| self.brief(known, now)).collect::<Vec<_>>()},
+        )
     }
 
     pub(super) fn brief(&self, known: &Known, now: u64) -> Json {
@@ -173,11 +238,20 @@ impl LocalDesk {
         let known = self.known(id)?;
         let now = self.engine.now();
         if known.view.is_none() {
-            self.engine.follow(id)?;              // read it in full from now on
+            self.engine.follow(id)?; // read it in full from now on
         }
         let terms = &known.terms;
         let about = match cause(&terms.about) {
-            Some(_) => terms.about.lines().rev().skip(1).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n"),
+            Some(_) => terms
+                .about
+                .lines()
+                .rev()
+                .skip(1)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join("\n"),
             None => terms.about.clone(),
         };
         let clock = terms.clock;
@@ -209,11 +283,14 @@ impl LocalDesk {
             let empty = object! {"faults" => Vec::<Json>::new(), "rounds" => Vec::<Json>::new(), "board" => Vec::<Json>::new(), "map" => Json::Null};
             return Ok(with(page, empty));
         };
-        Ok(with(page, object! {
-            "faults" => self.faults(view), "rounds" => self.past(view), "board" => self.board(view, whole_board),
-            "map" => self.map(view, family), "waiting" => view.partly || !view.game.needs.is_empty(),
-            "mine" => self.engine.best(id).map(|best| object! {"score" => best.score, "by_hand" => best.by_hand}),
-        }))
+        Ok(with(
+            page,
+            object! {
+                "faults" => self.faults(view), "rounds" => self.past(view), "board" => self.board(view, whole_board),
+                "map" => self.map(view, family), "waiting" => !view.whole(),
+                "mine" => self.engine.best(id).map(|best| object! {"score" => best.score, "by_hand" => best.by_hand}),
+            },
+        ))
     }
 
     fn faults(&self, view: &View) -> Vec<Json> {
@@ -232,8 +309,15 @@ impl LocalDesk {
 
     fn past(&self, view: &View) -> Vec<Json> {
         let terms = &view.facts.terms;
-        let settled: Vec<_> = view.game.rounds.iter().filter(|round| round.settle.is_some()).collect();
-        let latest = settled.iter().skip(settled.len().saturating_sub(PAST_ROUNDS));
+        let settled: Vec<_> = view
+            .game
+            .rounds
+            .iter()
+            .filter(|round| round.settle.is_some())
+            .collect();
+        let latest = settled
+            .iter()
+            .skip(settled.len().saturating_sub(PAST_ROUNDS));
         latest
             .map(|round| {
                 let settle = round.settle.as_ref().expect("only settled rounds are listed");
@@ -279,10 +363,21 @@ impl LocalDesk {
 
     /// The owner with a few people above and below. The whole board only on request.
     fn board(&self, view: &View, whole: bool) -> Vec<Json> {
-        let mut rows: BTreeMap<Key, (u64, u64, Option<u64>)> = everybody(view).into_iter().map(|who| (who, (0, 0, None))).collect();
-        for settle in view.game.rounds.iter().filter_map(|round| round.settle.as_ref()) {
+        let mut rows: BTreeMap<Key, (u64, u64, Option<u64>)> = everybody(view)
+            .into_iter()
+            .map(|who| (who, (0, 0, None)))
+            .collect();
+        for settle in view
+            .game
+            .rounds
+            .iter()
+            .filter_map(|round| round.settle.as_ref())
+        {
             match settle {
-                Settle::Paid(page) => page.results.iter().for_each(|row| rows.entry(row.0).or_default().0 += row.3),
+                Settle::Paid(page) => page
+                    .results
+                    .iter()
+                    .for_each(|row| rows.entry(row.0).or_default().0 += row.3),
                 Settle::Scored(page) => page.scores.iter().for_each(|row| {
                     let best = &mut rows.entry(row.0).or_default().2;
                     *best = (*best).max(Some(row.2));
@@ -300,7 +395,9 @@ impl LocalDesk {
             _ if whole => 0..rows.len(),
             Some(at) => at.saturating_sub(NEAR)..(at + NEAR + 1).min(rows.len()),
             // Somebody who has not played yet sees people near the middle, not the few at the top.
-            None => (rows.len() / 2).saturating_sub(NEAR)..(rows.len() / 2 + NEAR + 1).min(rows.len()),
+            None => {
+                (rows.len() / 2).saturating_sub(NEAR)..(rows.len() / 2 + NEAR + 1).min(rows.len())
+            }
         };
         rows[shown]
             .iter()
@@ -311,8 +408,11 @@ impl LocalDesk {
     }
 
     fn picture(&self, terms: &Terms, family: Option<&dyn Family>, answer: &Ref) -> Json {
-        let Some((family, raw)) = family.zip(self.engine.blob(answer)) else { return Json::Null };
-        let drawn = read_answer(&raw).and_then(|answer| family.picture(&terms.params, None, &answer));
+        let Some((family, raw)) = family.zip(self.engine.blob(answer)) else {
+            return Json::Null;
+        };
+        let drawn =
+            read_answer(&raw).and_then(|answer| family.picture(&terms.params, None, &answer));
         drawn.unwrap_or(Json::Null)
     }
 
@@ -321,7 +421,8 @@ impl LocalDesk {
         match (terms.play, terms.reward) {
             (Play::Sweep, _) => self.tiles(view),
             (Play::Relay, Reward::Sealed(prices)) => {
-                let best = best_answer(view).map(|(_, _, answer)| self.picture(terms, family, &answer));
+                let best =
+                    best_answer(view).map(|(_, _, answer)| self.picture(terms, family, &answer));
                 object! {
                     "kind" => "record", "start" => prices.start, "target" => prices.target, "label" => family.map(Family::measure),
                     "points" => self.climb(view), "best" => best,
@@ -336,7 +437,9 @@ impl LocalDesk {
                 let best = best_answer(view).filter(|(_, score, _)| *score > 0);
                 // A proof says so itself. Everything else that settles a claim is a case that breaks it.
                 let read = |name: &Ref| read_answer(&self.engine.blob(name)?).ok();
-                let proved = best.as_ref().is_some_and(|(_, _, name)| read(name).is_some_and(|answer| answer.get("proof").is_some()));
+                let proved = best.as_ref().is_some_and(|(_, _, name)| {
+                    read(name).is_some_and(|answer| answer.get("proof").is_some())
+                });
                 let settled = best.map(|(who, _, answer)| {
                     let at = self.climb(view).last().and_then(|point| point.get("at").cloned()).unwrap_or(Json::Null);
                     object! {
@@ -360,10 +463,16 @@ impl LocalDesk {
             Reward::Dealt { .. } => 0,
         };
         for round in &view.game.rounds {
-            let Some(Settle::Scored(page)) = &round.settle else { continue };
+            let Some(Settle::Scored(page)) = &round.settle else {
+                continue;
+            };
             if page.record > record {
                 record = page.record;
-                let at = view.facts.host.get(&(Step::Settle, round.n)).map_or(0, |said| said.mark.at);
+                let at = view
+                    .facts
+                    .host
+                    .get(&(Step::Settle, round.n))
+                    .map_or(0, |said| said.mark.at);
                 out.push(object! {
                     "round" => round.n, "score" => record, "by" => page.paid.first().map(|(who, _)| self.person(who)),
                     "at" => at, "text" => popperpad_kernels::get(&view.facts.terms.family).map(|family| family.words(&view.facts.terms.params, record)),
@@ -379,9 +488,19 @@ impl LocalDesk {
         let first = edge.min(terms.count.saturating_sub(MOST_TILES));
         let last = (first + MOST_TILES).min(terms.count);
         let mut by_me = BTreeSet::new();
-        for settle in view.game.rounds.iter().filter_map(|round| round.settle.as_ref()) {
+        for settle in view
+            .game
+            .rounds
+            .iter()
+            .filter_map(|round| round.settle.as_ref())
+        {
             if let Settle::Paid(page) = settle {
-                by_me.extend(page.results.iter().filter(|row| row.0 == me && row.3 > 0).map(|row| row.1));
+                by_me.extend(
+                    page.results
+                        .iter()
+                        .filter(|row| row.0 == me && row.3 > 0)
+                        .map(|row| row.1),
+                );
             }
         }
         let with_me = dealt_to(view, me);
@@ -404,7 +523,10 @@ impl LocalDesk {
         let known = self.known(id)?;
         let stands = standing(&known, self.engine.now());
         if matches!(stands.state, "done" | "stopped") {
-            return Err(Refuse::new("over", "This one is finished, so nothing new counts.").act("Find another problem"));
+            return Err(
+                Refuse::new("over", "This one is finished, so nothing new counts.")
+                    .act("Find another problem"),
+            );
         }
         popperpad_kernels::admit(&known.terms)?;
         let shards = body.get("shards").and_then(Json::as_u64).unwrap_or(1);
@@ -442,14 +564,21 @@ impl LocalDesk {
         let terms = &known.terms;
         let family = popperpad_kernels::admit(terms)?;
         if terms.dealt() {
-            return Err(Refuse::new("dealt", "Here everybody works on the patches they are given.").act("Join instead"));
+            return Err(Refuse::new(
+                "dealt",
+                "Here everybody works on the patches they are given.",
+            )
+            .act("Join instead"));
         }
         // A slip in what somebody typed is an answer like any other, and the page shows it next to the text.
         let no = |error: Error| {
             let say = Refuse::from(error).say;
-            Ok(object! {"ok" => false, "score" => Json::Null, "say" => say, "picture" => Json::Null})
+            Ok(
+                object! {"ok" => false, "score" => Json::Null, "say" => say, "picture" => Json::Null},
+            )
         };
         let read = match body.get("source").and_then(Json::as_str) {
+            Some(source) if terms.family == PROOF => proof::from_mm(&terms.params, None, source),
             Some(source) => popperpad_kernels::program(source),
             None => Ok(field(body, "answer")?.clone()),
         };
@@ -467,12 +596,22 @@ impl LocalDesk {
             Ok(score) => score,
             Err(error) => return no(error),
         };
-        let picture = family.picture(&terms.params, None, &answer).unwrap_or(Json::Null);
-        let record = known.view.as_deref().map_or(0, |view| self.engine.record(view));
+        let picture = family
+            .picture(&terms.params, None, &answer)
+            .unwrap_or(Json::Null);
+        let record = known
+            .view
+            .as_deref()
+            .map_or(0, |view| self.engine.record(view));
         let good = terms.drawn() || score > record;
-        let (this, best) = (family.words(&terms.params, score), family.words(&terms.params, record));
+        let (this, best) = (
+            family.words(&terms.params, score),
+            family.words(&terms.params, record),
+        );
         let say = if !good {
-            format!("This is a valid answer: {this}. The record is {best}, so it would not move it.")
+            format!(
+                "This is a valid answer: {this}. The record is {best}, so it would not move it."
+            )
         } else if terms.play == Play::Duel {
             "It holds. This settles the claim.".to_owned()
         } else if terms.drawn() {
@@ -481,7 +620,14 @@ impl LocalDesk {
             format!("It holds: {this}. The record was {best}.")
         };
         if enter && good {
-            let kept = self.engine.offer(id, &Best { score, by_hand: true, answer })?;
+            let kept = self.engine.offer(
+                id,
+                &Best {
+                    score,
+                    by_hand: true,
+                    answer,
+                },
+            )?;
             if !self.engine.joined(id) {
                 self.engine.follow(id)?;
             }
@@ -491,7 +637,9 @@ impl LocalDesk {
             } else {
                 "You already have a better answer waiting."
             };
-            return Ok(object! {"ok" => true, "sent" => kept, "score" => score, "say" => say, "picture" => picture, "seals_at" => at});
+            return Ok(
+                object! {"ok" => true, "sent" => kept, "score" => score, "say" => say, "picture" => picture, "seals_at" => at},
+            );
         }
         Ok(object! {"ok" => good, "score" => score, "say" => say, "picture" => picture})
     }
@@ -528,13 +676,21 @@ fn rules(terms: &Terms) -> Vec<String> {
             "We can check the answer. We can't check what help someone had.",
         ],
     };
-    rules.into_iter().map(|rule| rule.replace("PIECE", piece)).collect()
+    rules
+        .into_iter()
+        .map(|rule| rule.replace("PIECE", piece))
+        .collect()
 }
 
 fn steps(terms: &Terms, now: u64) -> Vec<Json> {
-    let n = round_at(terms, now).unwrap_or(if now < terms.clock.opens { 0 } else { terms.clock.rounds - 1 });
+    let n = round_at(terms, now).unwrap_or(if now < terms.clock.opens {
+        0
+    } else {
+        terms.clock.rounds - 1
+    });
     let span = window(terms, n);
-    let step = |name: &str, from: u64, to: u64| object! {"name" => name, "from" => from, "to" => to};
+    let step =
+        |name: &str, from: u64, to: u64| object! {"name" => name, "from" => from, "to" => to};
     if terms.dealt() {
         let end = span.start + terms.clock.work;
         return vec![
@@ -543,7 +699,11 @@ fn steps(terms: &Terms, now: u64) -> Vec<Json> {
             step("Late results", end, span.due),
         ];
     }
-    let middle = if terms.drawn() { "The draw is made" } else { "Witnesses confirm the list" };
+    let middle = if terms.drawn() {
+        "The draw is made"
+    } else {
+        "Witnesses confirm the list"
+    };
     vec![
         step("Answers go in sealed", span.start, span.close),
         step(middle, span.close, span.drop),

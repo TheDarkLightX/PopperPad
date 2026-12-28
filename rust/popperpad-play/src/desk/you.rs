@@ -15,17 +15,40 @@ const NAME: usize = 40;
 impl LocalDesk {
     /// Puzzles solved by hand, by kind.
     pub(super) fn by_hand(&self) -> BTreeMap<String, u64> {
-        let saved = self.engine.store.setting("by-hand").ok().flatten().and_then(|text| loads(&text).ok());
-        let rows = saved.as_ref().and_then(Json::as_object).into_iter().flatten();
-        rows.filter_map(|(kind, count)| Some((kind.clone(), count.as_u64()?))).collect()
+        let saved = self
+            .engine
+            .store
+            .setting("by-hand")
+            .ok()
+            .flatten()
+            .and_then(|text| loads(&text).ok());
+        let rows = saved
+            .as_ref()
+            .and_then(Json::as_object)
+            .into_iter()
+            .flatten();
+        rows.filter_map(|(kind, count)| Some((kind.clone(), count.as_u64()?)))
+            .collect()
     }
 
     pub(super) fn portrait(&self, who: Key) -> popperpad_commons::Result<Portrait> {
         let (book, games) = (self.engine.book(), self.engine.games());
-        let read = games.iter().filter_map(|known| known.view.as_deref()).map(|view| (&view.facts, &view.game));
+        let read = games
+            .iter()
+            .filter_map(|known| known.view.as_deref())
+            .map(|view| (&view.facts, &view.game));
         let knows: BTreeSet<Key> = self.friends()?.into_iter().collect();
-        let reader = Reader { me: self.engine.me(), knows: &knows };
-        Ok(portrait(&Deeds::of(read, &book), &self.by_hand(), who, &reader, self.engine.now()))
+        let reader = Reader {
+            me: self.engine.me(),
+            knows: &knows,
+        };
+        Ok(portrait(
+            &Deeds::of(read, &book),
+            &self.by_hand(),
+            who,
+            &reader,
+            self.engine.now(),
+        ))
     }
 
     /// The owner, with level and weeks, as the page shows them everywhere.
@@ -50,11 +73,12 @@ impl LocalDesk {
             computers.push(row(key, &crate::people::name(store, key), false, seen));
         }
         let about = object! {
-            "version" => env!("CARGO_PKG_VERSION"), "key" => format!("ed25519 {me}"),
+            "version" => env!("CARGO_PKG_VERSION"), "key" => me.to_string(),
             "folder" => store.folder().display().to_string(), "protections" => self.engine.crew.look().protections,
         };
         let more = object! {
             "me" => self.me()?, "computers" => computers, "limits" => self.engine.crew.look().rules.json(), "about" => about,
+            "strict" => self.engine.second.strict(),
         };
         Ok(super::with(self.portrait(me)?.json(), more))
     }
@@ -62,13 +86,19 @@ impl LocalDesk {
     /// Other computers of the owner, as this one's profile names them.
     fn same_person(&self) -> popperpad_commons::Result<Vec<Key>> {
         let profile = self.engine.store.profile(&self.engine.me())?;
-        profile.map_or_else(|| Ok(Vec::new()), |line| Ok(identity::read_profile(&line.body)?.1))
+        profile.map_or_else(
+            || Ok(Vec::new()),
+            |line| Ok(identity::read_profile(&line.body)?.1),
+        )
     }
 
     pub(super) fn rename(&self, body: &Json) -> Answer {
         let name = text(field(body, "name")?, 1, NAME)
             .map_err(|_| Refuse::new("name", format!("A name has 1 to {NAME} letters.")))?;
-        let profile = Profile { name: name.trim().to_owned(), same: self.same_person()? };
+        let profile = Profile {
+            name: name.trim().to_owned(),
+            same: self.same_person()?,
+        };
         self.engine.say("profile", profile.json()?, &[], &[])?;
         Ok(object! {"ok" => true, "me" => self.me()?})
     }
@@ -81,6 +111,20 @@ impl LocalDesk {
             return Ok(object! {"ok" => true});
         }
         Ok(object! {"words" => self.engine.store.me().words().to_vec()})
+    }
+
+    /// Whether to believe only what the second signature covers.
+    pub(super) fn strict(&self, body: &Json) -> Answer {
+        let on = field(body, "on")?
+            .as_bool()
+            .ok_or_else(|| Refuse::new("on", "Say yes or no."))?;
+        self.engine.be_strict(on)?;
+        let say = if on {
+            "From now on your computer believes only what the second signature covers."
+        } else {
+            "Your computer trusts the first signature again."
+        };
+        Ok(object! {"ok" => true, "say" => say})
     }
 
     /// The owner says that this computer has everything they wrote elsewhere.

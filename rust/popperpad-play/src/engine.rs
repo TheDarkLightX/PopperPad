@@ -8,6 +8,8 @@ use crate::checks::{question, Checks, Slice, SLICE};
 use crate::clock::Clock;
 use crate::crew::Crew;
 use crate::events::Events;
+use crate::second::Second;
+use popperpad_commons::bind;
 use popperpad_commons::entry::Draft;
 use popperpad_commons::moves::{self, Desk as HostDesk, Move};
 use popperpad_commons::name::{Key, Ref};
@@ -37,6 +39,8 @@ const PARTS: u64 = 10;
 const MOST_STEPS: usize = 32;
 /// Seconds after which a computer that heard nothing counts as offline: a few exchanges in a row have failed.
 const RECENT: u64 = 180;
+/// Seconds between two turns after which this computer counts as having slept. Turns are a second apart.
+const ASLEEP: u64 = 120;
 /// Seconds for which a game stays followed after its owner last looked at it. Dealt work is due within days.
 const LOOKED: u64 = 7 * 86_400;
 
@@ -53,6 +57,16 @@ pub struct Known {
     pub announced: u64,
     /// Only games this computer follows are read in full.
     pub view: Option<Arc<View>>,
+}
+
+impl View {
+    /// Whether everything that the pages of this game rest on is here and checked. Otherwise nobody can say yet who is
+    /// owed what.
+    #[must_use]
+    pub fn whole(&self) -> bool {
+        let waits = |round: &popperpad_commons::replay::Round| !round.waiting_for.is_empty();
+        !self.partly && self.game.needs.is_empty() && !self.game.rounds.iter().any(waits)
+    }
 }
 
 /// The best answer this computer has for a game with sealed answers.
@@ -110,11 +124,16 @@ pub struct Engine {
     contacts: RwLock<BTreeSet<Key>>,
     work: Mutex<Work>,
     pub(crate) checks: Checks,
+    pub(crate) second: Second,
     pub(crate) books: Mutex<Books>,
     bell: (Mutex<u64>, Condvar),
     said: AtomicU64,
     /// Whether the page is closed.
     unseen: AtomicBool,
+    /// When the last turn was, when this engine started or woke up, and whether it exchanged lines with others since.
+    turned: AtomicU64,
+    woken: AtomicU64,
+    met: AtomicBool,
     /// Held as long as this engine may write. Two engines on one folder would contradict each other.
     claim: Option<File>,
     last_trouble: Mutex<Option<String>>,
@@ -162,6 +181,7 @@ impl Engine {
     fn with(store: Arc<Store>, clock: Clock, crew: Crew, claim: Option<File>) -> Result<Self> {
         let events = Events::load(&store)?;
         let checks = Checks::load(&store)?;
+        let second = Second::load(&store)?;
         let parts = store
             .setting("parts")?
             .map_or_else(BTreeMap::new, |text| read_parts(&text));
@@ -175,10 +195,14 @@ impl Engine {
             contacts: RwLock::default(),
             work: Mutex::default(),
             checks,
+            second,
             books: Mutex::default(),
             bell: (Mutex::new(1), Condvar::new()),
             said: AtomicU64::new(0),
             unseen: AtomicBool::new(false),
+            turned: AtomicU64::new(0),
+            woken: AtomicU64::new(0),
+            met: AtomicBool::new(false),
             claim,
             last_trouble: Mutex::default(),
         })
@@ -384,7 +408,11 @@ impl Engine {
             .into_iter()
             .chain(terms.honors.iter().copied())
             .collect();
-        self.store.know(&people, "host", self.now())
+        // Looking at a stranger's game must not give the people it names a lasting place among friends.
+        let part = self.part(&terms.id).unwrap_or_default();
+        let close = part.shards > 0 || part.watch || self.speaks(terms);
+        let why = if close { "host" } else { "player" };
+        self.store.know(&people, why, self.now())
     }
 
     #[must_use]
@@ -421,6 +449,45 @@ impl Engine {
         lock(&self.work).next.remove(id);
         self.ring();
         Ok(true)
+    }
+
+    // --- waking up ---------------------------------------------------------------------------------------------------
+
+    /// Lines were exchanged with others just now.
+    pub fn heard(&self) {
+        self.met.store(true, Ordering::SeqCst);
+        self.ring();
+    }
+
+    /// Whether this computer may write the pages of a host. After a start, a standby or a jump of the clock it first has
+    /// to hear what it missed, or it would deal rounds without the people who asked in time.
+    fn awake(&self, now: u64) -> bool {
+        let alone = self.store.peers().is_ok_and(|peers| peers.is_empty());
+        let patience = if alone { PATIENCE } else { PATIENCE * 5 };
+        self.met.load(Ordering::SeqCst) || now >= self.woken.load(Ordering::SeqCst) + patience
+    }
+
+    // --- the second signature ---------------------------------------------------------------------------------------
+
+    /// Sign everything said so far with the second key as well, if it is time. Takes a good part of a second.
+    pub fn cover(&self) -> Result<()> {
+        if self.acts() && self.second.due(self.now()) && self.store.bind(self.now())?.is_some() {
+            self.said.fetch_add(1, Ordering::SeqCst);
+            self.ring();
+        }
+        Ok(())
+    }
+
+    /// Believe only what the second signature covers, or trust the first one again.
+    pub fn be_strict(&self, strict: bool) -> Result<()> {
+        self.second.set(&self.store, strict)?;
+        let followed = self.followed();
+        lock(&self.work)
+            .stale
+            .extend(followed.iter().map(|known| known.terms.id));
+        lock(&self.books).recount();
+        self.hurry(); // and cover our own lines before the next exchange
+        Ok(())
     }
 
     // --- the bell -----------------------------------------------------------------------------------------------
@@ -472,6 +539,12 @@ impl Engine {
     ///
     /// Trouble with one game stops nothing else. The first error is returned when everything had its turn.
     pub fn tick(&self) -> Result<()> {
+        let now = self.now();
+        let last = self.turned.swap(now, Ordering::SeqCst);
+        if now > last.saturating_add(ASLEEP) || now + ASLEEP < last {
+            self.woken.store(now, Ordering::SeqCst);
+            self.met.store(false, Ordering::SeqCst);
+        }
         let contacts = self.store.known(Some("contact"))?.into_iter().collect();
         *self
             .contacts
@@ -559,6 +632,16 @@ impl Engine {
 
     fn touch(&self, work: &mut Work, entry: &Arc<Entry>, followed: &[Arc<Known>]) -> Result<()> {
         self.note_swap(entry);
+        self.second.note(entry, self.me());
+        if entry.kind == bind::KIND {
+            // What was not believed until now may be covered by it.
+            if self.second.strict() {
+                work.stale
+                    .extend(followed.iter().map(|known| known.terms.id));
+                lock(&self.books).recount();
+            }
+            return Ok(());
+        }
         if entry.kind == "game" {
             if let Ok(terms) = terms::read(entry) {
                 work.stale.insert(terms.id);
@@ -583,9 +666,12 @@ impl Engine {
         }
         for known in followed {
             let terms = &known.terms;
-            let speaks = terms.host == entry.feed || terms.witnesses.contains(&entry.feed);
-            if speaks
-                || entry.kind == "vouch"
+            // A vouch counts only between people with a line in the game. Everything else names the game it is about.
+            let takes_part = || {
+                let view = known.view.as_ref();
+                view.is_some_and(|view| view.facts.lines.values().any(|mark| mark.by == entry.feed))
+            };
+            if (entry.kind == "vouch" && takes_part())
                 || (entry.kind == "settle" && terms.honors.contains(&entry.feed))
             {
                 work.stale.insert(terms.id);
@@ -619,8 +705,17 @@ impl Engine {
             }
         }
         let lines = self.store.of_game(terms)?;
-        let split = self.store.forked()?.into_iter().collect();
-        let facts = gather(terms.clone(), lines.iter().map(AsRef::as_ref), &split);
+        let strict = self.second.strict();
+        // Whoever broke the first signature can make anybody look as if they told two stories, so then it proves nothing.
+        let split = match strict {
+            true => BTreeSet::new(),
+            false => self.store.forked()?.into_iter().collect(),
+        };
+        let believed = lines
+            .iter()
+            .map(AsRef::as_ref)
+            .filter(|line| self.second.believes(&self.store, line));
+        let facts = gather(terms.clone(), believed, &split);
         let slice = Slice::new(self, work.left);
         let (game, partly) = slice.read(|world| replay(&facts, world));
         work.left = slice.left();
@@ -637,15 +732,17 @@ impl Engine {
         {
             work.lacking.insert(terms.id);
         }
-        self.meet_players(work, &facts)?;
+        if self.acts() {
+            self.meet_players(work, &facts)?;
+        }
         let view = Arc::new(View {
             facts,
             game,
             partly,
         });
         let announced = known.as_ref().map_or(0, |known| known.announced);
-        if !partly {
-            self.events.compare(self, &view)?;
+        if !partly && self.acts() {
+            self.events.compare(self, &view)?; // a program that only looks must not take the news away
         }
         self.put(Known {
             terms: terms.clone(),
@@ -693,7 +790,13 @@ impl Engine {
                 Vec::new()
             };
             if moves.is_empty() {
-                work.next.insert(terms.id, self.next_moment(terms, now));
+                let sleepy = terms.host == self.me() && !self.awake(now);
+                let next = if sleepy {
+                    now + 1
+                } else {
+                    self.next_moment(terms, now)
+                };
+                work.next.insert(terms.id, next);
                 return Ok(());
             }
             last = moves
@@ -772,7 +875,7 @@ impl Engine {
             return out; // these change what a host's page is based on, so read again first
         }
         out.extend(self.sealed(view, now));
-        if terms.host == me {
+        if terms.host == me && self.awake(now) {
             out.extend(self.host_page(work, view, now));
         }
         out
@@ -1085,7 +1188,7 @@ impl Engine {
     /// Read a game body the way every other computer will, without writing anything.
     pub fn rehearse(&self, body: &Json) -> Result<Terms> {
         let draft = Draft {
-            feed: self.me(),
+            keys: self.store.me().keys,
             seq: 0,
             prev: None,
             at: self.now(),
@@ -1100,7 +1203,7 @@ impl Engine {
     /// Read any line the way every other computer will, without writing anything.
     pub fn read_back(&self, kind: &str, body: &Json) -> Result<()> {
         let draft = Draft {
-            feed: self.me(),
+            keys: self.store.me().keys,
             seq: 0,
             prev: None,
             at: self.now(),

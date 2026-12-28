@@ -18,6 +18,7 @@ use popperpad_play::counter;
 use popperpad_play::crew::{Crew, Purpose};
 use popperpad_play::desk::LocalDesk;
 use popperpad_play::engine::{Engine, View};
+use popperpad_play::say::Desk;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -372,7 +373,7 @@ fn flood(engine: &Engine, terms: &Terms, from: u64, count: u64) -> Vec<Key> {
     for n in 0..count {
         let mut secret = [7; 16];
         secret[..8].copy_from_slice(&n.to_be_bytes());
-        let me = Me::of(secret);
+        let me = Me::for_tests(secret);
         keys.push(me.id);
         let mut last: Option<(u64, Ref)> = None;
         for round in from..terms.clock.rounds {
@@ -383,7 +384,7 @@ fn flood(engine: &Engine, terms: &Terms, from: u64, count: u64) -> Vec<Key> {
                 let (seq, prev) = last.map_or((0, None), |(seq, id)| (seq + 1, Some(id)));
                 let line = write(
                     Draft {
-                        feed: me.id,
+                        keys: me.keys,
                         seq,
                         prev,
                         at,
@@ -533,6 +534,89 @@ fn dealt_work_comes_before_a_record() {
     assert_eq!(owed.get(&puddle.key("ana")), Some(&(4 * size)));
 }
 
+/// Somebody broke Ana's first signature. Whoever asks for the second one does not believe a word of it.
+fn a_broken_signature_fools_nobody_who_is_strict() {
+    let puddle = Puddle::of(&["ana", "ben"]);
+    let (ana, ben) = (&puddle.awake["ana"], &puddle.awake["ben"]);
+    let ask = || {
+        let body = object! {
+            "to" => ben.me(), "task" => object! {"family" => "golomb", "params" => family("golomb").example(), "shard" => Json::Null},
+            "price" => 5_u64, "issuer" => ana.me(), "due" => ana.now() + 3_600, "text" => "",
+        };
+        ana.ask(body, &[]).expect("a request")
+    };
+    let honest = ask();
+    ana.be_strict(true).expect("a store");
+    ana.tick().expect("a turn"); // it sees its own line
+    ana.cover().expect("a second signature");
+    // This one could be a forgery: it carries the first signature alone.
+    let forged = ask();
+    puddle.mix();
+    ben.tick().expect("a turn");
+    assert!(
+        ben.book().deals.contains_key(&forged),
+        "trusting readers believe it"
+    );
+    ben.be_strict(true).expect("a store");
+    let book = ben.book();
+    assert!(book.deals.contains_key(&honest), "covered lines count");
+    assert!(!book.deals.contains_key(&forged), "others do not");
+    ana.tick().expect("a turn");
+    ana.cover().expect("a second signature");
+    puddle.mix();
+    ben.tick().expect("a turn");
+    assert!(
+        ben.book().deals.contains_key(&forged),
+        "until they are covered"
+    );
+}
+
+/// The pieces of a kept file are named in public. What is in them is not told, and the owner gets the file back.
+fn a_kept_file_is_locked_and_comes_back() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let store = Arc::new(open_home(&folder.path().join("home")).expect("a home"));
+    let crew = Crew::new(&store).expect("a crew");
+    let engine = Arc::new(Engine::new(store.clone(), Clock::real(), crew).expect("an engine"));
+    let desk = LocalDesk::new(engine, false);
+    let (diary, back) = (
+        folder.path().join("diary.txt"),
+        folder.path().join("back.txt"),
+    );
+    let text = b"dear diary, nobody may read this. ".repeat(9_000);
+    std::fs::write(&diary, &text).expect("a file");
+    let body = object! {
+        "path" => diary.display().to_string(), "to" => Me::for_tests([9; 16]).id, "price" => 0_u64,
+        "every" => 86_400_u64, "times" => 3_u64,
+    };
+    let said = desk.post("/api/swaps/keep", &body);
+    let said = said.unwrap_or_else(|refuse| panic!("{}", refuse.say));
+    let id = said.get("ref").and_then(Json::as_str).expect("its name");
+    let line = store.entry(&Ref::parse(id).expect("a name"));
+    let line = line.expect("a store").expect("a line");
+    let mut public = vec![line.raw.clone()];
+    let pieces = line.body.get("task").and_then(|task| task.get("params"));
+    let pieces = pieces
+        .and_then(|keep| keep.get("blobs"))
+        .and_then(Json::as_array);
+    for name in pieces.expect("pieces").iter().filter_map(Json::as_str) {
+        let piece = store.blob(&Ref::parse(name).expect("a name"));
+        public.push(piece.expect("a store").expect("our own bytes").to_vec());
+    }
+    assert!(public.len() > 1, "at least one piece");
+    let told = public
+        .iter()
+        .any(|raw| raw.windows(5).any(|part| part == b"diary"));
+    assert!(!told, "neither what is in the file nor what it is called");
+    let to = object! {"ref" => id, "path" => back.display().to_string()};
+    let saved = desk.post("/api/swaps/save", &to);
+    saved.unwrap_or_else(|refuse| panic!("{}", refuse.say));
+    assert_eq!(std::fs::read(&back).expect("the file"), text);
+    assert!(
+        desk.post("/api/swaps/save", &to).is_err(),
+        "nothing is overwritten"
+    );
+}
+
 /// A command in a terminal finds PopperPad open, and lets it do what it was asked for.
 fn a_command_works_next_to_an_open_page() {
     let folder = tempfile::tempdir().expect("a folder");
@@ -675,7 +759,7 @@ fn main() {
     if popperpad_helper::child::is_child() {
         popperpad_helper::child::child_main();
     }
-    let tests: [(&str, fn()); 8] = [
+    let tests: [(&str, fn()); 10] = [
         (
             "a_frontier_is_shared_and_everybody_agrees",
             a_frontier_is_shared_and_everybody_agrees,
@@ -689,6 +773,14 @@ fn main() {
         (
             "dealt_work_comes_before_a_record",
             dealt_work_comes_before_a_record,
+        ),
+        (
+            "a_broken_signature_fools_nobody_who_is_strict",
+            a_broken_signature_fools_nobody_who_is_strict,
+        ),
+        (
+            "a_kept_file_is_locked_and_comes_back",
+            a_kept_file_is_locked_and_comes_back,
         ),
         (
             "a_command_works_next_to_an_open_page",

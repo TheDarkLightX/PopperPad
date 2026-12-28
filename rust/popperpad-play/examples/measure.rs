@@ -26,7 +26,7 @@ impl Person {
         let mut secret = [9; 16];
         secret[..8].copy_from_slice(&n.to_be_bytes());
         Self {
-            me: Me::of(secret),
+            me: Me::for_tests(secret),
             last: None,
         }
     }
@@ -35,7 +35,7 @@ impl Person {
         let (seq, prev) = self.last.map_or((0, None), |(seq, id)| (seq + 1, Some(id)));
         let line = write(
             Draft {
-                feed: self.me.id,
+                keys: self.me.keys,
                 seq,
                 prev,
                 at,

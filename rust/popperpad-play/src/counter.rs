@@ -14,7 +14,7 @@ use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::value::encode;
 use popperpad_commons::{object, Error, Json, Result};
 use popperpad_core::json::{dumps, loads_utf8, Layout};
-use popperpad_kernels::templates;
+use popperpad_kernels::{proof, templates};
 use popperpad_net::{file, invite, Store};
 use std::path::Path;
 use std::sync::{Arc, Weak};
@@ -45,19 +45,23 @@ pub fn perform(desk: &LocalDesk, what: &str, body: &Json) -> Result<Json> {
             desk.post(text("path")?, &sent).map_err(plain)
         }
         "show" => {
-            read(engine, &game()?)?;
+            let view = read(engine, &game()?)?;
             let path = format!("/api/games/{}", game()?);
             let page = desk.get(&path, &[]).map_err(plain)?;
             let terms = task(engine, &game()?)?;
             let family = terms.get("task").and_then(|task| task.get("family"));
             let form = form_of(family.and_then(Json::as_str).unwrap_or_default());
-            let best = published(engine, &*read(engine, &game()?)?);
-            Ok(
-                object! {"page" => page, "terms" => terms, "answer_form" => form, "best_answer" => best},
-            )
+            let best = published(engine, &view);
+            let settings = terms.get("task").and_then(|task| task.get("params"));
+            // The goals of a proof as text in which only the proofs are missing.
+            let goals = settings.and_then(|settings| proof::to_mm(settings, None).ok());
+            Ok(object! {
+                "page" => page, "terms" => terms.clone(), "answer_form" => form, "best_answer" => best,
+                "start_from" => goals,
+            })
         }
         "check" => Ok(verdict(engine, &*read(engine, &game()?)?)),
-        "payouts" => Ok(payouts(engine, &*read(engine, &game()?)?)),
+        "payouts" => payouts(engine, &*read(engine, &game()?)?),
         "join" => {
             let patches = body.get("patches").and_then(Json::as_u64).unwrap_or(1);
             engine.join(&game()?, patches)?;
@@ -180,7 +184,9 @@ fn form_of(family: &str) -> &'static str {
         "sat" => {
             "{\"assignment\":[1,-2,3]} if all rules can hold, {\"proof\":\"LRAT text\"} if they cannot"
         }
-        "proof" => "a Metamath file, or the JSON that it is turned into: see docs/commons/proofs.md",
+        "proof" => {
+            "start_from with every `$= ? $.` filled in by a Metamath proof, and with lemmas of your own if you like"
+        }
         "pocket" => {
             "whatever the host's program accepts: see the settings. For a level field, a program in Pocket (docs/pocket.md)"
         }
@@ -212,12 +218,17 @@ fn verdict(engine: &Engine, view: &View) -> Json {
         "game" => view.facts.terms.id, "title" => view.facts.terms.title.as_str(), "unit" => view.facts.terms.unit.as_str(),
         "rounds_settled" => view.game.rounds.iter().filter(|round| round.settle.is_some()).count(),
         "owed" => owed.collect::<Vec<_>>(), "faults" => faults.collect::<Vec<_>>(), "stopped" => view.game.halted,
-        "complete" => view.game.needs.is_empty() && !view.partly,
+        "complete" => view.whole(),
     }
 }
 
 /// What a host pays outside PopperPad, with the lines that prove each amount.
-fn payouts(engine: &Engine, view: &View) -> Json {
+fn payouts(engine: &Engine, view: &View) -> Result<Json> {
+    if !view.whole() {
+        return Err(Error::value(
+            "some answers of this game are not here yet, so nobody can say what is owed. Exchange lines first",
+        ));
+    }
     let settles: Vec<Ref> = view.facts.host.values().map(|said| said.mark.id).collect();
     let paid = view
         .game
@@ -227,10 +238,11 @@ fn payouts(engine: &Engine, view: &View) -> Json {
     let body = object! {
         "schema" => "popperpad/commons/payouts/1", "game" => view.facts.terms.id, "host" => view.facts.terms.host,
         "unit" => view.facts.terms.unit.as_str(), "paid" => paid.collect::<Vec<_>>(), "pages" => settles,
-        "stopped" => view.game.halted, "complete" => view.game.needs.is_empty() && !view.partly, "read_by" => engine.me(),
+        "stopped" => view.game.halted, "complete" => view.whole(), "read_by" => engine.me(),
     };
     let raw = encode(&body).expect("whole numbers and texts");
-    object! {"sheet" => body, "signature" => hex::encode(engine.store.me().sign(&raw))}
+    let me = engine.store.me();
+    Ok(object! {"sheet" => body, "keys" => me.keys, "signature" => hex::encode(me.sign(&raw))})
 }
 
 // --- handing it over ------------------------------------------------------------------------------------------------

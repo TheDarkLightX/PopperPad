@@ -208,9 +208,17 @@ fn sentence(engine: &Engine, view: &View, n: u64, settle: &Settle) -> Option<Eve
                 return event("find", format!("{who} settled \"{title}\"."), mine);
             }
             if terms.play == Play::Field {
-                return event("program", format!("{who} wrote the best program in \"{title}\"."), mine);
+                return event(
+                    "program",
+                    format!("{who} wrote the best program in \"{title}\"."),
+                    mine,
+                );
             }
-            event("record", format!("{who} moved the record in \"{title}\"."), mine)
+            event(
+                "record",
+                format!("{who} moved the record in \"{title}\"."),
+                mine,
+            )
         }
     }
 }

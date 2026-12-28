@@ -48,6 +48,13 @@ pub struct Books {
     released: BTreeSet<Ref>,
 }
 
+impl Books {
+    /// Work everything out again at the next look.
+    pub(crate) fn recount(&mut self) {
+        self.stale = true;
+    }
+}
+
 struct Reader<'a> {
     engine: &'a Engine,
     slice: Slice<'a>,
@@ -133,6 +140,17 @@ impl Engine {
     /// Everybody's lines about swaps, and when each of them last wrote anything. That date decides what is late.
     fn swap_feeds(&self, lines: &BTreeMap<Ref, Arc<Entry>>) -> Result<BTreeMap<Key, credit::Feed>> {
         let heads = self.store.heads()?;
+        if self.second.strict() {
+            // Two stories prove nothing now, and nobody wrote anything after the last line that is covered.
+            let seen = heads.iter().filter_map(|head| {
+                let mine = (head.feed == self.me()).then_some(head.at);
+                let covered = || Some(self.second.covered(&self.store, &head.feed)?.at);
+                Some((head.feed, mine.or_else(covered)?))
+            });
+            let believed = lines.values().cloned();
+            let believed = believed.filter(|line| self.second.believes(&self.store, line));
+            return Ok(credit::checked(believed, seen));
+        }
         let whole = heads
             .iter()
             .filter(|head| head.split.is_none())
@@ -412,14 +430,19 @@ impl Engine {
                 let body = object! {"order" => duty.id, "window" => duty.window, "nonce" => hex::encode(nonce)};
                 self.say("challenge", body, &[], &[]).map(|_| ())
             }
-            Task::Close => self
-                .say(
-                    "circle",
-                    object! {"close" => duty.id, "done" => true},
-                    &[],
-                    &[],
-                )
-                .map(|_| ()),
+            Task::Close => {
+                // Strangers can name anybody as the closer. Only a circle that is ours is closed without asking.
+                let book = self.book();
+                let ours = book.circles.get(&duty.id).is_some_and(|ring| {
+                    let me = self.me();
+                    ring.circle.people().contains(&me) || ring.agreed.contains_key(&me)
+                });
+                if !ours {
+                    return Ok(());
+                }
+                let body = object! {"close" => duty.id, "done" => true};
+                self.say("circle", body, &[], &[]).map(|_| ())
+            }
             // The owner of a kept file has gone quiet. It stays for one more whole window, in case they come back.
             Task::Stop => {
                 let slot = format!("quiet:{}", duty.id);

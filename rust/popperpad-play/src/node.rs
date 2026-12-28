@@ -149,6 +149,10 @@ fn work(engine: &Engine, stop: &AtomicBool, turn: Duration) {
 fn exchange(engine: &Engine, store: &Store, sync: &Sync, stop: &AtomicBool, quiet: Duration) {
     let (mut pause, mut seen) = (quiet, 0);
     while !stop.load(Ordering::SeqCst) {
+        // Before the news leaves, so that whoever asks for the second signature can use it at once.
+        if let Err(error) = engine.cover() {
+            engine.trouble(&error);
+        }
         let row = store.latest().unwrap_or(0);
         let report = sync.once(engine.now());
         let met = report.as_ref().is_ok_and(|report| report.answered > 0);
@@ -161,6 +165,7 @@ fn exchange(engine: &Engine, store: &Store, sync: &Sync, stop: &AtomicBool, quie
             (pause * 2).min(LONGEST.max(quiet))
         };
         let reached = || {
+            engine.heard();
             let _ = store.set_setting("last-sync", Some(&engine.now().to_string()));
         };
         if met {

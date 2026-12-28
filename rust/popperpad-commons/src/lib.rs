@@ -4,6 +4,7 @@
 //! which answers count, what is owed, who broke a rule. Nothing here reads a clock, a disk or the network, so two
 //! readers with the same lines always agree.
 
+pub mod bind;
 pub mod credit;
 pub mod entry;
 pub mod facts;
@@ -25,5 +26,5 @@ pub mod value;
 pub mod verdicts;
 
 pub use entry::Entry;
-pub use name::{Key, Ref};
+pub use name::{Key, Keys, Ref};
 pub use popperpad_core::{object, Error, Json, Result};

@@ -1,5 +1,7 @@
 use super::*;
+use popperpad_commons::bind::{self, Cover};
 use popperpad_commons::entry::told_two_stories;
+use popperpad_commons::value::MAX_INT;
 use popperpad_core::object;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
@@ -16,7 +18,7 @@ impl Writer {
         let mut secret = [0; 16];
         secret[..4].copy_from_slice(&seed.to_be_bytes());
         Self {
-            me: Me::of(secret),
+            me: Me::for_tests(secret),
             last: None,
         }
     }
@@ -27,7 +29,7 @@ impl Writer {
 
     fn say(&mut self, kind: &str, body: Json, at: u64) -> Vec<u8> {
         let draft = Draft {
-            feed: self.me.id,
+            keys: self.me.keys,
             seq: self.last.as_ref().map_or(0, |last| last.seq + 1),
             prev: self.last.as_ref().map(|last| last.id),
             at,
@@ -436,6 +438,17 @@ fn the_name_at_the_end_of_a_line_is_read_without_parsing_it() {
         let seq = ann.last.as_ref().expect("a line").seq;
         assert_eq!(whose(&raw), Some((ann.key(), seq)));
     }
+    // No line has a longer end than this one.
+    let draft = Draft {
+        keys: ann.me.keys,
+        seq: MAX_INT,
+        prev: Some(Ref([0; 32])),
+        at: 7,
+        kind: "longestkindofall",
+        body: object! {"text" => "x".repeat(400)},
+    };
+    let last = entry::write(draft, |_| [0; 64]).expect("a line");
+    assert_eq!(whose(&last.raw), Some((ann.key(), MAX_INT)));
     for wrong in [
         &b""[..],
         b",\"feed\":\"",
@@ -1017,4 +1030,78 @@ fn signatures_on_several_threads() {
         let each = begin.elapsed().as_secs_f64() * 1e6 / 8_000.0;
         println!("{threads} threads: {each:.1} us for a line");
     }
+}
+
+// --- the second signature ------------------------------------------------------------------------------------------------
+
+#[test]
+fn everything_we_said_is_signed_twice_in_one_line() {
+    let (_folder, store) = home();
+    assert_eq!(store.bind(5), Ok(None), "nothing said yet");
+    for n in 0..3 {
+        store
+            .append("note", object! {"n" => n}, 5, &[], &[])
+            .expect("a line");
+    }
+    let line = store.bind(6).expect("a store").expect("a line");
+    assert_eq!((line.seq, line.at, bind::read(&line)), (3, 6, Ok(2)));
+    assert_eq!(store.bind(7), Ok(None), "nothing new");
+    let next = store
+        .append("note", object! {"n" => 3}, 8, &[], &[])
+        .expect("a line");
+    assert_eq!(next.prev, Some(line.id));
+    let line = store.bind(9).expect("a store").expect("a line");
+    assert_eq!(bind::read(&line), Ok(4));
+
+    // Others take it in like any line, and can check it.
+    let (_other, other) = home();
+    let raws = store.raws(&store.me().id, 0, usize::MAX).expect("a feed");
+    assert_eq!(take(&other, &raws).added.len(), 6);
+    let there = other.feed(&store.me().id, 0, 9).expect("a feed");
+    let cover = Cover::of(there.iter().map(|line| &**line), |line| {
+        bind::read(line).is_ok()
+    });
+    assert_eq!((cover.last(), cover.split()), (Some(4), None));
+    audit(&store);
+    audit(&other);
+}
+
+/// A second signature vouches for every line before it, so there must be none that this computer did not write.
+#[test]
+fn nothing_is_signed_twice_while_somebody_else_may_have_written_it() {
+    let (_folder, store) = home();
+    let first = store
+        .append("note", object! {"n" => 0}, 5, &[], &[])
+        .expect("a line");
+    let mut thief = Writer {
+        me: store.me().clone(),
+        last: Some((*first).clone()),
+    };
+    take(&store, &[thief.say("note", object! {"n" => 1}, 6)]);
+    assert_eq!(store.bind(7).expect_err("not ours").class, NOT_SURE);
+    assert_eq!(count(&store, "entries"), 2);
+}
+
+/// The signature takes most of a second. A line that lands in this time is not covered by it, and nothing contradicts.
+#[test]
+fn a_line_that_comes_in_between_is_covered_the_next_time() {
+    let (_folder, store) = home();
+    store
+        .append("note", object! {"n" => 0}, 5, &[], &[])
+        .expect("a line");
+    let bound = std::thread::scope(|scope| {
+        let signing = scope.spawn(|| store.bind(6));
+        let mut n = 0;
+        while !signing.is_finished() {
+            n += 1;
+            store
+                .append("note", object! {"n" => n}, 6, &[], &[])
+                .expect("the store stays open");
+        }
+        signing.join().expect("no panic")
+    });
+    assert_eq!(bound, Ok(None));
+    let line = store.bind(7).expect("a store").expect("a line");
+    assert_eq!(bind::read(&line), Ok(line.seq - 1));
+    audit(&store);
 }

@@ -53,7 +53,9 @@ pub fn families(now: u64, me: &Key) -> Json {
 
 /// Problems worth posting, to start from. The form cannot show the programs of a contest, so those are left out.
 fn ready(now: u64, me: &Key) -> Vec<Json> {
-    let shown = templates::all().into_iter().filter(|template| template.family != own::NAME);
+    let shown = templates::all()
+        .into_iter()
+        .filter(|template| template.family != own::NAME);
     shown
         .filter_map(|template| {
             // Any witness will do: only the clock and the settings are read from this.
@@ -79,34 +81,53 @@ impl LocalDesk {
         let draft = field(body, "draft")?;
         let look = body.get("look").and_then(Json::as_bool) == Some(true);
         let play = draft.get("play").and_then(Json::as_str).and_then(Play::of);
-        let play = play.ok_or_else(|| Refuse::new("play", "Choose how people should work on it."))?;
+        let play =
+            play.ok_or_else(|| Refuse::new("play", "Choose how people should work on it."))?;
         let family = text_of(draft, "family")?;
         let kernel = popperpad_kernels::get(&family)
             .filter(|kernel| kernel.uses().contains(&Use::Game(play)))
-            .ok_or_else(|| Refuse::new("family", "This kind of problem can't be played this way."))?;
+            .ok_or_else(|| {
+                Refuse::new("family", "This kind of problem can't be played this way.")
+            })?;
         let params = own::settings(&family, field(draft, "params")?)?;
         kernel.admit(&params)?;
         let (mut title, about) = (text_of(draft, "title")?, text_of(draft, "about")?);
         if look && title.is_empty() {
             title = "A problem".into();
         }
-        let cause = draft.get("cause").and_then(Json::as_str).unwrap_or_default().trim();
+        let cause = draft
+            .get("cause")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .trim();
         let (work, rounds) = (number_of(draft, "work")?, number_of(draft, "rounds")?);
         let pause = work.min(LONGEST_PAUSE);
         let sweep = play == Play::Sweep;
         let witnesses = self.witnesses()?;
         if !sweep && witnesses.is_empty() {
-            return Err(Refuse::new("witness", "Sealed answers need somebody besides you who sees them arrive.")
-                .act("Invite a friend first"));
+            return Err(Refuse::new(
+                "witness",
+                "Sealed answers need somebody besides you who sees them arrive.",
+            )
+            .act("Invite a friend first"));
         }
-        let unit = draft.get("unit").and_then(Json::as_str).unwrap_or("credits");
+        let unit = draft
+            .get("unit")
+            .and_then(Json::as_str)
+            .unwrap_or("credits");
         let (size, count, bar, reward) = if sweep {
             let budget = number_of(draft, "budget")?;
-            let reward = object! {"unit" => unit, "rate" => number_of(draft, "rate")?, "budget" => budget};
+            let reward =
+                object! {"unit" => unit, "rate" => number_of(draft, "rate")?, "budget" => budget};
             // How a problem is cut follows from its settings, so the form only asks how many pieces to offer.
             let cut = kernel.cut(&params)?;
             let bar = cut.size.saturating_mul(seat_patches(budget));
-            (cut.size, number_of(draft, "count")?.min(cut.count), bar, reward)
+            (
+                cut.size,
+                number_of(draft, "count")?.min(cut.count),
+                bar,
+                reward,
+            )
         } else {
             let reward = object! {
                 "unit" => unit, "pot" => number_of(draft, "pot")?, "start" => number_of(draft, "start")?,
@@ -132,7 +153,8 @@ impl LocalDesk {
         let terms = self.engine.rehearse(&body)?;
         popperpad_kernels::admit(&terms)?;
         if look {
-            let most = u64::try_from(terms.most_paid()).unwrap_or(popperpad_commons::value::MAX_INT);
+            let most =
+                u64::try_from(terms.most_paid()).unwrap_or(popperpad_commons::value::MAX_INT);
             return Ok(object! {
                 "most" => most, "size" => terms.size, "count" => terms.count, "opens" => terms.clock.opens,
                 "ends" => window(&terms, terms.clock.rounds - 1).due,
@@ -146,7 +168,14 @@ impl LocalDesk {
     /// People who know me both ways and were here last, at most three and an odd number.
     pub(crate) fn witnesses(&self) -> popperpad_commons::Result<Vec<Key>> {
         let mut friends = self.friends()?;
-        let seen = |key: &Key| self.engine.store.head(key).ok().flatten().map_or(0, |head| head.at);
+        let seen = |key: &Key| {
+            self.engine
+                .store
+                .head(key)
+                .ok()
+                .flatten()
+                .map_or(0, |head| head.at)
+        };
         friends.sort_by_key(|key| std::cmp::Reverse(seen(key)));
         friends.truncate(WITNESSES);
         if friends.len().is_multiple_of(2) {

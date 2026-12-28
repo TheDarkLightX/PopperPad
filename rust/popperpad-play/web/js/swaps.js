@@ -827,7 +827,7 @@ function shelf(items, people) {
           }),
           {
             id: "keep-path",
-            hint: "They can read what you give them. Lock private files first, and keep your own copy.",
+            hint: "They get a locked copy that only you can open again. Keep your own copy all the same.",
           },
         ),
         h(

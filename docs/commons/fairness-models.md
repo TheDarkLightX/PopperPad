@@ -71,6 +71,32 @@ it is ever paid is another matter: no rule here can make somebody pay.
 - **Somebody who tells two stories** is caught as soon as one person has seen both. Until then, readers of the other
   story may wait for lines that never come.
 
+- **A last round can be called off.** If the lock of the last round comes too late, the answers stay sealed and nobody is
+  paid. In any other round they play again.
+
+## Known holes, not closed yet
+
+A review by an independent attacker found these. Each was acted out, and each can be closed without changing the format of
+lines.
+
+- **Places for newcomers in sealed games can be computed in advance.** The lots that decide who gets in when more than 256
+  newcomers come are known when the game opens. Somebody who tries a few thousand keys can fill every place ahead of one
+  chosen newcomer in every round. The plan is to draw the lots from what the witnesses write after the close.
+- **A host can show a dealt round late** to everybody but a friend. The others have no time to work, and there is no mark.
+  The plan is that witnesses stamp deals as they stamp lists of answers.
+- **A reader can be blinded.** Somebody who writes hundreds of contradicting lines under one key can fill the space that
+  your computer keeps for such a key. If the page of a host then names a line of that key which your computer refused, it
+  cannot read the game. The plan is that lines named by a page always find room.
+- **A keeper can be asked too late.** An owner who dates a question in time and sends it after the window costs the keeper
+  that window, and nobody else can tell. The plan is that the keeper notes when a question came and stops.
+- **A record can be padded with copies.** Somebody can hand in an answer that is already public under many keys, and each
+  of them has a deed that others believe. The plan is that only an answer the asker thanked for counts.
+- **Pages can be made slow.** One stranger with a few thousand games or requests makes the lists of problems and swaps take
+  ten seconds and more, and what strangers write about swaps stays in memory until PopperPad ends. Both need limits.
+- **A finished frontier goes on talking.** People ask, witnesses stamp and the host deals empty rounds until the last round
+  of the game is over. It costs space, not money.
+- **A seat never lapses**, so a large computer that works under many keys keeps the seats it once earned.
+
 ## The draw of a Level Field
 
 Every named witness promises a chain of secret values before the game. The host publishes the locked list of programs,

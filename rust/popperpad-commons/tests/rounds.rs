@@ -1045,9 +1045,9 @@ fn lines_are_accepted_only_as_their_exact_bytes() {
         assert!(entry::read(&raw).is_err());
     }
     // Nor can a line be written that nobody could read.
-    let ana = world.id("ana");
+    let keys = world.person("ana").last().keys;
     let draft = |seq, kind, body| Draft {
-        feed: ana,
+        keys,
         seq,
         prev: None,
         at: 0,

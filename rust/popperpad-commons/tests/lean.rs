@@ -13,7 +13,7 @@ use popperpad_commons::seats::{deal, level, LOBBY, MOST_SEATED};
 use popperpad_commons::seed::Bytes;
 use popperpad_commons::shelf::once_in;
 use popperpad_commons::terms::{Clock, Play, Reward, Terms};
-use popperpad_commons::{object, Json, Key, Ref, Result};
+use popperpad_commons::{object, Json, Key, Keys, Ref, Result};
 use popperpad_core::json::loads_bytes;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -312,7 +312,7 @@ impl Judge for Silence {
     }
 }
 
-/// Lines whose signature nobody looks at.
+/// Lines whose keys and signature nobody looks at.
 #[derive(Default)]
 struct Feeds(BTreeMap<Key, Vec<Arc<Entry>>>);
 
@@ -320,7 +320,10 @@ impl Feeds {
     fn say(&mut self, who: Key, kind: &str, body: Json) -> Ref {
         let feed = self.0.entry(who).or_default();
         let draft = Draft {
-            feed: who,
+            keys: Keys {
+                line: who.0,
+                bind: who.0,
+            },
             seq: feed.len() as u64,
             prev: feed.last().map(|line| line.id),
             at: 1_000,
@@ -328,7 +331,7 @@ impl Feeds {
             body,
         };
         let line = entry::write(draft, |_| [0; 64]).expect("a line");
-        feed.push(Arc::new(line));
+        feed.push(Arc::new(Entry { feed: who, ..line }));
         feed.last().expect("the line just written").id
     }
 

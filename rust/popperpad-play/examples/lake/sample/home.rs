@@ -379,7 +379,7 @@ impl Scene {
         }
         let about = object! {
             "version" => "0.2.0", "folder" => "~/.popperpad/commons", "address" => "127.0.0.1:47474",
-            "key" => format!("ed25519 {}", ME.id()),
+            "key" => ME.id(),
         };
         object! {
             "me" => self.me(), "experience" => experience, "record" => record, "finds" => finds,

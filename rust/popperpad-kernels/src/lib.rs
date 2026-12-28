@@ -15,6 +15,7 @@ mod labs;
 mod magma;
 mod matmul;
 mod pocket;
+pub mod proof;
 pub mod puzzles;
 mod quiet;
 mod read;
@@ -157,6 +158,7 @@ pub fn all() -> &'static [&'static dyn Family] {
         &sorting::Sorting,
         &colouring::Colouring,
         &pocket::Pocket,
+        &proof::Proof,
     ]
 }
 

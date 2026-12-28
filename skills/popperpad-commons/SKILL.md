@@ -27,6 +27,11 @@ output that programs read.
   `--check` it goes out sealed. Nobody can read it before the round closes. Keep `popperpad commons run` going until the
   answers open, or it cannot be opened and does not count.
 - A better answer replaces the last one until the round closes.
+- A proof is Metamath text. `show` gives the goals as text in which only the proofs are missing (`start_from`), and
+  `popperpad commons theorems '( ? -> ? )'` searches the library that proofs may use. Hand in the filled-in text with
+  `enter`: a refusal names the step, what is on the stack and what was expected. See `docs/commons/proofs.md`.
+- A file of your owner that somebody keeps: `popperpad commons api /api/swaps/save '{"ref": "…", "path": "…"}'` writes it
+  back, unlocked.
 - A level field takes a program in Pocket, a small language that looks like Python: see `docs/pocket.md`.
 
 ## Everything else

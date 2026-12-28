@@ -1506,6 +1506,9 @@ fn many_offers_at_once_share_one_line() {
     assert_eq!(room_for(&book, ben, &offers[0], &taken), 10);
 }
 
+/// An order somebody works on: its name, who pays, in whose promises, and how much.
+type Job = (Ref, Key, Key, u64);
+
 /// Ben says yes only to what fits. Everybody else is one attacker with as many keys as they like, who works for ben now
 /// and then, hands promises around, pays with them and signs second stories.
 ///
@@ -1520,7 +1523,7 @@ fn no_attacker_gets_more_than_a_tenth_ahead() {
         let (mut names, mut stories) = (Vec::new(), Vec::new());
         let (mut did, mut got): (BTreeMap<Key, u64>, BTreeMap<Key, u64>) = Default::default();
         let (mut offers, mut taken) = (Vec::new(), BTreeSet::new());
-        let mut jobs: Vec<(Ref, Key, Key, u64)> = Vec::new();
+        let mut jobs: Vec<Job> = Vec::new();
         for _ in 0..90 {
             world.now += 1;
             while names.len() < 4 {
@@ -1592,7 +1595,7 @@ fn no_attacker_gets_more_than_a_tenth_ahead() {
                 .collect::<BTreeSet<_>>()
             {
                 let line = did.get(&who).copied().unwrap_or(0) / 10;
-                let sum = |mine: &dyn Fn(&(Ref, Key, Key, u64)) -> bool| -> u64 {
+                let sum = |mine: &dyn Fn(&Job) -> bool| -> u64 {
                     let mine = jobs.iter().filter(|job| job.2 != ben && mine(job));
                     mine.map(|job| job.3).sum()
                 };

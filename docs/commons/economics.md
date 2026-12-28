@@ -98,9 +98,12 @@ closes the answers open, every reader's computer runs the check again, and the b
 ## Lending and barter
 
 Credit between strangers fails when it costs nothing to start over with a new name. The rule is that you only extend
-credit against work that was already done for you: **you accept at most a tenth of the checked work somebody has done for
-you, in their promises**. Somebody new starts at zero and goes first. If they never pay, you lose at most that share of
-what you already received. `loss_bound` in `Credit.lean` proves it for any number of keys.
+credit against work that was already done for you: **at most a tenth of the checked work somebody has done for you may
+hang on their word**. That counts the promises of theirs you hold, requests you said yes to, and work whose payment
+vanished because somebody signed two stories. If somebody pays with another person's promises, both need that much room.
+Somebody new starts at zero and goes first. Above the limit your computer does nothing unless you say that you go first,
+and then you can lose all of that work. `loss_bound` in `Credit.lean` proves the limit for a simplified model. A game that
+pays in the promises of its host is a loan to the host, and there you judge for yourself.
 
 Promises can be passed on, given as a gift, or cancelled in a circle: if Ana owes Ben, Ben owes Cleo and Cleo owes Ana,
 all three debts can end together. Nobody's position changes (`Circles.lean`). One named person closes a circle, and
@@ -116,11 +119,19 @@ one such question 12 times in 100, and three in a row less than twice in 1,000. 
 passes a month of daily questions with a chance below 1 in 400 (`Audit.lean`). Losing a few bytes goes unnoticed for
 long, so files should be cut with spare pieces before they are handed out.
 
+A keeper earns a promise for every window in which they answered the question. A window without a question counts too,
+unless the last question before it failed. A right answer shows that the keeper could get the pieces, not that they are on
+the keeper's own disk.
+
 ## Good causes
 
 The games pay most where checking is cheap and the answer is wanted: covering arrays (shorter test lists for devices and
-software), matrix multiplication schemes, low-echo signals, error-correcting codes, counterexamples in algebra. Each
+software), matrix multiplication schemes, low-echo signals, error-correcting codes, theorems and counterexamples. Each
 family says plainly whether it is open science, useful, or practice.
+
+The ready-made frontiers pay nothing: their patches take well under a second, so pay would not match work. A frontier whose
+patches are hard to find and quick to check (`labs-starts`) is built, but we could not yet say honestly how long a patch
+takes, so there is no ready-made game with it. Hosts can post paying frontiers of their own.
 
 PopperPad does not multiply pay by a "usefulness" score. Other networks tried, and the label was gamed. The host says
 what an answer is worth by paying for it, and the page shows the cause.
@@ -130,7 +141,7 @@ what an answer is worth by paying for it, and the page shows the cause.
 - Experience comes from doing something for the first time, from milestones at 1, 2, 4, 8 and so on, and from weeks in
   which you helped. The number of weeks only rises. There is no streak to lose.
 - A track record is computed by each reader from the public lines, per kind of work, with who asked for it. Work that
-  somebody posted for themselves counts for nobody else.
+  somebody posted for themselves counts for nobody else, as long as both used the same key.
 - Neither changes pay, seats or the odds of anything. The board shows a few people above you and a few below.
 
 ## What older systems taught

@@ -409,7 +409,7 @@ impl Flood {
         let key = |n: u64| {
             let mut secret = [7; 16];
             secret[..8].copy_from_slice(&n.to_be_bytes());
-            popperpad_net::Me::of(secret)
+            popperpad_net::Me::for_tests(secret)
         };
         Self((0..count).map(|n| (key(n), None)).collect())
     }
@@ -425,7 +425,7 @@ impl Flood {
             for (kind, body) in [("ask", ask), ("result", result)] {
                 let (seq, prev) = last.map_or((0, None), |(seq, id)| (seq + 1, Some(id)));
                 let draft = Draft {
-                    feed: me.id,
+                    keys: me.keys,
                     seq,
                     prev,
                     at: now,

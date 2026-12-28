@@ -38,8 +38,9 @@ popperpad play
 | **Break it** | Somebody claims something. Send a proof or a counterexample. |
 | **Level Field** | Send a small program. All programs get the same number of steps on the same instances, drawn after the last one was sealed. Once a round runs, a faster computer changes nothing. |
 | **Ask for help** | Ask one person, or anybody, to run a search. Pay with a promise: "I owe you 40 units of work". |
-| **Keep a file** | Somebody keeps your file and proves again and again that it is still there. |
+| **Keep a file** | Somebody keeps a locked copy of your file and proves again and again that it is still there. |
 | **Close a circle** | Ana owes Ben, Ben owes Cleo, Cleo owes Ana: one click and nobody owes anything. |
+| **Prove a theorem** | Post a statement with a bounty, and let people and their AI agents look for the proof. Every computer checks it in milliseconds. [How it works](proofs.md) |
 | **Post a problem** | Pick a ready-made one or set your own, name three people as witnesses, and anybody can work on it. |
 
 Everything also works without the page, on a computer without a screen or for a program that acts for you:
@@ -117,9 +118,9 @@ the tiny language are the protection. The page lists what really holds a job on 
 Many computers don't tell their temperature, most ARM boards among them. Then nothing runs until you allow it, and it
 runs gently: one core, at most a quarter of the time.
 
-Everything you publish is public and stays public: your key, the name you chose, and what you did in games and swaps.
-Kept files are readable by the person who keeps them and by anybody who learns their name, so encrypt private files
-first.
+Everything you publish is public and stays public: your key, the name you chose, and what you did in games and swaps. A
+file that somebody keeps for you leaves your computer locked. Only your twelve words open it again. Others see how long it
+is, and not what it is called.
 
 ## Your twelve words
 

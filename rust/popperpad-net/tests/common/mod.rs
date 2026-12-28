@@ -95,14 +95,14 @@ impl Writer {
         let mut secret = [0; 16];
         secret[..4].copy_from_slice(&seed.to_be_bytes());
         Self {
-            me: Me::of(secret),
+            me: Me::for_tests(secret),
             last: None,
         }
     }
 
     pub fn say(&mut self, kind: &str, body: Json) -> Vec<u8> {
         let draft = Draft {
-            feed: self.me.id,
+            keys: self.me.keys,
             seq: self.last.as_ref().map_or(0, |last| last.seq + 1),
             prev: self.last.as_ref().map(|last| last.id),
             at: NOW,

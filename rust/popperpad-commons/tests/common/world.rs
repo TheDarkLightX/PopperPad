@@ -9,7 +9,7 @@ use popperpad_commons::rounds::{self, gather, Facts, Invited, Step};
 use popperpad_commons::seed::Bytes;
 use popperpad_commons::terms::{self, Clock, Play, Terms};
 use popperpad_commons::value::{bad, decode, encode, uint, Bounds, MAX_INT};
-use popperpad_commons::{object, page, Json, Key, Ref, Result};
+use popperpad_commons::{object, page, Json, Key, Keys, Ref, Result};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -19,6 +19,7 @@ pub const PATIENCE: u64 = 5;
 
 pub struct Person {
     pub id: Key,
+    keys: Keys,
     pub feed: Vec<Entry>,
     pub secret: Bytes,
     signer: SigningKey,
@@ -27,8 +28,14 @@ pub struct Person {
 impl Person {
     fn new(name: &str) -> Self {
         let signer = SigningKey::from_bytes(&Sha256::digest(name).into());
+        // Nobody holds the second private key of these people. The rules never ask for it.
+        let keys = Keys {
+            line: signer.verifying_key().to_bytes(),
+            bind: Sha256::digest(format!("second {name}")).into(),
+        };
         Self {
-            id: Key(signer.verifying_key().to_bytes()),
+            id: keys.name(),
+            keys,
             feed: Vec::new(),
             secret: Sha256::digest(format!("secret {name}")).into(),
             signer,
@@ -42,7 +49,7 @@ impl Person {
     fn say(&mut self, kind: &str, body: Json, at: u64) -> Ref {
         let last = self.feed.last();
         let draft = Draft {
-            feed: self.id,
+            keys: self.keys,
             seq: self.feed.len() as u64,
             prev: last.map(|line| line.id),
             at,
@@ -268,10 +275,13 @@ impl World {
         }
     }
 
-    /// A line of a key that is nobody. Its signature is wrong, which only the store looks at.
+    /// A line of a key that is nobody. Its keys and its signature are wrong, which only the store looks at.
     pub fn stranger(&mut self, who: Key, seq: u64, kind: &str, body: Json) {
         let draft = Draft {
-            feed: who,
+            keys: Keys {
+                line: who.0,
+                bind: who.0,
+            },
             seq,
             prev: (seq > 0).then_some(Ref([0; 32])),
             at: self.now,
@@ -279,7 +289,7 @@ impl World {
             body,
         };
         let line = entry::write(draft, |_| [0; 64]).expect("a line");
-        self.crowd.push(line);
+        self.crowd.push(Entry { feed: who, ..line });
     }
 
     /// The bytes that a line names under `page`.

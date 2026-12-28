@@ -87,6 +87,48 @@ sees the key.
 The page is served to this computer only, on an address nobody else can reach. It needs a key that only the program that
 started it knows. It loads nothing from the internet.
 
+## Quantum computers
+
+A large quantum computer, which nobody has yet, could compute an Ed25519 private key from the public one. Whoever has
+one could write lines in other people's names. By using an old number again they could also make an honest person look
+like somebody who told two stories. Seals, draws and the names of files rest on SHA-256 alone and would hold.
+
+A name cannot be changed later, so names are ready for that day now:
+
+- **A name is the hash of two public keys.** One is Ed25519 and signs every line. The other is SLH-DSA-SHA2-128s, the
+  most cautious of the new standards (FIPS 205), because it rests on SHA-256 alone too. Both follow from the twelve
+  words. Every line carries both public keys, so it can still be checked alone.
+- **A line of the kind `bind` carries a signature by the second key** over the feed, the number and the hash of the
+  line before it. Each line names the one before, so this one signature holds for everything said until then. To
+  relays and stores it is a line like any other.
+- **Every reader has a switch, "Ask for the second signature".** While it is off, `bind` lines change nothing. With it on,
+  only covered lines count in games and swaps, and two stories are no longer held against anybody, because whoever broke
+  the first key can make them up. Somebody who broke it can still write lines, but nobody with the switch on listens to
+  them, and the honest person goes on under the same name.
+
+A computer writes a `bind` once a day if it wrote anything, and before each exchange while its own switch is on. The second
+signature vouches for every line before it. A name that never wrote one has nothing left when the switch goes on, until
+its owner comes back and writes one.
+
+It costs 138 bytes in every line, and about 11 kB, half a second of one processor core to sign and a third of a
+millisecond to check for each `bind`.
+
+What this does not do:
+
+- **Lines after the last `bind` are not protected.** They may be forged, and their author may also leave them uncovered
+  on purpose and deny them later. Once the switch is on, wait for the `bind` before you rely on a line.
+- **The switch forgives.** Two stories stop counting as proof, even if they were told long before anybody could break a
+  key. So it should stay off until there is a reason. The lines themselves hold enough to tell a real double story, with
+  both sides covered, from a forged one (`Cover::proves`), but the store does not keep all of them yet.
+- **It does not keep a forger from being a nuisance.** The store keeps the chain that came first, and beside it only a
+  limited amount of lines that contradict it. It does not look at second signatures when it chooses. Somebody who can
+  forge lines could fill that space, or make a person's own computer stop and ask who else is writing.
+- **Nothing here is secret.** Lines are public, and many relays are reached over plain http. What travels proves itself,
+  so there is no recorded traffic that a later computer could open. There are no zero-knowledge proofs built on
+  pairings either, which would fall together with Ed25519.
+- **The code behind the second signature has not been audited.** It passes the official test vectors of NIST. A mistake
+  in it could not let anybody in by itself, because every line needs its Ed25519 signature as well.
+
 ## What is not there
 
 - **Finding strangers.** Somebody has to give you an address first: a friend's link, or a relay's address. There is no

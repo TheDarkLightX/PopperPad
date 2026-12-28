@@ -437,7 +437,7 @@ const details = (about) =>
         ["Version", about.version],
         ["Folder", about.folder],
         ["Address", about.address],
-        ["Your public key", about.key],
+        ["Your name in full", about.key],
       ]
         .filter(([, value]) => value)
         .map(([name, value]) => h("div", {}, h("dt", {}, name), h("dd", {}, h("code", {}, value)))),

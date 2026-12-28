@@ -153,10 +153,12 @@ fn a_story_told_differently_to_two_relays_is_found_out() {
     let key = cheat.me.id;
     assert_eq!(forks, BTreeSet::from([key]));
     let head = reader.store.head(&key).expect("a store").expect("a feed");
-    assert_eq!(
-        head.split,
-        Some(300),
-        "the first number that was used twice"
+    // The room for the second story ends inside it. When the lines after the first story come before those beside it,
+    // they fill that room, and the place where the two part stays unknown.
+    assert!(
+        head.split.is_some_and(|split| (300..320).contains(&split)),
+        "{:?}",
+        head.split
     );
     assert!(reader.store.proof(&key).expect("a store").is_some());
     let lines = reader.all().len();
@@ -264,7 +266,7 @@ fn a_relay_that_never_saw_a_restored_key_proves_nothing() {
 fn backdated(who: &Writer) -> Vec<u8> {
     let last = who.last.as_ref().expect("a line before");
     let draft = Draft {
-        feed: who.me.id,
+        keys: who.me.keys,
         seq: last.seq + 1,
         prev: Some(last.id),
         at: last.at - 1,

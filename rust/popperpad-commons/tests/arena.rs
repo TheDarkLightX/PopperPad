@@ -19,7 +19,7 @@ use popperpad_commons::rounds::{gather, window, Facts, Invited, World};
 use popperpad_commons::seed::Bytes;
 use popperpad_commons::terms::{self, Play, Terms};
 use popperpad_commons::value::{decode, encode, uint, Bounds, MAX_INT};
-use popperpad_commons::{object, plan, Error, Json, Key, Ref, Result};
+use popperpad_commons::{object, plan, Error, Json, Key, Keys, Ref, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -216,16 +216,21 @@ impl Arena {
     ) -> Ref {
         let dated = last.map_or(dated, |(_, _, at)| dated.max(at));
         let seq = last.map_or(0, |(_, seq, _)| seq + 1);
+        let feed = self.people[who].id;
         let draft = Draft {
-            feed: self.people[who].id,
+            keys: Keys {
+                line: feed.0,
+                bind: feed.0,
+            },
             seq,
             prev: last.map(|(id, _, _)| id),
             at: dated,
             kind,
             body,
         };
-        // The store checks signatures. The rules never look at them.
+        // The store checks keys and signatures. The rules never look at them.
         let line = entry::write(draft, |_| [0; 64]).expect("a line");
+        let line = Entry { feed, ..line };
         let id = line.id;
         if self.place.contains_key(&id) {
             return id;

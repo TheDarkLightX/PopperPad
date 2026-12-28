@@ -14,6 +14,7 @@ popperpad-helper = { path = "../popperpad-helper" }
 popperpad-kernels = { path = "../popperpad-kernels" }
 popperpad-net = { path = "../popperpad-net" }
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+chacha20 = "0.10"
 getrandom = "0.4"
 hex = "0.4"
 # Its smallest useful part: one kind of connection, and no router, because every address is a name in a table.

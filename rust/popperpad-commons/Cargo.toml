@@ -9,11 +9,15 @@ publish.workspace = true
 
 [dependencies]
 popperpad-core = { path = "../popperpad-core" }
+# SLH-DSA of FIPS 205 without unsafe code, and only the one set of parameters that is used here.
+fips205 = { version = "0.5", default-features = false, features = ["slh-dsa-sha2-128s"] }
 hex = "0.4"
 sha2 = "0.10"
 
 [dev-dependencies]
 ed25519-dalek = { version = "3", default-features = false, features = ["fast"] }
+# Signing with the second key, which only the tests of this crate do.
+fips205 = { version = "0.5", default-features = false, features = ["default-rng"] }
 
 [lints]
 workspace = true

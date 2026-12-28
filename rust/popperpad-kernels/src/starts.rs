@@ -5,7 +5,7 @@
 //! long search and is checked in L²/2 additions, so a host can pay for the row and not for the time somebody says it
 //! took.
 //!
-//! **No row answers two pieces.** Piece i gets the signs `signs(b, s, i)`, and for one salt that is a different pattern
+//! **No row answers two pieces.** Piece i gets the signs `pattern(b, s, i)`, and for one salt that is a different pattern
 //! for every i.
 //!
 //! **Eight rows have the same energy**: turn all signs round, turn every second one round, read the row backwards, or
@@ -15,6 +15,11 @@
 //! game with a chance of (pieces in the game) / 2^b. A game may use at most one pattern in 64, so that is at most 1.6 %
 //! more pay for the same search. The same bound holds for rows kept from an earlier game with another salt, and for
 //! rows that somebody finds without looking at the given signs.
+//!
+//! **Not all beginnings are equally hard.** With 92 signs, 20 of them given, and an energy of at most 702, twenty pieces
+//! were searched for 15 core-seconds each. Together they gave 43 rows, one for every 7 seconds, but 8 of the pieces gave
+//! none. With equal chances about 2 would have. So a fixed pay for a piece is fair only on average over many pieces, and
+//! a host should not promise that a piece takes a certain time. How long the hard ones take has not been measured.
 
 use crate::labs::{drawn, energy, lowest, row, written};
 use crate::quiet::{Free, Tabu};
@@ -28,7 +33,8 @@ use popperpad_core::{object, Json, Result};
 
 /// Below this, a third of the row is less than the two pluses and 8 given signs.
 const LEAST_LENGTH: u64 = 30;
-/// Twice the longest length anybody has searched without a mirror symmetry, which given first signs would break.
+/// Twice the 120 signs up to which the search of 2025 went that did not lean on a mirror symmetry (see records.rs). Given
+/// first signs leave few rows with that symmetry.
 const MOST_LENGTH: u64 = 240;
 /// Turned by the first two signs, see above.
 const PLUSES: usize = 2;
@@ -54,10 +60,12 @@ fn settings(params: &Json) -> Result<Settings> {
     )?;
     let length = fields.between("length", LEAST_LENGTH, MOST_LENGTH)?;
     let energy = fields.between("energy", 1, MAX_INT)?;
+    // A merit factor L²/(2E) of 6. Long rows made from the squares modulo a prime reach about that by a formula (Tom
+    // Høholdt and Helge Jensen, 1988), and the average row has a merit factor of 1.
     let loudest = length * length / 12;
     if energy > loudest {
         return bad(format!(
-            "rows of {length} signs with an energy above {loudest} come without a search, so nobody should be paid for one"
+            "an energy above {loudest} asks too little of a row of {length} signs for anybody to be paid for it"
         ));
     }
     possible(energy, lowest(length as usize), true)?;
@@ -90,12 +98,14 @@ impl Settings {
         1 << self.given
     }
 
-    /// Mean core-seconds for one piece.
+    /// Core-seconds for one row, on average over all beginnings. Some take several times as long, see above.
     fn seconds(&self) -> u64 {
-        // The energy that is as hard to reach with 92 signs, where the merit factor L²/(2E) says how hard it is.
+        // Measured with 92 signs, 20 of them given: 7 s for an energy of 702 (43 rows), 25 s for 682 (12 rows), 150 s for
+        // 654 (2 rows). Other lengths are only guessed: as hard as 92 signs with the same merit factor L²/(2E), and
+        // twice as hard for every 8 signs more.
         let (length, energy) = (self.length as f64, self.energy as f64);
         let alike = energy * (92.0 / length).powi(2);
-        let seconds = 60.0 * ((682.0 - alike) / 17.5 + (length - 92.0) * 0.09).exp();
+        let seconds = 7.0 * ((702.0 - alike) / 15.7).exp() * ((length - 92.0) / 8.0).exp2();
         seconds.clamp(1.0, 1e9) as u64
     }
 
@@ -150,7 +160,7 @@ impl Family for Starts {
          clearly. Each piece begins with other signs, so no two people search the same rows. A row counts when its echo \
          is weak enough, which takes a long search and a moment to check. Above 66 signs nobody knows the best row, so \
          every row found is also a try at a better one. It is a search and not a proof: no number of rows shows that a \
-         better one does not exist."
+         better one does not exist. Some beginnings take several times as long as others."
     }
 
     fn uses(&self) -> &'static [Use] {

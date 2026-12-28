@@ -24,6 +24,7 @@ mod take;
 mod tests;
 
 use crate::identity::{self, step, Me};
+use popperpad_commons::bind;
 use popperpad_commons::entry::{self, Draft};
 use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::page::MAX_PAGE;
@@ -370,26 +371,8 @@ impl Store {
             return bad("a file is empty or too large");
         }
         self.write(|db| {
-            if let Some(name) = get(db, "unsure")? {
-                return Err(Error::new(NOT_SURE, Unsure::of(&name).text()).into());
-            }
-            let feed = feed(db, self.me.id)?;
-            let last = feed.as_ref().map(|feed| &feed.head);
-            if last.is_some_and(|head| head.split.is_some()) {
-                return say("This key has told two different stories, so nobody can follow it any further.");
-            }
-            if last.is_some_and(|head| now + CLOCK_SLIP < head.at) {
-                return say("The clock of this computer is behind the last thing you wrote. Set it right first.");
-            }
-            let draft = Draft {
-                feed: self.me.id,
-                seq: last.map_or(0, |head| head.seq + 1),
-                prev: last.map(|head| head.id),
-                at: last.map_or(now, |head| now.max(head.at)),
-                kind,
-                body,
-            };
-            let new = entry::write(draft, |message| self.me.sign(message))?;
+            let feed = self.may_write(db, now)?;
+            let new = self.next(feed.as_ref(), kind, body, now)?;
             for (kind, name, value) in private {
                 keep_private(db, kind, name, value)?;
                 step();
@@ -398,20 +381,91 @@ impl Store {
                 self.keep_own(db, data, now)?;
                 step();
             }
-            let row = match feed {
-                Some(feed) => feed.row,
-                None => new_feed(db, &new, Lane::Own, now)?,
-            };
-            let size = add_line(db, row, &new, true)?;
-            step();
-            grow(db, row, &new, size, now)?;
-            step();
-            for name in names(&new.body) {
-                if !blobs::pin(db, &name, "own")? {
-                    return say("a line of our own must come with the bytes it names");
-                }
+            self.add_own(db, feed.as_ref(), new, now)
+        })
+    }
+
+    /// Our own feed so far, or why nothing may be added to it.
+    fn may_write(&self, db: &Connection, now: u64) -> Db<Option<Feed>> {
+        if let Some(name) = get(db, "unsure")? {
+            return Err(Error::new(NOT_SURE, Unsure::of(&name).text()).into());
+        }
+        let feed = feed(db, self.me.id)?;
+        let last = feed.as_ref().map(|feed| &feed.head);
+        if last.is_some_and(|head| head.split.is_some()) {
+            return say(
+                "This key has told two different stories, so nobody can follow it any further.",
+            );
+        }
+        if last.is_some_and(|head| now + CLOCK_SLIP < head.at) {
+            return say("The clock of this computer is behind the last thing you wrote. Set it right first.");
+        }
+        Ok(feed)
+    }
+
+    /// The line that comes next in our own feed.
+    fn next(&self, feed: Option<&Feed>, kind: &str, body: Json, now: u64) -> Result<Entry> {
+        let last = feed.map(|feed| &feed.head);
+        let draft = Draft {
+            keys: self.me.keys,
+            seq: last.map_or(0, |head| head.seq + 1),
+            prev: last.map(|head| head.id),
+            at: last.map_or(now, |head| now.max(head.at)),
+            kind,
+            body,
+        };
+        entry::write(draft, |message| self.me.sign(message))
+    }
+
+    fn add_own(
+        &self,
+        db: &Connection,
+        feed: Option<&Feed>,
+        new: Entry,
+        now: u64,
+    ) -> Db<Arc<Entry>> {
+        let row = match feed {
+            Some(feed) => feed.row,
+            None => new_feed(db, &new, Lane::Own, now)?,
+        };
+        let size = add_line(db, row, &new, true)?;
+        step();
+        grow(db, row, &new, size, now)?;
+        step();
+        for name in names(&new.body) {
+            if !blobs::pin(db, &name, "own")? {
+                return say("a line of our own must come with the bytes it names");
             }
-            Ok(Arc::new(new))
+        }
+        Ok(Arc::new(new))
+    }
+
+    /// Sign everything we said so far with the second key too, in a line of its own. None when the last line did that
+    /// already, or when another line of ours came in between: then the next call covers both.
+    ///
+    /// The signature takes a good part of a second. Everybody else can use the store meanwhile.
+    ///
+    /// It vouches for every line before it, so there is none while [`Store::unsure`] has a reason.
+    pub fn bind(&self, now: u64) -> Result<Option<Arc<Entry>>> {
+        let Some(feed) = self.read(|db| self.may_write(db, now))? else {
+            return Ok(None);
+        };
+        let last = feed.head;
+        if self
+            .entry(&last.id)?
+            .is_none_or(|line| line.kind == bind::KIND)
+        {
+            return Ok(None);
+        }
+        let sign = |message: &[u8]| self.me.bind(message);
+        let body = bind::body(last.feed, last.seq, last.id, sign);
+        self.write(|db| {
+            let feed = self.may_write(db, now)?;
+            if feed.as_ref().is_none_or(|feed| feed.head.id != last.id) {
+                return Ok(None);
+            }
+            let new = self.next(feed.as_ref(), bind::KIND, body, now)?;
+            self.add_own(db, feed.as_ref(), new, now).map(Some)
         })
     }
 

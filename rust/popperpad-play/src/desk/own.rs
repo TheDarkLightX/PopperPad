@@ -17,8 +17,10 @@ const MOST_STEPS: u64 = 20_000_000;
 const SEARCH: u64 = 1_000_000_000_000;
 
 const CHECK: &str = "def main(answer, piece, goal):\n    assert answer * answer == goal, \"that is not the root\"\n    return 1\n";
-const FIND: &str = "def main(piece, goal):\n    n = 0\n    while n * n < goal:\n        n += 1\n    return n\n";
-const MAKE: &str = "def main(number, index, most):\n    return [mix(number + i) % most + 1 for i in range(10)]\n";
+const FIND: &str =
+    "def main(piece, goal):\n    n = 0\n    while n * n < goal:\n        n += 1\n    return n\n";
+const MAKE: &str =
+    "def main(number, index, most):\n    return [mix(number + i) % most + 1 for i in range(10)]\n";
 const MARK: &str = "def main(case, answer, most):\n    assert answer == sorted(case), \"not in order\"\n    return 1\n";
 const STARTER: &str = "def main(case):\n    return case\n";
 
@@ -32,7 +34,12 @@ fn number(key: &str, label: &str, max: u64, help: &str) -> Json {
 
 /// Two forms: one for a check of answers, one for a contest between programs.
 pub fn forms(family: &dyn Family) -> Vec<Json> {
-    let args = written("args", "Values for the programs", "json", "A list, like [144]. Every program gets them last.");
+    let args = written(
+        "args",
+        "Values for the programs",
+        "json",
+        "A list, like [144]. Every program gets them last.",
+    );
     let steps = |key: &str, label: &str, help: &str| number(key, label, MOST_STEPS, help);
     let form = |title: &str, plays: Vec<&str>, example: Json, fields: Vec<Json>, cut: Json| {
         object! {
@@ -77,20 +84,32 @@ pub fn forms(family: &dyn Family) -> Vec<Json> {
 
 /// What was typed, as the settings that the rules know. Other families are passed on as they are.
 pub fn settings(family: &str, typed: &Json) -> Result<Json, Refuse> {
-    let (NAME, Json::Object(map)) = (family, typed) else { return Ok(typed.clone()) };
+    let (NAME, Json::Object(map)) = (family, typed) else {
+        return Ok(typed.clone());
+    };
     let mut map = map.clone();
     for key in PROGRAMS {
-        let Some(text) = map.get(key).and_then(Json::as_str) else { continue };
+        let Some(text) = map.get(key).and_then(Json::as_str) else {
+            continue;
+        };
         let tree = program(text).map_err(|error| {
-            let what = if key == "find" { "The search" } else if key == "make" { "What makes a case" } else { "The check" };
+            let what = if key == "find" {
+                "The search"
+            } else if key == "make" {
+                "What makes a case"
+            } else {
+                "The check"
+            };
             Refuse::new("program", format!("{what}: {}", Refuse::from(error).say))
         })?;
         map.insert(key.to_owned(), tree);
     }
-    map.entry("memory".to_owned()).or_insert_with(|| MEMORY.into());
+    map.entry("memory".to_owned())
+        .or_insert_with(|| MEMORY.into());
     if !map.contains_key("make") {
         map.entry("find".to_owned()).or_insert(Json::Null);
-        map.entry("search".to_owned()).or_insert_with(|| SEARCH.into());
+        map.entry("search".to_owned())
+            .or_insert_with(|| SEARCH.into());
         map.entry("size".to_owned()).or_insert_with(|| 1_u64.into());
     }
     Ok(Json::Object(map))
@@ -102,7 +121,9 @@ mod tests {
 
     /// The example of a form with one number changed.
     fn admitted(form: &Json, key: &str, value: u64) -> bool {
-        let Some(Json::Object(mut typed)) = form.get("example").cloned() else { panic!("a form has an example") };
+        let Some(Json::Object(mut typed)) = form.get("example").cloned() else {
+            panic!("a form has an example")
+        };
         typed.insert(key.to_owned(), value.into());
         let family = popperpad_kernels::get(NAME).expect("this family is known");
         settings(NAME, &Json::Object(typed)).is_ok_and(|params| family.admit(&params).is_ok())
@@ -112,17 +133,31 @@ mod tests {
     fn the_forms_offer_exactly_what_the_rules_allow() {
         let family = popperpad_kernels::get(NAME).expect("this family is known");
         for form in forms(family) {
-            let list = |name: &str| form.get(name).and_then(Json::as_array).expect("a form has fields").to_vec();
+            let list = |name: &str| {
+                form.get(name)
+                    .and_then(Json::as_array)
+                    .expect("a form has fields")
+                    .to_vec()
+            };
             for field in list("fields") {
-                let Some(max) = field.get("max").and_then(Json::as_u64) else { continue };
-                let key = field.get("key").and_then(Json::as_str).expect("a field has a key");
+                let Some(max) = field.get("max").and_then(Json::as_u64) else {
+                    continue;
+                };
+                let key = field
+                    .get("key")
+                    .and_then(Json::as_str)
+                    .expect("a field has a key");
                 // A longer patch is no more work for a check, so the rules stop only at a much larger size.
                 if key == "size" {
                     continue;
                 }
                 assert!(!admitted(&form, key, max + 1), "{key}");
                 // Sixteen cases of the longest program are too much together.
-                let single = form.get("example").and_then(|typed| typed.get("cases")).is_none() || key == "cases";
+                let single = form
+                    .get("example")
+                    .and_then(|typed| typed.get("cases"))
+                    .is_none()
+                    || key == "cases";
                 assert_eq!(admitted(&form, key, max), single, "{key}");
             }
         }

@@ -1,14 +1,20 @@
-//! Who this computer is: one key, made on the first start without asking, in a file only its owner can read.
+//! Who this computer is: one name, made on the first start without asking, in a file only its owner can read.
 //!
 //! One key is one feed, and two computers that write to the same feed would contradict each other. So each computer
 //! has its own key, and the profiles of both say that the other is the same person. There is no master key to carry
 //! between computers, a lost computer takes only its own key with it, and a reader needs one rule: a link counts when
 //! both sides name each other.
+//!
+//! Behind the name are two key pairs that both follow from the same twelve words. One signs every line. The other one
+//! withstands a quantum computer and signs now and then for everything said so far (see [`popperpad_commons::bind`]).
 
 use crate::words;
-use ed25519_dalek::{Signer, SigningKey};
+use ed25519_dalek::{Signer as _, SigningKey};
+use fips205::slh_dsa_sha2_128s as second;
+use fips205::traits::{KeyGen, SerDes, Signer as _};
 use hkdf::Hkdf;
-use popperpad_commons::name::Key;
+use popperpad_commons::bind::SIGNATURE;
+use popperpad_commons::name::{Key, Keys};
 use popperpad_commons::value::{bad, decode, encode, key, rising, Bounds, Fields};
 use popperpad_core::{object, Error, Json, Result};
 use rustix::fs::OFlags;
@@ -19,6 +25,8 @@ use std::fs::{self, DirBuilder, File, Metadata, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::Path;
+use std::sync::LazyLock;
+use zeroize::Zeroizing;
 
 const FILE: &str = "me.json";
 /// The key that the next start goes on with.
@@ -36,28 +44,70 @@ pub const MAX_NAME: usize = 40;
 pub const MAX_COMPUTERS: usize = 8;
 
 /// Everything about a person follows from the 16 bytes behind their twelve words.
+///
+/// Every secret in it is overwritten when it goes.
 #[derive(Clone)]
 pub struct Me {
     pub id: Key,
-    secret: [u8; words::SIZE],
-    key: SigningKey,
+    pub keys: Keys,
+    secret: Zeroizing<[u8; words::SIZE]>,
+    line: SigningKey,
+    bind: second::PrivateKey,
+}
+
+/// The two halves of the second key.
+type Second = (second::PublicKey, second::PrivateKey);
+
+fn second_key(secret: &[u8]) -> Second {
+    let part = |name: &str| Zeroizing::new(derive(secret, &format!("second key\n{name}")));
+    let (seed, noise, public) = (part("sign"), part("randomize"), part("public"));
+    second::KG::keygen_from_seed::<{ second::N }>(&seed, &noise, &public)
 }
 
 impl Me {
     #[must_use]
     pub fn of(secret: [u8; words::SIZE]) -> Self {
+        Self::with(secret, second_key(&secret))
+    }
+
+    /// Somebody for a test that needs hundreds of people. All of them share one second key, which takes most of the
+    /// time that a name costs. Their lines are as good as any, but whoever reads this can sign a `bind` for them.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn for_tests(secret: [u8; words::SIZE]) -> Self {
+        static SHARED: LazyLock<Second> = LazyLock::new(|| second_key(b"tests"));
+        Self::with(secret, SHARED.clone())
+    }
+
+    fn with(secret: [u8; words::SIZE], (public, bind): Second) -> Self {
         // The bytes are random, not chosen by a person, so a slow password hash would add nothing but a wait.
-        let key = SigningKey::from_bytes(&derive(&secret, "key"));
+        let line = SigningKey::from_bytes(&Zeroizing::new(derive(&secret, "key")));
+        let keys = Keys {
+            line: line.verifying_key().to_bytes(),
+            bind: public.into_bytes(),
+        };
         Self {
-            id: Key(key.verifying_key().to_bytes()),
-            secret,
-            key,
+            id: keys.name(),
+            keys,
+            secret: Zeroizing::new(secret),
+            line,
+            bind,
         }
     }
 
+    /// The signature under one line.
     #[must_use]
     pub fn sign(&self, message: &[u8]) -> [u8; 64] {
-        self.key.sign(message).to_bytes()
+        self.line.sign(message).to_bytes()
+    }
+
+    /// The second signature, over [`popperpad_commons::bind::message`]. It takes a good part of a second.
+    #[must_use]
+    pub fn bind(&self, message: &[u8]) -> [u8; SIGNATURE] {
+        // Without extra randomness, as the standard allows: the same message always gives the same signature.
+        self.bind
+            .try_sign(message, &[], false)
+            .expect("nothing here is random or too long")
     }
 
     /// The backup. Whoever knows these words is this person.
@@ -69,7 +119,7 @@ impl Me {
     /// Secret bytes for one purpose, the same every time and after a restore. For example a witness's draws.
     #[must_use]
     pub fn private(&self, purpose: &str) -> [u8; 32] {
-        derive(&self.secret, &format!("private\n{purpose}"))
+        derive(&*self.secret, &format!("private\n{purpose}"))
     }
 }
 
@@ -80,11 +130,11 @@ impl Debug for Me {
     }
 }
 
-pub(crate) fn derive(secret: &[u8], purpose: &str) -> [u8; 32] {
-    let mut out = [0; 32];
+pub(crate) fn derive<const N: usize>(secret: &[u8], purpose: &str) -> [u8; N] {
+    let mut out = [0; N];
     Hkdf::<Sha256>::new(None, secret)
         .expand(format!("{DOMAIN}{purpose}").as_bytes(), &mut out)
-        .expect("32 bytes are far below the most HKDF gives");
+        .expect("no key is longer than HKDF can give");
     out
 }
 
@@ -230,7 +280,7 @@ fn parse(raw: &[u8]) -> Result<Me> {
 }
 
 fn file_of(me: &Me) -> Vec<u8> {
-    let value = object! {"key" => me.id, "secret" => hex::encode(me.secret)};
+    let value = object! {"key" => me.id, "secret" => hex::encode(*me.secret)};
     encode(&value).expect("two short texts")
 }
 
@@ -382,6 +432,9 @@ pub fn people(profiles: &BTreeMap<Key, Profile>) -> BTreeMap<Key, Key> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use popperpad_commons::bind;
+    use popperpad_commons::entry::{self, Draft, Entry};
+    use popperpad_commons::name::Ref;
     use std::os::unix::fs::{symlink, PermissionsExt};
 
     fn mode(path: &Path) -> u32 {
@@ -394,11 +447,16 @@ mod tests {
 
     #[test]
     fn a_key_follows_from_its_words_the_same_way_for_ever() {
-        // Computed with another implementation of HKDF and Ed25519.
+        // Computed with other implementations of HKDF, Ed25519 and SLH-DSA.
         let me = Me::of(std::array::from_fn(|i| i as u8));
         assert_eq!(
+            me.keys.to_string(),
+            "31a3661f55b4998722cc0afe9c6a98a7a2516c4a8f61bc6638bf81446fa8a6bc\
+             b79e5a35f4f01e487e7997becd57cd32b2b47d8c86c644a6dace00072fab3c5a"
+        );
+        assert_eq!(
             me.id.to_string(),
-            "31a3661f55b4998722cc0afe9c6a98a7a2516c4a8f61bc6638bf81446fa8a6bc"
+            "dec445a9d13acf71417a2000d3c8bcb19e7a8c23a884e90a29c2d17d694eaa61"
         );
         assert_eq!(
             hex::encode(me.private("witness")),
@@ -410,6 +468,70 @@ mod tests {
         );
         assert_ne!(me.private("witness"), me.private("other"));
         assert_eq!(format!("{me:?}"), format!("Me({})", me.id));
+    }
+
+    const FIRST_LINE: &str = concat!(
+        r#"{"at":1800000000,"body":{"name":"Quiet Heron","same":[]},"#,
+        r#""feed":"dec445a9d13acf71417a2000d3c8bcb19e7a8c23a884e90a29c2d17d694eaa61","#,
+        r#""keys":"31a3661f55b4998722cc0afe9c6a98a7a2516c4a8f61bc6638bf81446fa8a6bc"#,
+        r#"b79e5a35f4f01e487e7997becd57cd32b2b47d8c86c644a6dace00072fab3c5a","#,
+        r#""kind":"profile","prev":null,"seq":0,"#,
+        r#""sig":"eec59b13989cd40a31701e09e7485e47770b75d41c18537a99106ac7b17e1609"#,
+        r#"31fdbe98c19623e53b67f879b6a613ca4db2306dcee997b12ff24f207a0b3700"}"#,
+        "\n"
+    );
+    const SIGNED_TWICE: &str = concat!(
+        r#"{"body":{"feed":"dec445a9d13acf71417a2000d3c8bcb19e7a8c23a884e90a29c2d17d694eaa61","#,
+        r#""line":"sha256:75bb5d2af824a7044a3a4c785f0f5746c6d8c6aca60c3d9adf9524de6ab24d9b","#,
+        r#""seq":0},"domain":"popperpad/commons/bind/1"}"#,
+        "\n"
+    );
+
+    /// From twelve words to a name, a first line and the second signature over it, computed with a second program that
+    /// shares no code with this one. Whatever changes here makes every name and every line from before worthless.
+    #[test]
+    fn words_a_line_and_its_second_signature_stay_what_they_are() {
+        let words = "abandon amount liar amount expire adjust cage candy arch gather drum buyer";
+        let me = Me::of(words::read(words).expect("twelve words"));
+        let write = |last: Option<&Entry>, kind, body| {
+            let draft = Draft {
+                keys: me.keys,
+                seq: last.map_or(0, |last| last.seq + 1),
+                prev: last.map(|last| last.id),
+                at: 1_800_000_000,
+                kind,
+                body,
+            };
+            entry::write(draft, |message| me.sign(message)).expect("a line")
+        };
+        let first = write(
+            None,
+            "profile",
+            object! {"name" => "Quiet Heron", "same" => Vec::<Key>::new()},
+        );
+        assert_eq!(std::str::from_utf8(&first.raw), Ok(FIRST_LINE));
+        let message = bind::message(first.feed, first.seq, first.id);
+        assert_eq!(std::str::from_utf8(&message), Ok(SIGNED_TWICE));
+        let second = write(
+            Some(&first),
+            bind::KIND,
+            bind::body(first.feed, 0, first.id, |text| me.bind(text)),
+        );
+        assert_eq!(bind::read(&second), Ok(0));
+        assert_eq!(second.raw.len(), 10_964);
+        assert_eq!(
+            Ref::of(&second.raw).to_string(),
+            "sha256:34044e1d217c9390ff1a74fa4fdeb3b723e7ab29dabd0dc2393cdb1fa88fe494",
+            "every byte of it"
+        );
+    }
+
+    #[test]
+    fn people_of_tests_differ_only_in_the_first_key() {
+        let [a, b] = [1, 2].map(|i| Me::for_tests([i; words::SIZE]));
+        let real = Me::of([1; words::SIZE]);
+        assert_eq!((a.keys.bind, a.keys.line), (b.keys.bind, real.keys.line));
+        assert!(a.id != b.id && a.id != real.id && a.keys.bind != real.keys.bind);
     }
 
     #[test]
@@ -451,7 +573,7 @@ mod tests {
         private_folder(&home).expect("a private folder");
         let me = make(&home).expect("a new key");
         let (path, good) = (home.join(FILE), file_of(&me));
-        let secret = hex::encode(me.secret);
+        let secret = hex::encode(*me.secret);
         let mut other = good.clone();
         let at = good.len() - 5;
         other[at] = if other[at] == b'0' { b'1' } else { b'0' };

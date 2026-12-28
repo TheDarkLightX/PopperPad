@@ -15,7 +15,7 @@ use crate::say::{Desk, Refuse};
 use clap::{Args, Subcommand};
 use popperpad_commons::{object, Error, Json, Result};
 use popperpad_core::json::{dumps, loads, loads_utf8, Layout};
-use popperpad_kernels::templates;
+use popperpad_kernels::{proof, templates};
 use popperpad_net::address::Address;
 use popperpad_net::{file, open_home};
 use std::io::Write;
@@ -151,6 +151,16 @@ pub enum Commons {
         /// Comma-separated values instead of JSON
         #[arg(long)]
         csv: bool,
+    },
+    /// Search the library of theorems that proofs may use: a name, names with stars like '*imp*', or symbols that stand
+    /// together like '( ? -> ? )', where ? is anything
+    Theorems {
+        query: String,
+        #[arg(long, default_value_t = 20)]
+        most: usize,
+        /// JSON for programs
+        #[arg(long)]
+        json: bool,
     },
     /// Anything else that the page can do, for agents: `api /api/swaps`, or `api /api/swaps/ask '{"…": …}'` to change
     /// something
@@ -298,6 +308,7 @@ pub fn commons(command: &Commons, out: Out<'_>) -> Result<()> {
         Commons::Watch { view, game, stop } => {
             view.act(out, "watch", &object! {"game" => game.as_str(), "yes" => !stop})
         }
+        Commons::Theorems { query, most, json } => theorems(query, *most, *json, out),
         Commons::Api { view, path, body: None } => view.act(out, "get", &object! {"path" => path.as_str()}),
         Commons::Api { view, path, body: Some(body) } => {
             let sent = match body.strip_prefix('@') {
@@ -350,6 +361,28 @@ pub fn commons(command: &Commons, out: Out<'_>) -> Result<()> {
     }
 }
 
+/// Statements that a proof may use.
+fn theorems(query: &str, most: usize, json: bool, out: Out<'_>) -> Result<()> {
+    let found = proof::lookup(None, query, most)?;
+    if json {
+        let rows = found.into_iter().map(|one| {
+            object! {"name" => one.name, "kind" => one.kind, "text" => one.text, "needs" => one.needs}
+        });
+        return show(out, &Json::Array(rows.collect()), true);
+    }
+    if found.is_empty() {
+        return line(out, "Nothing in the library looks like this.");
+    }
+    for one in found {
+        line(out, one.text.trim())?;
+        line(
+            out,
+            &format!("  a {}, needs {}", one.kind, one.needs.join(", ")),
+        )?;
+    }
+    Ok(())
+}
+
 /// Pass lines on until the terminal is closed.
 fn relay(home: &Home, listen: SocketAddr, address: Option<&str>, out: Out<'_>) -> Result<()> {
     let node = Node::start(&home.path()?, Pace::real(), Some(listen))?;
@@ -359,12 +392,20 @@ fn relay(home: &Home, listen: SocketAddr, address: Option<&str>, out: Out<'_>) -
         None if bound.ip().is_unspecified() => here(bound.port()),
         None => format!("http://{bound}").parse().ok(),
     };
-    popperpad_net::sync::announce(&node.engine.store, own.as_ref(), node.engine.now())?;
+    // A restored or copied folder may not write yet. It can pass lines on all the same, and that is how it hears more.
+    let announced =
+        popperpad_net::sync::announce(&node.engine.store, own.as_ref(), node.engine.now());
+    if let Err(error) = &announced {
+        line(
+            out,
+            &format!("Your address is not in your invitations yet: {error}"),
+        )?;
+    }
     line(
         out,
         &format!("Passing lines on at http://{bound}. Press Ctrl+C to stop."),
     )?;
-    if let Some(own) = own {
+    if let Some(own) = own.filter(|_| announced.is_ok()) {
         line(
             out,
             &format!("Your invitations tell people to meet at {own}."),

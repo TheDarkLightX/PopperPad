@@ -92,8 +92,9 @@ fn weight(new: &Entry) -> usize {
 /// Whose line this is and its number, from the end of the bytes. Enough to pass over a copy before its signature is
 /// checked. Exact for every valid line, because nothing after its feed can look like a feed.
 pub(crate) fn whose(raw: &[u8]) -> Option<(Key, u64)> {
-    /// The longest end of a line, from its feed on, is 353 bytes.
-    const END: usize = 353;
+    /// The longest end of a line, from its feed on: 74 bytes for the feed, 138 for the keys, 26 for the kind, 81 for
+    /// the line before, 23 for the number and 139 for the signature.
+    const END: usize = 74 + 138 + 26 + 81 + 23 + 139;
     // The cut may fall inside a letter of the body, which does not matter.
     let end = String::from_utf8_lossy(&raw[raw.len().saturating_sub(END)..]);
     let (_, rest) = end.rsplit_once(",\"feed\":\"")?;
