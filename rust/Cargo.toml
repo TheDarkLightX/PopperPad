@@ -6,6 +6,7 @@ members = [
     "popperpad-core",
     "popperpad-helper",
     "popperpad-kernels",
+    "popperpad-models",
     "popperpad-net",
     "popperpad-parity",
     "popperpad-play",

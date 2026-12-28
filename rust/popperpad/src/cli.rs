@@ -3,6 +3,7 @@
 //! It takes the arguments of the Python program and gives the same output and exit code. The help and the errors about
 //! arguments are in clap's words.
 
+mod bundle;
 mod claims;
 mod discovery;
 pub mod importer;
@@ -55,6 +56,12 @@ enum Command {
     Claims(claims::Command),
     #[command(flatten)]
     Discovery(discovery::Command),
+    /// Export, check and import portable copies of a pad's contents
+    #[command(subcommand)]
+    Bundle(bundle::Command),
+    /// Share bundles through other networks
+    #[command(subcommand)]
+    Adapter(bundle::Adapter),
     /// Offer, claim, judge and settle signed bounties
     #[command(subcommand)]
     Market(market::Command),
@@ -96,6 +103,8 @@ pub fn run(arguments: Arguments, shell: &mut Shell) -> Result<u8> {
         Command::Objects(command) => objects::run(command, &mut pad, shell),
         Command::Claims(command) => claims::run(command, &mut pad, shell),
         Command::Discovery(command) => discovery::run(command, &mut pad, shell),
+        Command::Bundle(command) => bundle::run(command, &mut pad, shell),
+        Command::Adapter(command) => bundle::run_adapter(command, &mut pad, shell),
         Command::Market(command) => market::run(command, &mut pad, shell),
     };
     match done {
@@ -111,6 +120,8 @@ impl Command {
     /// Whether the command makes the pad if there is none.
     const fn needs_pad(&self) -> bool {
         match self {
+            Self::Bundle(command) => command.needs_pad(),
+            Self::Adapter(command) => command.needs_pad(),
             Self::Market(command) => command.needs_pad(),
             _ => true,
         }

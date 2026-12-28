@@ -5,22 +5,78 @@
 //! one unit per seat per pass. `formal/commons` proves what that guarantees.
 
 use crate::name::Key;
+use crate::seed::{lot, Bytes};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const LOBBY: &str = "lobby";
+/// Friends of friends sit together up to here. Without an end, one long chain of new keys would be work for everybody.
+pub const MOST_STEPS: usize = 8;
+/// People with a seat in one round. Their rows in a deal take about 650 bytes each: two thirds of a page.
+pub const MOST_SEATED: usize = 1_024;
+/// Newcomers in one round. They share the few seats of the lobby, so more of them would only make the page longer.
+pub const MOST_NEW: usize = 256;
+/// Keys on one seat in one round: a family or a small team. Inviting more keys must not crowd out other seats.
+pub const MOST_ON_SEAT: usize = 8;
 
 /// Your own seat if you earned one, else the seat of whoever brought you, else the lobby.
 #[must_use]
 pub fn seat_of(key: Key, earned: &BTreeSet<Key>, invited_by: &BTreeMap<Key, Key>) -> String {
-    let (mut key, mut seen) = (key, BTreeSet::new());
-    while !earned.contains(&key) {
-        seen.insert(key);
+    let mut key = key;
+    for _ in 0..=MOST_STEPS {
+        if earned.contains(&key) {
+            return key.to_string();
+        }
         match invited_by.get(&key) {
-            Some(by) if !seen.contains(by) => key = *by,
-            _ => return LOBBY.to_owned(),
+            Some(by) => key = *by,
+            None => break,
         }
     }
-    key.to_string()
+    LOBBY.to_owned()
+}
+
+/// People with a seat in the order in which they get into a round. Each seat brings its first key before any seat
+/// brings a second one. Between them whoever has waited longest goes first, and a lot decides the rest.
+///
+/// `last` tells when a player or a seat last got work.
+#[must_use]
+pub fn queue(
+    seats: &BTreeMap<Key, String>,
+    seed: &Bytes,
+    last: impl Fn(Option<Key>, &str) -> u64,
+) -> Vec<Key> {
+    let mut tables: BTreeMap<&str, Vec<Key>> = BTreeMap::new();
+    for (key, seat) in seats.iter().filter(|(_, seat)| *seat != LOBBY) {
+        tables.entry(seat).or_default().push(*key);
+    }
+    let mut rows = Vec::new();
+    for (seat, mut keys) in tables {
+        keys.sort_by_cached_key(|key| (last(Some(*key), seat), lot(seed, &key.to_string())));
+        let (waited, luck) = (last(None, seat), lot(seed, seat));
+        let first = keys.into_iter().take(MOST_ON_SEAT).enumerate();
+        rows.extend(first.map(|(i, key)| (i, waited, luck, key)));
+    }
+    rows.sort_unstable();
+    rows.into_iter().map(|(.., key)| key).collect()
+}
+
+/// Who takes part when more people want to than a page can hold.
+///
+/// Whoever is left out would still be left out if others who are left out had not come. So a reader who does not know
+/// all of them comes to the same result.
+#[must_use]
+pub fn let_in(
+    seats: &BTreeMap<Key, String>,
+    seed: &Bytes,
+    last: impl Fn(Option<Key>, &str) -> u64,
+) -> BTreeSet<Key> {
+    let seated = queue(seats, seed, last).into_iter().take(MOST_SEATED);
+    let newcomers = seats.iter().filter(|(_, seat)| *seat == LOBBY);
+    let mut lots: Vec<(Bytes, Key)> = newcomers
+        .map(|(key, _)| (lot(seed, &key.to_string()), *key))
+        .collect();
+    lots.sort_unstable();
+    let newcomers = lots.into_iter().take(MOST_NEW).map(|(_, key)| key);
+    seated.chain(newcomers).collect()
 }
 
 /// The highest number of full passes that fits the pot.
@@ -40,8 +96,9 @@ pub fn level(asks: &[u64], pot: u64) -> u64 {
     last
 }
 
-/// Units per key. `order` is the round's shuffled list of different keys. It decides who gets a unit that does not
-/// divide evenly, and nothing else.
+/// (key, seat, units) for everybody who wants something. `order` is the round's list of different keys, best claim
+/// first. `last` tells when a seat was last served. Together they decide who gets a unit that does not divide evenly,
+/// and nothing else.
 #[must_use]
 pub fn deal(
     asks: &BTreeMap<Key, u64>,
@@ -49,7 +106,8 @@ pub fn deal(
     pot: u64,
     order: &[Key],
     lobby_seats: u64,
-) -> BTreeMap<Key, u64> {
+    last: impl Fn(&str) -> u64,
+) -> Vec<(Key, String, u64)> {
     let mut tables: Vec<(String, Vec<Key>)> = Vec::new();
     let mut place: BTreeMap<String, usize> = BTreeMap::new();
     let mut newcomers = 0;
@@ -69,6 +127,7 @@ pub fn deal(
         });
         tables[at].1.push(*key);
     }
+    tables.sort_by_key(|(seat, _)| last(seat));
     let wanted: Vec<u64> = tables
         .iter()
         .map(|(_, keys)| {
@@ -76,10 +135,15 @@ pub fn deal(
                 .fold(0_u64, |sum, key| sum.saturating_add(asks[key]))
         })
         .collect();
-    let mut grants = BTreeMap::new();
-    for ((_, keys), part) in tables.iter().zip(fill(&wanted, pot)) {
+    let mut grants = Vec::new();
+    for ((seat, keys), part) in tables.iter().zip(fill(&wanted, pot)) {
         let wanted: Vec<u64> = keys.iter().map(|key| asks[key]).collect();
-        grants.extend(keys.iter().copied().zip(fill(&wanted, part)));
+        let parts = fill(&wanted, part);
+        grants.extend(
+            keys.iter()
+                .zip(parts)
+                .map(|(key, units)| (*key, seat.clone(), units)),
+        );
     }
     grants
 }

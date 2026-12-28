@@ -33,8 +33,8 @@ pub struct RecordedMarket {
     pub bounty_of: BTreeMap<String, String>,
     /// Market objects that this version does not accept, and why.
     pub unreadable: BTreeMap<String, String>,
-    /// The schema of everything stored in the pad, empty for a blob.
-    pub schemas: BTreeMap<String, String>,
+    /// The schema of everything stored in the pad, empty for a blob. In the order of the log.
+    pub schemas: IndexMap<String, String>,
 }
 
 #[derive(Debug)]

@@ -85,6 +85,15 @@ ROW = [_hypothesis(f"row-{number}", [R[0]]) for number in range(4)]
 STEPS = [_semantic(ref_of(one), ref_of(other), "↦", [R[0]], [E[0]]) for one, other in pairwise([HYPOTHESES[0], *ROW])]
 
 
+# Recipes whose program never starts, and claims that they are for.
+UNABLE = [
+    {**pad._recipe("needs", "support"), "requires": ["no such program"]}, {**pad._recipe("gone", "support"), "argv": ["no such program", "é"]},
+    {**pad._recipe("path", "refute"), "requires_paths": ["/no/such/path"]}, {**pad._recipe("odd", "refute"), "expect": {"stdout_regex": "("}},
+    {**pad._recipe("empty", "neutral"), "argv": ["true"]}, {**pad._recipe("lost", "support"), "stdin": {"ref": LOST}}, {**pad._recipe("bad", "support"), "expect": {"stderr_regex": "(?a)(?u)a"}},
+]  # fmt: skip
+CLAIMS = [_hypothesis(name, [ref_of(UNABLE[at]) for at in places]) for name, places in (("a", (0, 1, 1)), ("b", (2, 3)), ("c", (4,)), ("d", ()), ("e", (0, 6)))]
+
+
 def _submit(signer: int, *more: str, bond: int | str = 50, recipe: str = R[0], evidence: str = E[0], judge: str = ACCOUNTS[JUDGE]) -> list[Any]:
     return _do(
         "market", "submit", *_key(signer), OFFER, "--recipe", recipe, "--verifier", judge, "--evidence", evidence,
@@ -103,7 +112,7 @@ def _judge(what: str, of: str, verdict: str, signer: int = JUDGE) -> list[Any]:
 
 def _stories() -> Iterator[list[Any]]:
     yield [_raw(), _raw("--help"), _raw("init", "--help"), _raw("market"), _raw("nothing"), *(_do(command) for command in (
-        "init", "checkpoint", "query", "status", "provenance", "plan-checks", "transfer-paths", "gamification-leaderboard",
+        "init", "checkpoint", "query", "status", "provenance", "plan-checks", "transfer-paths", "gamification-leaderboard", "doctor", "prove", "refute",
         "literature-import", "add", "blob-put", "blob-get", "initialize", "ini",
     ))]  # fmt: skip
     # Where the pad is.
@@ -135,6 +144,7 @@ def _stories() -> Iterator[list[Any]]:
     # What a full pad says.
     yield [
         *FULL, *(_do(what, claim, *context) for what in ("status", "provenance") for claim in (*H, LOST, "x", K[0]) for context in ([], ["--context", C])),
+        *(_do("provenance", H[0], *more) for more in (["--coalesce-receipt-reads"], ["--coal", "--context", C], ["--coalesce-receipt-reads=1"])),
         _do("status", H[0], "--context", "x"), _do("status", H[0], "--con", C), _do("status", H[0], H[1]), _do("status", H[0], "--context="),
         *(_do("transfer-paths", "--from", H[0], "--to", H[2], *more) for more in (
             [], ["--max-depth", "1"], ["--max-depth", "0"], ["--max-depth", "-1"], ["--max-depth", str(2**70)], ["--max-depth", str(-(2**70))],
@@ -152,11 +162,19 @@ def _stories() -> Iterator[list[Any]]:
             ["--schema", "popperpad/hypothesis/v1", "--limit", "2"], ["--schema", "none"], ["--schema", ""], ["--schema", "popperpad/edge/v1"],
             ["--schema", "x", "--schema", "popperpad/context/v1"], ["--limit"], ["--limit", "1", "--limit", "2"], ["x"],
         )),
-        ["remove", file_of(H[0])], ["write", file_of(R[0]), "7b"], _do("query"), *market_book._record({"schema": 1, "title": [1]}, "t"),
+        _do("doctor"), _do("doctor", "--no-strict"), ["remove", file_of(H[0])], ["write", file_of(R[0]), "7b"], _do("query"),
+        _do("doctor"), _do("doctor", "--no-strict"), _do("doctor", "--no"), _do("doctor", "x"), *market_book._record({"schema": 1, "title": [1]}, "t"),
         *market_book._record([], "t", obj_schema=None), _do("query", "--limit", "0"),
         *(["append", {"schema": LOG_SCHEMA_V1, "created_at": "t", "obj_ref": C, **more}] for more in ({"op": "add_object"}, {"op": "x", "obj_schema": "s"})),
         _do("query"), _do("query", "--schema", "s"), ["add_bytes", "pad/log.jsonl", "7b"], _do("query"),
         _do("checkpoint"), _do("status", H[0]),
+    ]  # fmt: skip
+    # Checks that start no program, so that no time and no program's hash is in the evidence.
+    yield [
+        ["init"], ["commit", {"objects": [*BASE, *UNABLE, *CLAIMS]}], *(_do(what, ref_of(claim), *context) for what in ("prove", "refute") for claim in CLAIMS for context in ([], ["--context", C])),
+        *(_do("status", ref_of(claim)) for claim in CLAIMS), *(_do("prove", *more) for more in ([], [LOST], ["x"], [C], [ref_of(CLAIMS[0]), "--context", "x"], [ref_of(CLAIMS[0]), "--con", C], ["--context="])),
+        *(step for refs in ([LOST], "x", 1, True, None, {ref_of(UNABLE[0]): 1}, [1, ref_of(UNABLE[0])], [C]) for step in (["store", {**CLAIMS[0], "check_recipe_refs": refs}], _do("prove", ref_of({**CLAIMS[0], "check_recipe_refs": refs})))),
+        _do("doctor"), ["records"], ["visitor", "00"], _do("prove", ref_of(CLAIMS[0])), ["verify"],
     ]  # fmt: skip
     # Which checks to run.
     yield [
@@ -286,7 +304,10 @@ GRAMMAR: dict[str, tuple[tuple[tuple[str, ...], ...], dict[str, tuple[str, ...] 
     "blob-put": ((), {"--path": FILES, "--media-type": TEXTS}, 1),
     "blob-get": ((REFS,), {"--out": ("-", "PAD/out", "PAD/no/out", "PAD")}, 1),
     "status": ((REFS,), {"--context": (C, C, LOST, "x")}, 0),
-    "provenance": ((REFS,), {"--context": (C, C, LOST, "x")}, 0),
+    "provenance": ((REFS,), {"--context": (C, C, LOST, "x"), "--coalesce-receipt-reads": None}, 0),
+    "doctor": ((), {"--no-strict": None}, 0),
+    "prove": (((LOST, "x", "", C, R[0], ref_of(CLAIMS[0])),), {"--context": (C, LOST, "x")}, 0),
+    "refute": (((LOST, "x", "", C, R[0], ref_of(CLAIMS[1])),), {"--context": (C, LOST, "x")}, 0),
     "plan-checks": ((REFS,), {"--context": (C, LOST), "--pending-cost": NUMBERS, "--regret-budget": NUMBERS, "--cost": COSTS}, 0),
     "checkpoint": ((), {}, 0),
     "query": ((), {"--schema": TEXTS, "--limit": NUMBERS}, 0),
@@ -362,7 +383,7 @@ def _random_option(rng: random.Random, option: str, values: tuple[str, ...] | No
 
 def random_call(rng: random.Random) -> list[Any]:
     files = [*SIGNERS, _file("terms", TERMS), _file("export", rng.choice((papers.CITRACER, papers.MOSAIC))), _file("o.json", BASE[0])]
-    steps = [*rng.choice((START, START, FULL)), *files, *([OPEN] if rng.random() < 0.9 else [])]
+    steps = [*rng.choice((START, START, FULL)), ["commit", {"objects": [*UNABLE, *CLAIMS]}], *files, *([OPEN] if rng.random() < 0.9 else [])]
     steps += [_submit(rng.choice((ALICE, BOB))) for _ in range(rng.choice((0, 1, 1, 2)))]
     steps += [_judge("verify", "s1", rng.choice(("--accept", "--accept", "--reject"))) for _ in range(rng.choice((0, 1, 1)))]
     steps += [_dispute(BOB, "s1") for _ in range(rng.choice((0, 0, 1)))]

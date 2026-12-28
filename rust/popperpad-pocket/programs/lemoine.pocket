@@ -1,0 +1,38 @@
+# Lemoine's conjecture (1894, open): every odd number above 5 is p + 2 * q with prime p and q.
+#
+# A sweep gives each helper a stretch of odd numbers. The answer has one q for each of them, and this program checks
+# all of them. It gives back how many numbers are settled.
+
+
+def main(answer, first, count):
+    assert first > 5 and first % 2 == 1, "a stretch begins with an odd number above 5"
+    assert len(answer) == count, "one q is needed for every number"
+    for i, q in enumerate(answer):
+        n = first + 2 * i
+        assert is_prime(q), "q is not a prime number"
+        assert is_prime(n - 2 * q), "n - 2 * q is not a prime number"
+    return count
+
+
+# These twelve witnesses decide every number below 3317044064679887385961981.
+def is_prime(n):
+    if n < 2:
+        return False
+    odd = n - 1
+    twos = 0
+    while odd % 2 == 0:
+        odd //= 2
+        twos += 1
+    for a in [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37]:
+        if n % a == 0:
+            return n == a
+        x = pow(a, odd, n)
+        if x == 1 or x == n - 1:
+            continue
+        for _ in range(twos - 1):
+            x = mulmod(x, x, n)
+            if x == n - 1:
+                break
+        if x != n - 1:
+            return False
+    return True

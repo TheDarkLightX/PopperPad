@@ -1,0 +1,856 @@
+//! Whole games, honest and not, judged by a reader who trusts nobody.
+
+mod common;
+
+use common::games::*;
+use common::world::{Setup, World};
+use popperpad_commons::entry::{self, follows, told_two_stories, Draft};
+use popperpad_commons::pages::{First, Settle, Void};
+use popperpad_commons::replay::{replay, Broke, Game, Need};
+use popperpad_commons::rounds::{commitment, gather, window, Step};
+use popperpad_commons::terms::Clock;
+use popperpad_commons::{object, plan, Json, Key, Ref};
+use std::collections::{BTreeMap, BTreeSet};
+
+const THREE: [&str; 3] = ["wit", "wit2", "wit3"];
+
+fn broke(game: &Game) -> Vec<Broke> {
+    game.faults.iter().map(|fault| fault.what).collect()
+}
+
+fn scored(game: &Game, n: usize) -> &popperpad_commons::pages::Scored {
+    match &game.rounds[n].settle {
+        Some(Settle::Scored(page)) => page,
+        other => panic!("not a sealed settlement: {other:?}"),
+    }
+}
+
+fn owed(world: &mut World, amounts: &[(&str, u64)]) -> BTreeMap<Key, u64> {
+    amounts
+        .iter()
+        .map(|(name, amount)| (world.id(name), *amount))
+        .collect()
+}
+
+#[test]
+fn a_sweep_pays_the_same_for_every_checked_unit() {
+    let mut world = World::new();
+    let game = world.open("host", &sweep());
+    let dealt = sweep_round(
+        &mut world,
+        &game,
+        0,
+        PLAIN,
+        &[("ana", 2), ("ben", 1), ("giant", 500)],
+    );
+    finish(&mut world, &game, 0);
+    let got = world.read(&game);
+    // All three are new and share the one lobby seat, so six shards go one at a time round the table.
+    let counts: Vec<_> = dealt
+        .iter()
+        .map(|(name, shards)| (name.as_str(), shards.len()))
+        .collect();
+    assert_eq!(counts, [("ana", 2), ("ben", 1), ("giant", 3)]);
+    assert_eq!(
+        got.owed,
+        owed(&mut world, &[("ana", 12), ("ben", 6), ("giant", 18)])
+    );
+    assert!(got.faults.is_empty());
+    assert!(u128::from(got.owed.values().sum::<u64>()) <= game.most_paid());
+}
+
+#[test]
+fn an_earned_seat_is_not_crowded_out() {
+    let mut world = World::new();
+    let game = world.open("host", &Setup { bar: 6, ..sweep() });
+    sweep_round(&mut world, &game, 0, PLAIN, &[("ana", 2)]);
+    finish(&mut world, &game, 0);
+    let crowd: Vec<String> = (0..30).map(|i| format!("fake{i}")).collect();
+    let mut wanted = vec![("ana", 3)];
+    wanted.extend(crowd.iter().map(|name| (name.as_str(), 90)));
+    // Round 1 was dealt to nobody while round 0 was settled.
+    let dealt = sweep_round(&mut world, &game, 2, PLAIN, &wanted);
+    assert_eq!(dealt["ana"].len(), 3);
+    assert_eq!(dealt.values().map(Vec::len).sum::<usize>(), 6);
+}
+
+#[test]
+fn unfinished_work_goes_out_again() {
+    let mut world = World::new();
+    let game = world.open("host", &sweep());
+    let lazy = Cast {
+        lazy: &["ben"],
+        ..PLAIN
+    };
+    let first = sweep_round(&mut world, &game, 0, lazy, &[("ana", 2), ("ben", 2)]);
+    // Round 0 is not settled yet, so nothing is dealt twice.
+    let second = sweep_round(&mut world, &game, 1, PLAIN, &[("ana", 2)]);
+    assert!(second["ana"]
+        .iter()
+        .all(|shard| !first["ana"].contains(shard) && !first["ben"].contains(shard)));
+    finish(&mut world, &game, 0);
+    let third = sweep_round(&mut world, &game, 2, PLAIN, &[("ana", 4)]);
+    assert!(first["ben"]
+        .iter()
+        .all(|shard| third["ana"].contains(shard)));
+    assert!(world.read(&game).faults.is_empty());
+}
+
+#[test]
+fn wrong_late_and_unasked_results_earn_nothing() {
+    let mut world = World::new();
+    let game = world.open("host", &sweep());
+    let lazy = Cast {
+        lazy: &["ana", "ben"],
+        ..PLAIN
+    };
+    let dealt = sweep_round(&mut world, &game, 0, lazy, &[("ana", 2), ("ben", 1)]);
+    let (a, b, c) = (dealt["ana"][0], dealt["ana"][1], dealt["ben"][0]);
+    let one = answer(
+        &mut world,
+        &game,
+        0,
+        "ana",
+        a,
+        &object! {"shard" => a, "score" => 3, "bad" => 1},
+    );
+    answer(
+        &mut world,
+        &game,
+        0,
+        "eve",
+        b,
+        &object! {"shard" => b, "score" => 3},
+    );
+    let two = answer(
+        &mut world,
+        &game,
+        0,
+        "ben",
+        c,
+        &object! {"shard" => c, "score" => 4},
+    );
+    world.stamp(&game, &["wit"]);
+    world.now = window(&game, 0).due;
+    answer(
+        &mut world,
+        &game,
+        0,
+        "ana",
+        b,
+        &object! {"shard" => b, "score" => 3},
+    );
+    world.stamp(&game, &["wit", "host"]);
+    finish(&mut world, &game, 0);
+    let got = world.read(&game);
+    assert!(got.owed.is_empty() && got.faults.is_empty());
+    let mut missed = vec![(world.id("ana"), one), (world.id("ben"), two)];
+    missed.sort_unstable();
+    assert_eq!(got.rounds[0].settle.as_ref().unwrap().missed(), missed);
+}
+
+#[test]
+fn a_host_who_favours_a_friend_is_caught() {
+    let mut world = World::new();
+    let game = world.open("host", &sweep());
+    world.now = 1_990;
+    ask(&mut world, &game, 0, &[("ana", 6), ("friend", 1)]);
+    world.stamp(&game, &["host"]);
+    world.now = 2_000;
+    world.check_in(&game, &["wit"]);
+    world.host(&game, "host");
+    let friend = Json::from(world.id("friend"));
+    let line = lie(&mut world, "deal", |page| {
+        let rows = page.get("dealt").and_then(Json::as_array).unwrap();
+        let favoured: Vec<Json> = rows
+            .iter()
+            .map(|row| {
+                let who = row.as_array().unwrap()[0].clone();
+                let shard = u64::from(who == friend);
+                Json::Array(vec![who, vec![shard].into()])
+            })
+            .collect();
+        set(page, "dealt", favoured);
+    });
+    let got = world.read(&game);
+    assert!(got.halted);
+    assert_eq!(broke(&got), [Broke::WrongStart]);
+    assert_eq!(
+        (got.faults[0].who, &got.faults[0].lines),
+        (game.host, &vec![line])
+    );
+}
+
+#[test]
+fn a_host_who_ignores_a_request_it_stamped_is_caught() {
+    let mut world = World::new();
+    let game = world.open("host", &sweep());
+    world.now = 1_990;
+    ask(&mut world, &game, 0, &[("ana", 1), ("ben", 1)]);
+    world.stamp(&game, &["host"]);
+    world.now = 2_000;
+    world.check_in(&game, &["wit"]);
+    let hidden = world.person("ben").feed.pop().unwrap();
+    world.host(&game, "host");
+    let ignored = hidden.id;
+    world.person("ben").feed.push(hidden);
+    let got = world.read(&game);
+    assert!(got.halted && got.rounds.is_empty());
+    assert_eq!(broke(&got), [Broke::LeftOut]);
+    assert!(got.faults[0].lines.contains(&ignored));
+}
+
+#[test]
+fn a_host_who_pays_the_wrong_amount_is_caught() {
+    let mut world = World::new();
+    let game = world.open("host", &sweep());
+    sweep_round(&mut world, &game, 0, PLAIN, &[("ana", 2)]);
+    finish(&mut world, &game, 0);
+    let ana = world.id("ana");
+    lie(&mut world, "settle", |page| {
+        set(page, "paid", vec![vec![Json::from(ana), 99.into()]])
+    });
+    let got = world.read(&game);
+    assert_eq!(broke(&got), [Broke::WrongSettlement]);
+    assert!(got.owed.is_empty());
+}
+
+#[test]
+fn a_page_of_nonsense_is_a_fault_and_not_a_crash() {
+    let nobody: Vec<u64> = Vec::new();
+    let pages = [
+        object! {},
+        object! {"upto" => 5},
+        object! {"upto" => vec![vec!["x"]], "invites" => Json::Null},
+        object! {"asks" => vec![nobody.clone()], "upto" => nobody.clone(), "invites" => nobody.clone(), "elsewhere" => nobody},
+    ];
+    for junk in pages {
+        let mut world = World::new();
+        let game = world.open(
+            "host",
+            &Setup {
+                witnesses: vec![],
+                ..sweep()
+            },
+        );
+        world.now = 2_000;
+        let page = world.put(&junk);
+        world.say(
+            "host",
+            "deal",
+            object! {"game" => game.id, "round" => 0, "page" => page},
+        );
+        assert_eq!(broke(&world.read(&game)), [Broke::WrongStart]);
+    }
+}
+
+// --- sealed --------------------------------------------------------------------------------------------------------
+
+#[test]
+fn a_relay_pays_for_the_rise_and_a_lead_only_once() {
+    let mut world = World::new();
+    let game = world.open("host", &relay());
+    relay_round(&mut world, &game, 0, PLAIN, &[("ana", 4), ("lab", 7)]);
+    // The lab's method is public now, so nobody is paid for it again.
+    relay_round(&mut world, &game, 1, PLAIN, &[("ana", 7), ("lab", 7)]);
+    relay_round(&mut world, &game, 2, PLAIN, &[("ana", 9), ("lab", 7)]);
+    let got = world.read(&game);
+    assert_eq!(got.owed, owed(&mut world, &[("ana", 200), ("lab", 700)]));
+    assert_eq!(got.history.record, Some(9));
+    assert!(got.faults.is_empty());
+}
+
+#[test]
+fn a_duel_pays_the_first_valid_proof_and_nobody_after_it() {
+    let mut world = World::new();
+    let game = world.open("host", &duel());
+    relay_round(&mut world, &game, 0, PLAIN, &[("ana", 0)]);
+    relay_round(&mut world, &game, 1, PLAIN, &[("ben", 1), ("ana", 1)]);
+    relay_round(&mut world, &game, 2, PLAIN, &[("eve", 1)]);
+    let got = world.read(&game);
+    assert_eq!(got.owed.values().sum::<u64>(), 1_000);
+    assert!(!got.owed.contains_key(&world.id("eve")) && got.faults.is_empty());
+}
+
+#[test]
+fn a_copied_seal_is_worthless() {
+    let mut world = World::new();
+    let game = world.open("host", &relay());
+    world.now = 2_005;
+    let mut sealed = seal(&mut world, &game, 0, &[("ana", 8)]);
+    let copied = world
+        .person("ana")
+        .last()
+        .body
+        .get("commit")
+        .unwrap()
+        .clone();
+    let line = world.say(
+        "eve",
+        "seal",
+        object! {"game" => game.id, "round" => 0, "commit" => copied},
+    );
+    let (_, answer, salt) = sealed["ana"];
+    sealed.insert("eve".to_owned(), (line, answer, salt));
+    relay_round_with(&mut world, &game, 0, PLAIN, sealed, &[]);
+    let got = world.read(&game);
+    assert_eq!(got.owed, owed(&mut world, &[("ana", 800)]));
+    let missed = &scored(&got, 0).missed;
+    assert_eq!((missed.len(), missed[0].0), (1, world.id("eve")));
+}
+
+#[test]
+fn a_silent_drawer_is_struck_and_the_round_goes_on() {
+    let mut world = World::new();
+    let game = world.open(
+        "host",
+        &Setup {
+            witnesses: THREE.to_vec(),
+            ..field()
+        },
+    );
+    world.pledge(&game, &THREE);
+    let cast = Cast {
+        witnesses: &THREE,
+        silent: &["wit"],
+        ..PLAIN
+    };
+    relay_round(&mut world, &game, 0, cast, &[("ana", 8)]);
+    let got = world.read(&game);
+    assert_eq!(got.owed, owed(&mut world, &[("ana", 800)]));
+    assert_eq!(got.history.struck, BTreeSet::from([world.id("wit")]));
+    assert_eq!(scored(&got, 0).drops.len(), 2);
+    relay_round(&mut world, &game, 1, cast, &[("eve", 10)]);
+    let got = world.read(&game);
+    assert_eq!(got.owed, owed(&mut world, &[("ana", 800), ("eve", 200)]));
+    assert_eq!(broke(&got), [Broke::NoDraw]);
+}
+
+/// With one value of three, a dishonest witness could be the only one who had a say. So nobody opens an answer.
+#[test]
+fn a_draw_with_too_few_values_costs_nobody_anything() {
+    let mut world = World::new();
+    let game = world.open(
+        "host",
+        &Setup {
+            witnesses: THREE.to_vec(),
+            ..field()
+        },
+    );
+    world.pledge(&game, &THREE);
+    for (silent, safe) in [(&["wit"][..], true), (&["wit", "wit2"][..], false)] {
+        let mut world = World::new();
+        let game = world.open(
+            "host",
+            &Setup {
+                witnesses: THREE.to_vec(),
+                ..field()
+            },
+        );
+        world.pledge(&game, &THREE);
+        let (span, ana) = (window(&game, 0), world.id("ana"));
+        world.now = span.start;
+        let sealed = seal(&mut world, &game, 0, &[("ana", 8)]);
+        world.stamp(&game, &THREE);
+        world.now = span.close;
+        world.check_in(&game, &THREE);
+        world.host(&game, "host");
+        world.stamp(&game, &THREE);
+        for name in THREE.iter().filter(|name| !silent.contains(name)) {
+            world.drop(&game, &[name]);
+        }
+        world.stamp(&game, &THREE);
+        let kept = |_: &Ref| Some((sealed["ana"].1, sealed["ana"].2));
+        let due = plan::opening(
+            &world.facts(&game),
+            &world.read(&game),
+            ana,
+            span.drop,
+            kept,
+        );
+        assert_eq!(due.is_some(), safe);
+        world.now = span.due;
+        world.check_in(&game, &THREE);
+        world.host(&game, "host");
+        let got = world.read(&game);
+        assert_eq!(scored(&got, 0).void, (!safe).then_some(Void::Draw));
+        assert_eq!(got.history.carried.len(), usize::from(!safe));
+        assert!(got.owed.is_empty() && !got.halted);
+    }
+}
+
+#[test]
+fn a_lock_shown_too_late_does_not_count() {
+    let mut world = World::new();
+    let game = world.open("host", &relay());
+    relay_round(
+        &mut world,
+        &game,
+        0,
+        Cast {
+            hide_lock: true,
+            ..PLAIN
+        },
+        &[("ana", 8)],
+    );
+    let got = world.read(&game);
+    assert!(got.owed.is_empty());
+    assert_eq!(scored(&got, 0).void, Some(Void::Lock));
+    assert_eq!(broke(&got), [Broke::LateLock]);
+    relay_round(&mut world, &game, 1, PLAIN, &[]);
+    assert_eq!(world.read(&game).owed, owed(&mut world, &[("ana", 800)]));
+}
+
+#[test]
+fn a_request_only_the_witness_had_leaves_a_mark() {
+    let mut world = World::new();
+    let game = world.open("host", &sweep());
+    world.now = 1_990;
+    ask(&mut world, &game, 0, &[("ana", 1)]);
+    world.stamp(&game, &["wit"]);
+    world.now = 2_000;
+    world.check_in(&game, &["wit"]);
+    world.host(&game, "host");
+    // The host says it has heard nothing from the witness. That can be true, so the game goes on.
+    lie(&mut world, "deal", |page| {
+        for name in ["asks", "seats", "dealt", "upto"] {
+            set(page, name, Vec::<Json>::new());
+        }
+    });
+    let got = world.read(&game);
+    assert!(!got.halted && got.rounds.len() == 1);
+    assert_eq!(broke(&got), [Broke::Unheard]);
+}
+
+fn pay_nothing(page: &mut Json) {
+    set(page, "scores", Vec::<Json>::new());
+    set(page, "paid", Vec::<Json>::new());
+    set(page, "record", 0);
+}
+
+/// The host settles without the opened answer although the witness feed it cites contains the stamp.
+#[test]
+fn a_host_cannot_deny_what_a_witness_stamped() {
+    let mut world = World::new();
+    let game = world.open("host", &relay());
+    relay_round(&mut world, &game, 0, PLAIN, &[("ana", 8)]);
+    let opened = world.facts(&game).opened[&0].values().next().unwrap()[0]
+        .mark
+        .id;
+    lie(&mut world, "settle", pay_nothing);
+    let got = world.read(&game);
+    assert_eq!(broke(&got), [Broke::LeftOut]);
+    assert!(got.halted && got.faults[0].who == game.host && got.faults[0].lines.contains(&opened));
+}
+
+#[test]
+fn the_seed_needs_every_drop_and_changes_with_each() {
+    let mut world = World::new();
+    let game = world.open("host", &field());
+    world.pledge(&game, &["wit"]);
+    relay_round(&mut world, &game, 0, PLAIN, &[("ana", 1)]);
+    relay_round(&mut world, &game, 1, PLAIN, &[("ana", 2)]);
+    let got = world.read(&game);
+    let seeds: BTreeSet<_> = (0..2)
+        .map(|n| scored(&got, n).seed.expect("a draw"))
+        .collect();
+    assert_eq!(seeds.len(), 2);
+}
+
+#[test]
+fn every_missing_page_or_answer_is_named_and_never_blamed() {
+    let mut world = World::new();
+    let game = world.open("host", &relay());
+    relay_round(&mut world, &game, 0, PLAIN, &[("ana", 8)]);
+    let whole = world.read(&game);
+    let facts = world.facts(&game);
+    let opened = facts.opened.values().flat_map(BTreeMap::values).flatten();
+    let answers: BTreeMap<Ref, Ref> = opened
+        .map(|said| (said.what.answer, said.mark.id))
+        .collect();
+    for name in world.blobs.keys().copied().collect::<Vec<_>>() {
+        let raw = world.blobs.remove(&name).unwrap();
+        let got = world.read(&game);
+        assert!(!got.halted && got.faults.is_empty());
+        let mut waiting = got.rounds.iter().flat_map(|round| &round.waiting_for);
+        assert!(
+            got.needs.contains(&Need::Bytes(name))
+                || waiting.any(|line| answers.get(&name) == Some(line))
+        );
+        world.blobs.insert(name, raw);
+    }
+    assert_eq!(world.read(&game), whole);
+}
+
+#[test]
+fn a_forked_feed_proves_itself() {
+    let mut world = World::new();
+    world.say("eve", "note", object! {"a" => 1});
+    let one = world.person("eve").feed.pop().unwrap();
+    world.say("eve", "note", object! {"a" => 2});
+    let two = world.person("eve").last().clone();
+    assert!(
+        told_two_stories(&one, &two)
+            && told_two_stories(&two, &one)
+            && !told_two_stories(&one, &one)
+    );
+    assert!(!follows(Some(&one), &two));
+    // The next number without following the line before it is a second story too.
+    world.say("eve", "note", object! {"a" => 3});
+    let three = world.person("eve").last();
+    assert!(told_two_stories(&one, three) && !told_two_stories(&two, three));
+}
+
+// --- hosts who cheat with what they claim not to know --------------------------------------------------------------
+
+#[test]
+fn a_host_cannot_hide_behind_an_old_copy_of_a_witness() {
+    let mut world = World::new();
+    let game = world.open("host", &relay());
+    relay_round(&mut world, &game, 0, PLAIN, &[("ana", 8)]);
+    let facts = world.facts(&game);
+    let lock = facts.host[&(Step::Lock, 0)].mark.id;
+    let seen = facts.stamps[&lock][0].id;
+    let old = world.lines().find(|line| line.id == seen).unwrap().clone();
+    lie(&mut world, "settle", |page| {
+        rewrite_upto(page, &old);
+        pay_nothing(page);
+    });
+    let got = world.read(&game);
+    assert_eq!(broke(&got), [Broke::TooSoon]);
+    assert!(got.halted && got.owed.is_empty());
+}
+
+/// The host quotes one witness only up to its pledge, says it showed no value, and scores with the others.
+#[test]
+fn a_host_cannot_choose_a_draw_by_denying_a_value() {
+    let mut world = World::new();
+    let game = world.open(
+        "host",
+        &Setup {
+            witnesses: THREE.to_vec(),
+            ..field()
+        },
+    );
+    world.pledge(&game, &THREE);
+    relay_round(
+        &mut world,
+        &game,
+        0,
+        Cast {
+            witnesses: &THREE,
+            ..PLAIN
+        },
+        &[("ana", 8)],
+    );
+    let (wit, old) = (world.id("wit"), world.people["wit"].feed[0].clone());
+    lie(&mut world, "settle", |page| {
+        rewrite_upto(page, &old);
+        let drops = page.get("drops").and_then(Json::as_array).unwrap();
+        let others = drops
+            .iter()
+            .filter(|row| row.as_array().unwrap()[0] != Json::from(wit));
+        let others: Vec<Json> = others.cloned().collect();
+        set(page, "drops", others);
+        set(page, "struck", vec![wit]);
+    });
+    let got = world.read(&game);
+    assert_eq!(
+        (broke(&got), got.faults[0].who),
+        (vec![Broke::LeftOut], game.host)
+    );
+}
+
+fn vouch(world: &mut World, who: &str, for_whom: &str) {
+    let guest = world.id(for_whom);
+    world.say(who, "vouch", object! {"key" => guest});
+}
+
+/// A one-sided word does nothing. Otherwise a crowd could put itself on somebody's seat, or put a stranger on theirs.
+#[test]
+fn an_invitation_needs_both_halves() {
+    let both = [("ana", "ben"), ("ben", "ana")];
+    for halves in [&[][..], &both[..1], &both[1..]] {
+        let mut world = World::new();
+        let game = world.open("host", &sweep());
+        world.invited = [(world.id("ben"), world.id("ana"))].into();
+        for (who, for_whom) in halves {
+            vouch(&mut world, who, for_whom);
+        }
+        world.now = 1_990;
+        ask(&mut world, &game, 0, &[("ana", 2), ("ben", 2)]);
+        world.stamp(&game, &["host"]);
+        world.now = 2_000;
+        world.check_in(&game, &["wit"]);
+        world.host(&game, "host");
+        let First::Deal(page) = world.first(&game, 0) else {
+            unreachable!()
+        };
+        assert!(
+            page.basis.invites.is_empty(),
+            "an honest host names what everybody can check"
+        );
+        let (ana, ben) = (world.id("ana"), world.id("ben"));
+        lie(&mut world, "deal", |page| {
+            set(page, "invites", vec![vec![ben, ana]])
+        });
+        let got = world.read(&game);
+        assert!(got.rounds.is_empty() && got.faults.is_empty() && !got.halted);
+        assert_eq!(got.needs, [Need::Vouch(ana, ben)]);
+        for (who, for_whom) in both {
+            vouch(&mut world, who, for_whom);
+        }
+        assert_eq!(world.read(&game).rounds.len(), 1);
+    }
+}
+
+#[test]
+fn a_guest_sits_with_whoever_brought_them() {
+    let mut world = World::new();
+    let game = world.open("host", &Setup { bar: 6, ..sweep() });
+    sweep_round(&mut world, &game, 0, PLAIN, &[("ana", 2)]);
+    finish(&mut world, &game, 0);
+    vouch(&mut world, "ana", "ben");
+    vouch(&mut world, "ben", "ana");
+    // Zoe has only her own word for it, and the host does not count that.
+    vouch(&mut world, "zoe", "ana");
+    let (ana, ben) = (world.id("ana"), world.id("ben"));
+    world.invited = [(ben, ana)].into();
+    let dealt = sweep_round(
+        &mut world,
+        &game,
+        2,
+        PLAIN,
+        &[("ana", 9), ("ben", 9), ("zoe", 9)],
+    );
+    // Ana's seat and the lobby get three each, and Ana shares hers with Ben.
+    assert_eq!(dealt["zoe"].len(), 3);
+    assert_eq!(dealt["ana"].len() + dealt["ben"].len(), 3);
+    let First::Deal(page) = world.first(&game, 2) else {
+        unreachable!()
+    };
+    assert_eq!(page.basis.invites, [(ben, ana)]);
+    assert_eq!(world.read(&game).rounds.len(), 3);
+}
+
+#[test]
+fn work_elsewhere_counts_only_for_honored_hosts_and_real_settlements() {
+    for honored in [true, false] {
+        let mut world = World::new();
+        let other = world.open("other", &sweep());
+        world.now = 1_990;
+        ask(&mut world, &other, 0, &[("ana", 2)]);
+        world.stamp(&other, &["other", "wit"]);
+        world.now = 2_000;
+        world.check_in(&other, &["wit"]);
+        world.host(&other, "other");
+        deliver(&mut world, &other, 0, &[]);
+        world.stamp(&other, &["wit"]);
+        world.now = 2_110;
+        world.check_in(&other, &["wit"]);
+        world.host(&other, "other");
+        let settled = world.facts(&other).host[&(Step::Settle, 0)].mark.id;
+        let ana = world.id("ana");
+        assert_eq!(world.read(&other).owed, BTreeMap::from([(ana, 12)]));
+
+        let honors = if honored {
+            vec![world.id("other")]
+        } else {
+            vec![]
+        };
+        let clock = Clock {
+            opens: world.now + 100,
+            ..sweep().clock
+        };
+        let game = world.open(
+            "host",
+            &Setup {
+                clock,
+                bar: 6,
+                honors,
+                ..sweep()
+            },
+        );
+        world.settlements = [(ana, vec![settled])].into();
+        world.now = game.clock.opens - 10;
+        ask(&mut world, &game, 0, &[("ana", 2)]);
+        world.stamp(&game, &["host"]);
+        world.now = game.clock.opens;
+        world.check_in(&game, &["wit"]);
+        world.host(&game, "host");
+        let First::Deal(page) = world.first(&game, 0) else {
+            unreachable!()
+        };
+        let seat = if honored {
+            ana.to_string()
+        } else {
+            "lobby:0".to_owned()
+        };
+        assert_eq!(page.seats, [(ana, seat)]);
+        assert_eq!(page.basis.elsewhere.len(), usize::from(honored));
+        assert_eq!(world.read(&game).rounds.len(), 1);
+    }
+}
+
+#[test]
+fn a_sealed_game_ends_when_no_witness_is_left() {
+    let mut world = World::new();
+    let game = world.open("host", &field());
+    world.pledge(&game, &["wit"]);
+    relay_round(
+        &mut world,
+        &game,
+        0,
+        Cast {
+            silent: &["wit"],
+            ..PLAIN
+        },
+        &[("ana", 8)],
+    );
+    world.now = window(&game, 1).close;
+    world.check_in(&game, &["wit"]);
+    world.host(&game, "host");
+    let got = world.read(&game);
+    assert!(got.halted);
+    assert_eq!(broke(&got), [Broke::NoDraw]);
+}
+
+// --- the order in which a reader learns things ---------------------------------------------------------------------
+
+/// A small generator of our own, so that the crate needs none.
+struct Dice(u64);
+
+impl Dice {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 33) % n as u64) as usize
+    }
+}
+
+#[test]
+fn reading_in_any_order_gives_the_same_answer() {
+    let mut world = World::new();
+    let game = world.open(
+        "host",
+        &Setup {
+            witnesses: THREE.to_vec(),
+            ..field()
+        },
+    );
+    world.pledge(&game, &THREE);
+    let cast = Cast {
+        witnesses: &THREE,
+        silent: &["wit2"],
+        ..PLAIN
+    };
+    relay_round(
+        &mut world,
+        &game,
+        0,
+        cast,
+        &[("ana", 4), ("lab", 7), ("ben", 7)],
+    );
+    relay_round(&mut world, &game, 1, cast, &[("ana", 8)]);
+    let want = world.read(&game);
+    assert_eq!(
+        (want.rounds.len(), want.owed.len(), want.faults.len()),
+        (2, 3, 1)
+    );
+    let mut lines: Vec<_> = world.lines().collect();
+    for i in 0..20 {
+        let mut dice = Dice(i);
+        for at in (1..lines.len()).rev() {
+            lines.swap(at, dice.below(at + 1));
+        }
+        let facts = gather(game.clone(), lines.iter().copied(), &world.split);
+        assert_eq!(replay(&facts, &world), want);
+    }
+}
+
+#[test]
+fn the_first_pledge_in_a_feed_counts_whatever_comes_in_first() {
+    let mut world = World::new();
+    let game = world.open("host", &field());
+    world.pledge(&game, &["wit"]);
+    world.say(
+        "wit",
+        "pledge",
+        object! {"game" => game.id, "top" => hex::encode([7; 32])},
+    );
+    let feed: Vec<Ref> = world.people["wit"]
+        .feed
+        .iter()
+        .map(|line| line.id)
+        .collect();
+    let forward: Vec<_> = world.lines().collect();
+    let backward: Vec<_> = forward.iter().rev().copied().collect();
+    for lines in [forward, backward] {
+        let facts = gather(game.clone(), lines, &world.split);
+        let pledges = facts.pledges[&world.people["wit"].id].iter();
+        assert_eq!(pledges.map(|said| said.mark.id).collect::<Vec<_>>(), feed);
+    }
+    relay_round(&mut world, &game, 0, PLAIN, &[("ana", 8)]);
+    let got = world.read(&game);
+    let First::Lock(lock) = &got.rounds[0].first else {
+        unreachable!()
+    };
+    assert_eq!(lock.pledges[0].1, feed[0]);
+    assert_eq!((got.owed.len(), got.faults.len()), (1, 0));
+}
+
+#[test]
+fn a_seal_is_bound_to_its_player_and_its_round() {
+    let mut world = World::new();
+    let game = world.open("host", &relay());
+    let (ana, eve, answer) = (world.id("ana"), world.id("eve"), Ref([1; 32]));
+    let one = commitment(&game.id, 0, &ana, &answer, &[2; 32]);
+    let others = [
+        commitment(&Ref([0; 32]), 0, &ana, &answer, &[2; 32]),
+        commitment(&game.id, 1, &ana, &answer, &[2; 32]),
+        commitment(&game.id, 0, &eve, &answer, &[2; 32]),
+        commitment(&game.id, 0, &ana, &Ref([3; 32]), &[2; 32]),
+        commitment(&game.id, 0, &ana, &answer, &[4; 32]),
+    ];
+    assert!(others.iter().all(|other| *other != one));
+}
+
+#[test]
+fn lines_are_accepted_only_as_their_exact_bytes() {
+    let mut world = World::new();
+    world.say("ana", "note", object! {"n" => 1});
+    let good = world.person("ana").last().raw.clone();
+    assert_eq!(entry::read(&good).unwrap().body, object! {"n" => 1});
+    let text = String::from_utf8(good.clone()).unwrap();
+    let wrong = [
+        good[..good.len() - 1].to_vec(),
+        [&good[..], b" "].concat(),
+        text.replace("\"n\":1", "\"n\":2").into_bytes(),
+        text.replace("\"n\":1", "\"n\": 1").into_bytes(),
+        b"{}\n".to_vec(),
+        Vec::new(),
+    ];
+    for raw in wrong {
+        assert!(entry::read(&raw).is_err());
+    }
+    // Nor can a line be written that nobody could read.
+    let ana = world.id("ana");
+    let draft = |seq, kind, body| Draft {
+        feed: ana,
+        seq,
+        prev: None,
+        at: 0,
+        kind,
+        body,
+    };
+    assert!(entry::write(draft(1, "note", object! {}), |_| [0; 64]).is_err());
+    assert!(entry::write(draft(0, "NOTE", object! {}), |_| [0; 64]).is_err());
+    assert!(entry::write(draft(0, "note", Json::Null), |_| [0; 64]).is_err());
+    assert!(entry::write(
+        draft(0, "note", object! {"x" => "y".repeat(entry::MAX_BYTES)}),
+        |_| [0; 64]
+    )
+    .is_err());
+}

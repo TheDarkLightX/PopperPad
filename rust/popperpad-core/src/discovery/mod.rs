@@ -4,7 +4,7 @@ pub mod decimal;
 pub mod kurate;
 pub mod literature;
 pub mod strict_json;
-mod url;
+pub mod url;
 
 use crate::error::{Error, Result};
 use crate::json::{Json, Map};

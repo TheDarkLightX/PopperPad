@@ -2,3 +2,13 @@
 
 pub mod app;
 pub mod say;
+pub mod barter;
+pub mod clock;
+pub mod crew;
+pub mod demo;
+pub mod desk;
+pub mod engine;
+pub mod events;
+pub mod node;
+pub mod people;
+pub mod cli;

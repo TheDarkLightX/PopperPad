@@ -65,7 +65,12 @@ impl From<Amount> for Json {
 
 /// Python's `freeze_json`: a copy with sorted keys, or the first value that has no place in committed JSON.
 pub fn freeze_json(value: &Json) -> Result<Json> {
-    own(value, &mut vec![Step::Root("$")])
+    freeze_json_at(value, "$")
+}
+
+/// The same for a part of something larger. `path` says where, for the errors.
+pub fn freeze_json_at(value: &Json, path: &str) -> Result<Json> {
+    own(value, &mut vec![Step::Root(path)])
 }
 
 /// An object that [`freeze_json`] accepted, so it has canonical bytes. Two of them are equal when Python finds them

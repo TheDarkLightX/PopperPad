@@ -125,8 +125,9 @@ fn show_market(found: &RecordedMarket) -> Answer {
             .map(|(name, text)| (name.clone(), text.into()))
             .collect()
     };
+    let schemas: BTreeMap<_, _> = found.schemas.clone().into_iter().collect();
     let mut uncounted = Vec::new();
-    for reference in found.schemas.keys() {
+    for reference in schemas.keys() {
         if !found.counts(reference)? {
             uncounted.push(reference.clone());
         }
@@ -136,7 +137,7 @@ fn show_market(found: &RecordedMarket) -> Answer {
         "events" => events.collect::<Map>(),
         "bounty_of" => texts_of(&found.bounty_of),
         "unreadable" => texts_of(&found.unreadable),
-        "schemas" => texts_of(&found.schemas),
+        "schemas" => texts_of(&schemas),
         "do_not_count" => uncounted,
     })
 }

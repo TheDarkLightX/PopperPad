@@ -1,0 +1,135 @@
+//! One running computer: the engine's loop, the exchange with others and, if wanted, a relay for them.
+
+use crate::clock::Clock;
+use crate::crew::Crew;
+use crate::engine::Engine;
+use popperpad_commons::Result;
+use popperpad_net::relay::{Limits as RelayLimits, Relay};
+use popperpad_net::sync::Sync;
+use popperpad_net::{open_home, Store};
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// Seconds between two exchanges when nothing happens here. Rounds last minutes at least, so this is soon enough.
+const QUIET: Duration = Duration::from_secs(20);
+/// The longest wait after failures. A computer that was closed for a night is back within this time.
+const LONGEST: Duration = Duration::from_secs(300);
+/// Own news leaves together with what follows it within this time.
+const GATHER: Duration = Duration::from_millis(300);
+
+pub struct Node {
+    pub engine: Arc<Engine>,
+    relay: Option<Relay>,
+    stop: Arc<AtomicBool>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+/// How fast this computer lives. Everything but a practice pond uses `Pace::real`.
+#[derive(Clone)]
+pub struct Pace {
+    pub clock: Clock,
+    pub quiet: Duration,
+    pub turn: Duration,
+}
+
+impl Pace {
+    #[must_use]
+    pub fn real() -> Self {
+        Self { clock: Clock::real(), quiet: QUIET, turn: Duration::from_secs(1) }
+    }
+
+    /// Everything `speed` times faster, down to what threads can do.
+    #[must_use]
+    pub fn fast(speed: u32) -> Self {
+        let least = Duration::from_millis(20);
+        Self {
+            clock: Clock::fast(speed),
+            quiet: (QUIET / speed).max(least * 5),
+            turn: (Duration::from_secs(1) / speed).max(least),
+        }
+    }
+}
+
+impl Node {
+    /// Opens the home, which is made on the first start, and begins to work.
+    pub fn start(home: &Path, pace: Pace, listen: Option<SocketAddr>) -> Result<Self> {
+        let store = Arc::new(open_home(home)?);
+        let crew = Crew::new(&store)?;
+        let engine = Arc::new(Engine::new(store.clone(), pace.clock.clone(), crew)?);
+        let relay = listen.map(|address| Relay::start(store.clone(), address, RelayLimits::default())).transpose()?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut threads = Vec::new();
+        let (theirs, quit, turn) = (engine.clone(), stop.clone(), pace.turn);
+        threads.push(std::thread::spawn(move || work(&theirs, &quit, turn)));
+        let (theirs, quit, quiet) = (engine.clone(), stop.clone(), pace.quiet);
+        threads.push(std::thread::spawn(move || exchange(&theirs, &store, &quit, quiet)));
+        Ok(Self { engine, relay, stop, threads })
+    }
+
+    /// Where others reach this relay, if it is one.
+    #[must_use]
+    pub fn address(&self) -> Option<SocketAddr> {
+        self.relay.as_ref().map(Relay::address)
+    }
+
+    pub fn stop(mut self) {
+        self.halt();
+    }
+
+    fn halt(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.engine.ring();
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+        self.engine.crew.close();
+        drop(self.relay.take());
+    }
+}
+
+impl Drop for Node {
+    fn drop(&mut self) {
+        self.halt();
+    }
+}
+
+fn work(engine: &Engine, stop: &AtomicBool, turn: Duration) {
+    let mut seen = 0;
+    while !stop.load(Ordering::SeqCst) {
+        // Look at the number first, so that nothing that arrives during the turn is slept through.
+        let before = engine.wait(0, Duration::ZERO);
+        if let Err(error) = engine.tick() {
+            engine.trouble(&error);
+        }
+        seen = engine.wait(seen.max(before), turn);
+    }
+}
+
+fn exchange(engine: &Engine, store: &Arc<Store>, stop: &AtomicBool, quiet: Duration) {
+    let sync = Sync::new(store.clone());
+    let (mut pause, mut seen) = (quiet, 0);
+    while !stop.load(Ordering::SeqCst) {
+        let report = sync.once(engine.now());
+        let met = report.as_ref().is_ok_and(|report| report.answered > 0);
+        if report.is_ok_and(|report| report.added > 0 || report.blobs > 0) {
+            engine.ring();
+        }
+        pause = if met { quiet } else { (pause * 2).min(LONGEST.max(quiet)) };
+        if met {
+            let _ = store.set_setting("last-sync", Some(&engine.now().to_string()));
+        }
+        // Sleep until something is said here or the pause is over.
+        let own = engine.said();
+        let until = Instant::now() + pause;
+        while !stop.load(Ordering::SeqCst) && Instant::now() < until && engine.said() == own {
+            seen = engine.wait(seen, until.saturating_duration_since(Instant::now()).min(Duration::from_secs(1)));
+        }
+        if engine.said() != own {
+            std::thread::sleep(GATHER.min(quiet));
+        }
+    }
+}

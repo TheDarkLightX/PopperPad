@@ -2,6 +2,11 @@
 
 Status: design draft.
 
+> The [compute commons](commons/README.md) is built, and it settles some questions of this draft differently, because the
+> evidence spoke against them: it has no token, no multiplied weights and no sybil score, streaks cannot be lost, and
+> experience never changes pay. [Its economics](commons/economics.md) give the reasons. The score events and quests
+> below still work as described.
+
 PopperPad should gamify knowledge growth. Points, badges, quests, streaks,
 leaderboards, and token rewards can make the falsification market legible and
 fun while still staying verifier-gated.

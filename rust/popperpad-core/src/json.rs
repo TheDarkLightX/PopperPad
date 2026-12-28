@@ -290,6 +290,52 @@ impl Build for Plain {
     }
 }
 
+/// [`Plain`], but the function makes an error of a key that an object has twice.
+struct Unique<F>(F);
+
+impl<F: Fn(&str) -> Error> Build for Unique<F> {
+    type Value = Json;
+
+    fn null(&mut self) -> Json {
+        Plain.null()
+    }
+
+    fn boolean(&mut self, value: bool) -> Json {
+        Plain.boolean(value)
+    }
+
+    fn integer(&mut self, literal: &str) -> Result<Json> {
+        Plain.integer(literal)
+    }
+
+    fn float(&mut self, literal: &str) -> Result<Json> {
+        Plain.float(literal)
+    }
+
+    fn constant(&mut self, literal: &str) -> Result<Json> {
+        Plain.constant(literal)
+    }
+
+    fn string(&mut self, text: String) -> Json {
+        Plain.string(text)
+    }
+
+    fn array(&mut self, items: Vec<Json>) -> Json {
+        Plain.array(items)
+    }
+
+    fn object(&mut self, pairs: Vec<(String, Json)>) -> Result<Json> {
+        let mut map = Map::with_capacity(pairs.len());
+        for (key, value) in pairs {
+            if map.contains_key(&key) {
+                return Err(self.0(&key));
+            }
+            map.insert(key, value);
+        }
+        Ok(Json::Object(map))
+    }
+}
+
 /// Python's `int(literal)` for an optional sign and decimal digits.
 pub fn parse_int(literal: &str) -> Result<BigInt> {
     let digits = literal.trim_start_matches('-').len();
@@ -315,23 +361,37 @@ pub fn loads_utf8(data: &[u8]) -> Result<Json> {
 
 /// Python's `json.loads(data)`: the bytes may be UTF-8, UTF-16 or UTF-32, with a byte order mark or without.
 pub fn loads_bytes(data: &[u8]) -> Result<Json> {
+    loads_bytes_with(data, &mut Plain)
+}
+
+/// The same, but `problem` makes an error of a key that an object has twice.
+pub fn loads_unique(data: &[u8], problem: impl Fn(&str) -> Error) -> Result<Json> {
+    loads_bytes_with(data, &mut Unique(problem))
+}
+
+fn loads_bytes_with(data: &[u8], build: &mut impl Build<Value = Json>) -> Result<Json> {
     match *data {
-        [0, 0, 0xfe, 0xff, ..] => loads_wide(data, 4, "utf-32-be"),
-        [0xff, 0xfe, 0, 0, ..] => loads_wide(data, 4, "utf-32-le"),
-        [0xfe, 0xff, ..] => loads_wide(data, 2, "utf-16-be"),
-        [0xff, 0xfe, ..] => loads_wide(data, 2, "utf-16-le"),
-        [0xef, 0xbb, 0xbf, ..] => read(decode_utf8(&data[3..])?, &mut Plain),
+        [0, 0, 0xfe, 0xff, ..] => loads_wide(data, 4, "utf-32-be", build),
+        [0xff, 0xfe, 0, 0, ..] => loads_wide(data, 4, "utf-32-le", build),
+        [0xfe, 0xff, ..] => loads_wide(data, 2, "utf-16-be", build),
+        [0xff, 0xfe, ..] => loads_wide(data, 2, "utf-16-le", build),
+        [0xef, 0xbb, 0xbf, ..] => read(decode_utf8(&data[3..])?, build),
         // JSON text begins with two ASCII characters, so the zeros show how wide a unit is.
-        [0, 0, _, _, ..] => loads_wide(data, 0, "utf-32-be"),
-        [_, 0, 0, 0, ..] => loads_wide(data, 0, "utf-32-le"),
-        [0, _, _, _, ..] | [0, _] => loads_wide(data, 0, "utf-16-be"),
-        [_, 0, _, _, ..] | [_, 0] => loads_wide(data, 0, "utf-16-le"),
-        _ => loads_utf8(data),
+        [0, 0, _, _, ..] => loads_wide(data, 0, "utf-32-be", build),
+        [_, 0, 0, 0, ..] => loads_wide(data, 0, "utf-32-le", build),
+        [0, _, _, _, ..] | [0, _] => loads_wide(data, 0, "utf-16-be", build),
+        [_, 0, _, _, ..] | [_, 0] => loads_wide(data, 0, "utf-16-le", build),
+        _ => loads_with(decode_utf8(data)?, build),
     }
 }
 
 /// `start` is where the text begins.
-fn loads_wide(data: &[u8], start: usize, encoding: &str) -> Result<Json> {
+fn loads_wide(
+    data: &[u8],
+    start: usize,
+    encoding: &str,
+    build: &mut impl Build<Value = Json>,
+) -> Result<Json> {
     let width = if encoding.starts_with("utf-32") { 4 } else { 2 };
     let units = data[start..].chunks_exact(width);
     let cut_off = data.len() - units.remainder().len();
@@ -359,7 +419,7 @@ fn loads_wide(data: &[u8], start: usize, encoding: &str) -> Result<Json> {
         let units: Vec<u16> = units.into_iter().map(|unit| unit as u16).collect();
         String::from_utf16(&units).ok()
     };
-    read(&text.ok_or_else(half_a_pair)?, &mut Plain)
+    read(&text.ok_or_else(half_a_pair)?, build)
 }
 
 /// Python's `data.decode("utf-8")`, with its error text.

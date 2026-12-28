@@ -1,9 +1,9 @@
 //! Randomness nobody can choose.
 //!
-//! Before a game opens, the host and each named witness pledge the end of a hash chain. After a round locks, each
-//! drops the value before it. The seed mixes all drops with the lock. One honest pledger is enough to make it unknown
-//! until then. A pledger who does not drop voids the round and is struck from later rounds, so `k` dishonest pledgers
-//! buy at most `k` extra draws.
+//! Before a game opens, each named witness pledges the end of a hash chain. After a round locks, each drops the value
+//! before it. The seed mixes the drops that came in time with the lock. One honest witness among them is enough to make
+//! it unknown until then. A witness who does not drop in time is struck from later rounds, so `k` dishonest witnesses
+//! choose at most `k` times whether their value counts.
 
 use crate::entry::hash;
 use crate::name::{Key, Ref};
@@ -56,21 +56,22 @@ pub fn mix(game: &Ref, n: u64, lock: &Ref, drops: &BTreeMap<Key, Bytes>) -> Byte
     .0
 }
 
+/// The place of a name in the order that a seed gives.
+#[must_use]
+pub fn lot(seed: &Bytes, name: &str) -> Bytes {
+    Sha256::new()
+        .chain_update(seed)
+        .chain_update(name)
+        .finalize()
+        .into()
+}
+
 /// Orders names by a hash of the seed and the name. Every reader gets the same order from the same set.
 #[must_use]
 pub fn shuffled(seed: &Bytes, names: impl IntoIterator<Item = Key>) -> Vec<Key> {
     let mut rows: Vec<(Bytes, Key)> = names
         .into_iter()
-        .map(|name| {
-            (
-                Sha256::new()
-                    .chain_update(seed)
-                    .chain_update(name.to_string())
-                    .finalize()
-                    .into(),
-                name,
-            )
-        })
+        .map(|name| (lot(seed, &name.to_string()), name))
         .collect();
     rows.sort_unstable();
     rows.dedup();

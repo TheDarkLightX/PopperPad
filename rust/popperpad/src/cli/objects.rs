@@ -39,6 +39,12 @@ pub enum Command {
         #[arg(long, value_parser = path())]
         out: PathBuf,
     },
+    /// Consistency checks (hash chain + object validation)
+    Doctor {
+        /// Exit 0 even if issues are found
+        #[arg(long)]
+        no_strict: bool,
+    },
     /// Write a checkpoint object (log head + event count)
     Checkpoint,
     /// List objects by schema (best-effort, scans log)
@@ -98,6 +104,12 @@ pub fn run(command: Command, pad: &mut Pad, shell: &mut Shell) -> Result<u8> {
                 "bytes" => data.len(),
                 "out" => files::resolve(&out)?.to_string_lossy().as_ref(),
             }
+        }
+        Command::Doctor { no_strict } => {
+            let report = pad.doctor();
+            let shown = object! {"ok" => report.ok(), "result" => report.as_json()};
+            let code = u8::from(!report.ok() && !no_strict);
+            return shell.print(&shown, code);
         }
         Command::Checkpoint => {
             let added = pad.checkpoint()?;

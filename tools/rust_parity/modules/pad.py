@@ -18,6 +18,10 @@ from itertools import product
 from pathlib import Path
 from typing import Any
 
+import popperpad.adapters.flow
+import popperpad.adapters.ipfs
+import popperpad.cli_bundle
+import popperpad.engine
 import popperpad.pad
 from modules import graph, validate
 from modules.graph import shown_provenance
@@ -114,8 +118,8 @@ class Session:
     def status(self, hypothesis: str, context: str | None) -> Any:
         return plain(self.pad.status(hypothesis, context_ref=context))
 
-    def provenance(self, hypothesis: str, context: str | None) -> Any:
-        return shown_provenance(self.pad.provenance(hypothesis, context_ref=context))
+    def provenance(self, hypothesis: str, context: str | None, coalesce: bool = False) -> Any:
+        return shown_provenance(self.pad.provenance(hypothesis, context_ref=context, coalesce_receipt_reads=coalesce))
 
     def plan(self, hypotheses: list[str], context: str | None, pending_cost: int, budget: int, costs: dict[str, int]) -> Any:
         return plain(self.pad.plan_checks(
@@ -129,6 +133,9 @@ class Session:
 
     def checkpoint(self) -> Any:
         return plain(self.pad.checkpoint())
+
+    def doctor(self, strict: bool) -> Any:
+        return plain(self.pad.doctor(strict=strict))
 
     def head(self) -> str:
         return self.pad.log.head()
@@ -214,6 +221,10 @@ class Session:
         return self.pad.put_blob(b"[" * levels + b"]" * levels).obj_ref
 
 
+# The modules that ask for the time, apart from the one that only says when it has checked a bundle.
+CLOCKS: tuple[Any, ...] = (popperpad.pad, popperpad.engine, popperpad.cli_bundle, popperpad.adapters.flow, popperpad.adapters.ipfs)
+
+
 def _written(stream: io.TextIOWrapper) -> Any:
     stream.flush()
     data = stream.buffer.getvalue()
@@ -226,11 +237,14 @@ def _written(stream: io.TextIOWrapper) -> Any:
 def run(steps: list[list[Any]], kind: type[Session] = Session) -> list[dict[str, Any]]:
     with tempfile.TemporaryDirectory(prefix="popperpad-parity-") as folder:
         session = kind(Path(folder).resolve())
-        usual, popperpad.pad.utc_now_iso = popperpad.pad.utc_now_iso, session.now
+        usual = popperpad.pad.utc_now_iso
+        for module in CLOCKS:
+            module.utc_now_iso = session.now
         try:
             return [session.step(*step) for step in steps]
         finally:
-            popperpad.pad.utc_now_iso = usual
+            for module in CLOCKS:
+                module.utc_now_iso = usual
 
 
 CALLS = {"run": run}
@@ -314,7 +328,7 @@ HANDLERS = {"note": ["h", {"done": True}], "bad": ["b", [1]], "down": ["d", "off
 QUESTIONS = [
     ["head"], ["stats"], ["verify"], ["records"], ["pending"],
     *(["status", hypothesis, context] for hypothesis in H for context in (None, C)),
-    *(["provenance", hypothesis, None] for hypothesis in H),
+    *(["provenance", hypothesis, None] for hypothesis in H), ["provenance", H[0], None, True], ["doctor", False],
     ["plan", H, None, 3, 1, {}], ["plan", H, C, 1, 0, {R[2]: 1}],
     *(["paths", H[0], H[2], depth, checked] for depth, checked in product((1, 4), (False, True))), ["paths", H[1], H[1], 3, False],
 ]
@@ -389,7 +403,10 @@ def _commits() -> Iterator[list[Any]]:
 def _damages() -> Iterator[list[Any]]:
     base = [*RECIPES[:2], HYPOTHESES[0], *EVIDENCE[:2]]
     whole = [_commit(*base, EDGES[0], EDGES[1], EDGES[9]), ["status", H[0], None]]
-    asked = [["status", H[0], None], ["provenance", H[0], None], ["paths", H[0], H[2], 4, False], ["plan", H[:1], None, 3, 1, {}]]
+    asked = [
+        ["status", H[0], None], ["provenance", H[0], None], ["provenance", H[0], None, True], ["paths", H[0], H[2], 4, False],
+        ["plan", H[:1], None, 3, 1, {}], ["doctor", False],
+    ]
     for ref in (H[0], R[0], E[0], K[0], K[9]):
         for damage in (["remove"], ["write", ""], ["write", "7b7d"], ["add_bytes", "20"], ["make_folder"]):
             steps = [["remove", file_of(ref)]] if damage[0] == "make_folder" else []
@@ -405,7 +422,10 @@ def _damages() -> Iterator[list[Any]]:
     for value in (changed(HYPOTHESES[0], ("check_recipe_refs",), refs) for refs in (MISSING, "x", 1, True, None, [1, R[0]], {R[0]: 1})):
         yield [_commit(*base), ["store", value], ["status", ref_of(value), None], ["plan", [ref_of(value)], None, 3, 1, {}]]
     for data in ("", "0a", "0a0a20", "7b", "7b7d0a", "ff0a", "6e756c6c0a"):
-        yield [["write", "pad/log.jsonl", data], ["head"], ["stats"], ["verify"], ["records"], ["put_object", DOMAIN], ["checkpoint"], ["status", H[0], None]]
+        yield [
+            ["write", "pad/log.jsonl", data], ["head"], ["stats"], ["verify"], ["records"], ["doctor", False], ["doctor", True],
+            ["put_object", DOMAIN], ["checkpoint"], ["status", H[0], None],
+        ]
     for name in ("pad/log.jsonl", "pad/log.jsonl.lock", "pad/cas", "acks/acks.jsonl"):
         yield [_commit(DOMAIN, outbox=[["note", {}]]), ["remove", name], ["make_folder", name], ["init"], ["put_object", CONTEXT], ["head"], ["deliver", HANDLERS]]
         yield [["write", name, "78"], ["init"], _commit(DOMAIN, outbox=[["note", {}]]), ["head"], ["deliver", HANDLERS], ["pending"]]

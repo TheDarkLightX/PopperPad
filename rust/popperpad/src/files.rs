@@ -2,17 +2,23 @@
 
 use popperpad_core::pyrepr::repr_str;
 use popperpad_core::{Error, Result};
-use rustix::fs::{utimensat, AtFlags, Timespec, Timestamps, CWD, UTIME_NOW};
+use rustix::fs::{access, utimensat, Access, AtFlags, Timespec, Timestamps, CWD, UTIME_NOW};
 use rustix::io::Errno;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
 use std::io::{self, ErrorKind, Read, Write};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 /// Python's `OSError` for an operation on a path: `[Errno 2] No such file or directory: 'path'`.
 #[must_use]
 pub fn os_error(error: &io::Error, path: &Path) -> Error {
+    if has_nul(path) {
+        return Error::value("embedded null byte");
+    }
     let shown = repr_str(&path.to_string_lossy());
     Error::new(class_of(error), format!("{}: {shown}", without_path(error)))
 }
@@ -21,6 +27,11 @@ pub fn os_error(error: &io::Error, path: &Path) -> Error {
 #[must_use]
 pub fn os_error_without_path(error: &io::Error) -> Error {
     Error::new(class_of(error), without_path(error))
+}
+
+/// No file can have such a name.
+fn has_nul(path: &Path) -> bool {
+    path.as_os_str().as_bytes().contains(&0)
 }
 
 fn without_path(error: &io::Error) -> String {
@@ -72,6 +83,10 @@ fn follow(
     rest: &Path,
     open_links: &mut BTreeSet<PathBuf>,
 ) -> Result<PathBuf, PathBuf> {
+    let with_rest = |mut path: PathBuf, rest: &Path| {
+        path.extend(rest);
+        path
+    };
     let mut parts = rest.components();
     while let Some(part) = parts.next() {
         match part {
@@ -85,10 +100,10 @@ fn follow(
                     continue;
                 };
                 if !open_links.insert(next.clone()) {
-                    return Err(next.join(parts.as_path()));
+                    return Err(with_rest(next, parts.as_path()));
                 }
                 path = follow(path, &target, open_links)
-                    .map_err(|looping| looping.join(parts.as_path()))?;
+                    .map_err(|looping| with_rest(looping, parts.as_path()))?;
                 open_links.remove(&next);
             }
         }
@@ -102,6 +117,7 @@ pub fn exists(path: &Path) -> Result<bool> {
         Ok(_) => Ok(true),
         Err(error) => match Errno::from_io_error(&error) {
             Some(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => Ok(false),
+            _ if has_nul(path) => Ok(false),
             _ => Err(os_error(&error, path)),
         },
     }
@@ -109,6 +125,8 @@ pub fn exists(path: &Path) -> Result<bool> {
 
 /// Python's `Path.read_bytes()`.
 pub fn read(path: &Path) -> Result<Vec<u8>> {
+    #[cfg(test)]
+    tests::READ.with_borrow_mut(|read| read.push(path.to_owned()));
     let mut file = File::open(path).map_err(|error| os_error(&error, path))?;
     let mut data = Vec::new();
     match file.read_to_end(&mut data) {
@@ -119,11 +137,173 @@ pub fn read(path: &Path) -> Result<Vec<u8>> {
     }
 }
 
+/// Everything below a folder, sorted, without what links lead to. A folder that nobody may read counts as empty.
+pub fn below(folder: &Path) -> Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    let mut open = vec![folder.to_owned()];
+    while let Some(folder) = open.pop() {
+        let entries = match fs::read_dir(&folder) {
+            Err(error) if error.kind() == ErrorKind::PermissionDenied => continue,
+            entries => entries.map_err(|error| os_error(&error, &folder))?,
+        };
+        for entry in entries {
+            let entry = entry.map_err(|error| os_error(&error, &folder))?;
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                open.push(entry.path());
+            }
+            found.push(entry.path());
+        }
+    }
+    found.sort_unstable();
+    Ok(found)
+}
+
+/// Python's `Path(from).rename(to)`.
+pub fn rename(from: &Path, to: &Path) -> Result<()> {
+    fs::rename(from, to).map_err(|error| {
+        let Error { class, message } = os_error(&error, from);
+        let to = repr_str(&to.to_string_lossy());
+        Error::new(class, format!("{message} -> {to}"))
+    })
+}
+
+/// The hash of a file, which can be larger than the memory.
+pub fn sha256_of(path: &Path) -> Result<String> {
+    let mut file = File::open(path).map_err(|error| os_error(&error, path))?;
+    let mut hash = Sha256::new();
+    let copied = io::copy(&mut file, &mut hash);
+    copied.map_err(|error| os_error_without_path(&error))?;
+    Ok(format!("sha256:{}", hex::encode(hash.finalize())))
+}
+
 /// Python's `Path.write_bytes(data)`.
 pub fn write(path: &Path, data: &[u8]) -> Result<()> {
     let mut file = File::create(path).map_err(|error| os_error(&error, path))?;
     let written = file.write_all(data);
     written.map_err(|error| os_error_without_path(&error))
+}
+
+/// Python's `path.parent`. For a path of one part, that is the current folder.
+#[must_use]
+pub fn parent(path: &Path) -> PathBuf {
+    match path.parent() {
+        Some(parent) if parent.as_os_str().is_empty() => PathBuf::from("."),
+        parent => parent.unwrap_or(path).to_owned(),
+    }
+}
+
+/// A path in a folder, without `.` and empty parts, as Python's `folder / path`.
+#[must_use]
+pub fn join(folder: &Path, path: &str) -> PathBuf {
+    let parts = Path::new(path).components();
+    let parts = parts.filter(|part| *part != Component::CurDir);
+    let mut joined = folder.to_owned();
+    joined.extend(parts);
+    joined
+}
+
+/// Whether this is a file that may be run.
+#[must_use]
+pub fn is_program(path: &Path) -> bool {
+    path.is_file() && access(path, Access::EXEC_OK).is_ok()
+}
+
+/// Python's `shutil.which(program, path=folders)`: where a program is found. `folders` is like the variable `PATH`.
+#[must_use]
+pub fn which(program: &str, folders: &OsStr) -> Option<PathBuf> {
+    let found = |path: PathBuf| {
+        let can_run = access(&path, Access::EXEC_OK).is_ok();
+        (can_run && !path.is_dir()).then_some(path)
+    };
+    if let Some((folder, name)) = program.rsplit_once('/') {
+        let folder = if folder.is_empty() { "/" } else { folder };
+        return found(Path::new(folder).join(name));
+    }
+    if folders.is_empty() {
+        return None;
+    }
+    split_path(folders).find_map(|folder| found(folder.join(program)))
+}
+
+/// The folders in a variable like `PATH`. An empty one is the current folder.
+pub fn split_path(folders: &OsStr) -> impl Iterator<Item = PathBuf> + '_ {
+    let folders = folders.as_bytes().split(|byte| *byte == b':');
+    folders.map(|folder| PathBuf::from(OsString::from_vec(folder.to_vec())))
+}
+
+/// A new folder in another one, that goes away when this is dropped.
+pub fn folder_in(folder: &Path, prefix: &str) -> Result<TemporaryFolder> {
+    let made = new_folder(prefix).tempdir_in(folder);
+    made.map(TemporaryFolder)
+        .map_err(|error| os_error(&error, &folder.join(prefix)))
+}
+
+/// Names like those of Python's `tempfile`.
+fn new_folder(prefix: &str) -> tempfile::Builder<'_, 'static> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(prefix).rand_bytes(8);
+    builder
+}
+
+/// A new folder for work that nobody else sees, where Python's `tempfile` makes one.
+pub fn temporary_folder(prefix: &str) -> Result<TemporaryFolder> {
+    let named = ["TMPDIR", "TEMP", "TMP"].map(std::env::var_os);
+    let usual = ["/tmp", "/var/tmp", "/usr/tmp", "."].map(OsString::from);
+    let named = named.into_iter().flatten().filter(|name| !name.is_empty());
+    let folders: Vec<OsString> = named.chain(usual).collect();
+    let made = folders.iter().find_map(|folder| {
+        let folder = std::path::absolute(folder).ok()?;
+        new_folder(prefix).tempdir_in(folder).ok()
+    });
+    made.map(TemporaryFolder).ok_or_else(|| {
+        let shown: Vec<_> = folders
+            .iter()
+            .map(|folder| repr_str(&folder.to_string_lossy()))
+            .collect();
+        let shown = shown.join(", ");
+        Error::new(
+            "FileNotFoundError",
+            format!("[Errno 2] No usable temporary directory found in [{shown}]"),
+        )
+    })
+}
+
+/// A folder that goes away when this is dropped, also if a program has left folders in it that nobody may change.
+pub struct TemporaryFolder(tempfile::TempDir);
+
+impl TemporaryFolder {
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+impl Drop for TemporaryFolder {
+    fn drop(&mut self) {
+        let path = self.path();
+        if fs::remove_dir_all(path).is_err() {
+            open_folders(path);
+            // What is still there now, somebody else holds.
+            _ = fs::remove_dir_all(path);
+        }
+    }
+}
+
+/// Let the owner change this folder and all below it.
+fn open_folders(folder: &Path) {
+    let mut open = vec![folder.to_owned()];
+    while let Some(folder) = open.pop() {
+        _ = fs::set_permissions(&folder, Permissions::from_mode(0o700));
+        let entries = fs::read_dir(&folder).into_iter().flatten().flatten();
+        let folders = entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
+        open.extend(folders.map(|entry| entry.path()));
+    }
+}
+
+/// Python's `Path.touch(exist_ok=False)`: a new file, never one that is there.
+pub fn create(path: &Path) -> Result<()> {
+    let made = OpenOptions::new().write(true).create_new(true).open(path);
+    made.map(drop).map_err(|error| os_error(&error, path))
 }
 
 /// A file's bytes, or none if there is no such file.
@@ -241,6 +421,8 @@ pub mod tests {
 
     thread_local! {
         pub static STEPS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        /// The files that were read since a test took this list.
+        pub static READ: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
     }
 
     /// The steps since the last call, and those of `work`.

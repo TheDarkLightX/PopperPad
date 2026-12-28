@@ -1,0 +1,29 @@
+# Checks a sorting network: a fixed list of places to compare and swap that sorts every input.
+#
+# If it sorts every row of zeros and ones, it sorts everything (Knuth). For each wire this program keeps one bit for
+# each of the 2 ** n rows, 32 to a number, so that one step works on 32 rows. The result is the number of comparators,
+# and fewer is better.
+
+
+def main(n, network):
+    assert 2 <= n <= 16, "between 2 and 16 wires"
+    for a, b in network:
+        assert 0 <= a < b < n, "a comparator joins two wires, the upper one first"
+    rows = max(1, 2 ** n // 32)
+    for row in range(rows):
+        wires = [column(wire, row) for wire in range(n)]
+        for a, b in network:
+            both = wires[a] & wires[b]
+            wires[b] |= wires[a]
+            wires[a] = both
+        for wire in range(n - 1):
+            # No row may have a one above a zero.
+            assert wires[wire] & ~wires[wire + 1] == 0, "some input comes out unsorted"
+    return len(network)
+
+
+# Bit j is what this wire carries in row number 32 * row + j.
+def column(wire, row):
+    if wire >= 5:
+        return (row >> wire - 5 & 1) * 0xffffffff
+    return [0xaaaaaaaa, 0xcccccccc, 0xf0f0f0f0, 0xff00ff00, 0xffff0000][wire]

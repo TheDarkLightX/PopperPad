@@ -1,0 +1,293 @@
+//! Help between two people: requests, promises, kept files and circles, as far as they happen by themselves.
+//!
+//! The owner decides what to say yes to. From then on the engine does the work, answers for kept files, asks about its
+//! own, and closes circles that everybody agreed to.
+
+use crate::engine::{lock, Engine};
+use popperpad_commons::credit::{self, duties, Circle, Duty, Give, Judge, Ledger, Memo, Offer, Order, State, Task, Trust};
+use popperpad_commons::name::{Key, Ref};
+use popperpad_commons::rounds::World;
+use popperpad_commons::seed::Bytes;
+use popperpad_commons::shelf::{self, Keep, LEAF, PIECE};
+use popperpad_commons::terms::Terms;
+use popperpad_commons::value::bad;
+use popperpad_commons::{object, Entry, Json, Result};
+use popperpad_kernels::{read_answer, MAX_ANSWER};
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+/// Answers checked in one turn, so that a flood of them cannot stop everything else.
+const CHECKS: usize = 16;
+/// Why the lines and files of somebody I swap with are kept. It gives them no say over what this computer does.
+const PARTNER: &str = "player";
+/// Kinds of lines that swaps are computed from.
+const KINDS: [&str; 7] = ["order", "deliver", "challenge", "give", "trust", "circle", "settle"];
+
+/// A search somebody asked for: (due, order, family, settings, shard).
+pub type Choice = (u64, Ref, String, Json, Option<u64>);
+
+#[derive(Default)]
+pub struct Books {
+    book: Option<Arc<Ledger>>,
+    memo: Memo,
+    stale: bool,
+    /// Bytes that were asked for and not here. The book is read again when one of them arrives.
+    lacking: BTreeSet<Ref>,
+    /// Answers of strangers that are being fetched.
+    wanted: BTreeSet<Ref>,
+}
+
+struct Reader<'a> {
+    engine: &'a Engine,
+    left: Cell<usize>,
+    lacking: RefCell<BTreeSet<Ref>>,
+}
+
+impl World for Reader<'_> {
+    fn blob(&self, name: &Ref) -> Option<Arc<[u8]>> {
+        let found = self.engine.blob(name);
+        if found.is_none() {
+            self.lacking.borrow_mut().insert(*name);
+        }
+        found
+    }
+
+    fn score(&self, terms: &Terms, shard: Option<u64>, answer: &[u8], seed: Option<&Bytes>) -> Result<u64> {
+        self.engine.score(terms, shard, answer, seed)
+    }
+}
+
+impl Judge for Reader<'_> {
+    fn check(&self, order: &Order, answer: &[u8]) -> Option<Result<u64>> {
+        // What this version cannot check is nobody's mistake.
+        popperpad_kernels::get(&order.family)?.admit(&order.params).ok()?;
+        let left = self.left.get().checked_sub(1)?;
+        self.left.set(left);
+        Some(judge(order, answer))
+    }
+}
+
+/// Check an answer to a request on its own.
+pub fn judge(order: &Order, answer: &[u8]) -> Result<u64> {
+    let Some(family) = popperpad_kernels::get(&order.family) else { return bad("we can't check this kind of problem") };
+    family.admit(&order.params)?;
+    match family.check(&order.params, order.shard, &read_answer(answer)?, None)? {
+        0 => bad("this answer settles nothing"),
+        units => Ok(units),
+    }
+}
+
+/// Read a line about swaps strictly. Other kinds say nothing here.
+pub fn valid(line: &Entry) -> Result<()> {
+    match line.kind.as_str() {
+        "order" => Order::read(line).map(|_| ()),
+        "give" => Give::read(line).map(|_| ()),
+        "trust" => Trust::read(line).map(|_| ()),
+        "offer" => Offer::read(line).map(|_| ()),
+        "circle" if line.body.get("edges").is_some() => Circle::read(line).map(|_| ()),
+        _ => Ok(()),
+    }
+}
+
+/// Whether a line can change who owes whom.
+#[must_use]
+pub fn matters(entry: &Entry) -> bool {
+    KINDS.contains(&entry.kind.as_str())
+}
+
+impl Engine {
+    pub(crate) fn books_changed(&self) {
+        lock(&self.books).stale = true;
+    }
+
+    /// Who owes whom, computed again when something about it arrived.
+    #[must_use]
+    pub fn book(&self) -> Arc<Ledger> {
+        let mut books = lock(&self.books);
+        if let Some(book) = books.book.as_ref().filter(|_| !books.stale) {
+            return book.clone();
+        }
+        let mut lines = Vec::new();
+        for kind in KINDS {
+            match self.store.of_kind(kind) {
+                Ok(more) => lines.extend(more),
+                Err(error) => {
+                    // An empty book would look as if nobody owed anybody anything, so the last good one stays.
+                    self.trouble(&error);
+                    return books.book.clone().unwrap_or_default();
+                }
+            }
+        }
+        let games = self.games();
+        let read: Vec<_> = games.iter().filter_map(|known| Some((&known.terms, known.view.as_deref()?))).collect();
+        let games = read.iter().filter(|(_, view)| !view.game.rounds.is_empty()).map(|(terms, view)| (*terms, &view.game));
+        let reader = Reader { engine: self, left: Cell::new(CHECKS), lacking: RefCell::default() };
+        let book = Arc::new(credit::fold(lines, games, &reader, &mut books.memo));
+        // Whatever was left unchecked is looked at in the next turn.
+        books.stale = reader.left.get() == 0;
+        books.lacking = reader.lacking.into_inner();
+        books.book = Some(book.clone());
+        book
+    }
+
+    /// Ask somebody for help, or anybody. Their answers are fetched even if they were strangers until now.
+    pub fn ask(&self, body: Json, files: &[Vec<u8>]) -> Result<Ref> {
+        self.read_back("order", &body)?;
+        if let Some(who) = body.get("to").and_then(Json::as_str) {
+            self.store.know(&[Key::parse(who)?], PARTNER, self.now())?;
+        }
+        Ok(self.say("order", body, files, &[])?.id)
+    }
+
+    /// Fetch what strangers answered to requests that I made to anybody, a few at a time. Which ones changes every
+    /// minute, so that made-up answers without bytes cannot stand in the way of a real one.
+    fn fetch_answers(&self, book: &Ledger, now: u64) -> Result<()> {
+        let me = self.me();
+        let mut names = BTreeSet::new();
+        for (id, deal) in &book.deals {
+            if deal.order.author == me && deal.order.to.is_none() && deal.state == State::Waiting {
+                for line in self.store.of_order(id)?.iter().filter(|line| line.kind == "deliver") {
+                    let name = line.body.get("answer").and_then(Json::as_str).and_then(|text| Ref::parse(text).ok());
+                    names.extend(name.filter(|name| self.store.has_blob(name).is_ok_and(|here| !here)));
+                }
+            }
+        }
+        let skip = usize::try_from(now / 60).unwrap_or(0) * CHECKS % names.len().max(1);
+        let chosen: BTreeSet<Ref> = names.iter().cycle().skip(skip).take(CHECKS.min(names.len())).copied().collect();
+        let old = std::mem::replace(&mut lock(&self.books).wanted, chosen.clone());
+        if old != chosen {
+            self.store.release(&old.difference(&chosen).copied().collect::<Vec<_>>())?;
+            self.store.want(&chosen.into_iter().map(|name| (name, MAX_ANSWER)).collect::<Vec<_>>())?;
+        }
+        Ok(())
+    }
+
+    // --- saying yes -------------------------------------------------------------------------------------------------
+
+    /// Do the work of a request with this computer's helper, or keep the file it names.
+    pub fn take_order(&self, id: &Ref) -> Result<()> {
+        let book = self.book();
+        let Some(deal) = book.deals.get(id) else { return bad("we don't know this request yet") };
+        if let Some(keep) = &deal.order.keep {
+            let sizes = keep.blobs.iter().map(|name| (*name, PIECE));
+            self.store.want(&sizes.collect::<Vec<_>>())?;
+        }
+        self.store.know(&[deal.order.author], PARTNER, self.now())?;
+        self.store.set_setting(&format!("yes:{id}"), Some("1"))?;
+        self.ring();
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn took(&self, id: &Ref) -> bool {
+        matches!(self.store.setting(&format!("yes:{id}")), Ok(Some(_)))
+    }
+
+    /// Whether the helper should go on with a request.
+    #[must_use]
+    pub fn wants_order(&self, id: &Ref) -> bool {
+        self.took(id) && self.order_choices(self.now()).iter().any(|choice| choice.1 == *id)
+    }
+
+    /// Requests that were accepted and need a search, with their deadlines.
+    #[must_use]
+    pub fn order_choices(&self, now: u64) -> Vec<Choice> {
+        let (book, me) = (self.book(), self.me());
+        let mine = duties(&book, me, now).into_iter().filter(|duty| duty.task == Task::Work).map(|duty| duty.id);
+        // A request to anybody gives nobody a duty. Whoever said yes to it may work on it.
+        let anybody = book.deals.iter().filter(|(_, deal)| {
+            let order = &deal.order;
+            order.to.is_none() && order.author != me && now < order.due && deal.helps.iter().all(|help| help.by != me)
+        });
+        let ids: BTreeSet<Ref> = mine.chain(anybody.map(|(id, _)| *id)).filter(|id| self.took(id)).collect();
+        let order = |id: Ref| {
+            let order = &book.deals[&id].order;
+            (order.due, id, order.family.clone(), order.params.clone(), order.shard)
+        };
+        ids.into_iter().map(order).collect()
+    }
+
+    pub fn check_order(&self, id: &Ref, answer: &[u8]) -> Result<u64> {
+        match self.book().deals.get(id) {
+            Some(deal) => judge(&deal.order, answer),
+            None => bad("we don't know this request yet"),
+        }
+    }
+
+    /// Hand in an answer, or say no with `None`.
+    pub fn deliver(&self, id: &Ref, answer: Option<Vec<u8>>, window: Option<u64>) -> Result<()> {
+        let body = object! {"order" => *id, "answer" => answer.as_deref().map(Ref::of), "window" => window};
+        self.say("deliver", body, &answer.into_iter().collect::<Vec<_>>(), &[])?;
+        Ok(())
+    }
+
+    // --- what happens by itself -------------------------------------------------------------------------------------
+
+    pub(crate) fn barter(&self) -> Result<()> {
+        let (now, me) = (self.now(), self.me());
+        let arrived = |name: &Ref| self.store.has_blob(name).unwrap_or(false);
+        {
+            let mut books = lock(&self.books);
+            books.stale |= books.lacking.iter().any(arrived);
+        }
+        let book = self.book();
+        self.fetch_answers(&book, now)?;
+        for duty in duties(&book, me, now) {
+            match duty.task {
+                // The owner of a kept file has gone quiet. Until they write again, nothing more is done for them.
+                Task::Work | Task::Stop => {}
+                Task::Show | Task::Answer => self.show_file(&duty)?,
+                Task::Ask => {
+                    let mut nonce = [0; 32];
+                    getrandom::fill(&mut nonce).map_err(|error| popperpad_commons::Error::new("OSError", error.to_string()))?;
+                    let body = object! {"order" => duty.id, "window" => duty.window, "nonce" => hex::encode(nonce)};
+                    self.say("challenge", body, &[], &[])?;
+                }
+                Task::Close => {
+                    self.say("circle", object! {"close" => duty.id, "done" => true}, &[], &[])?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Answer a question about a file this computer keeps, once all of it has arrived.
+    fn show_file(&self, duty: &Duty) -> Result<()> {
+        if !self.took(&duty.id) {
+            return Ok(());
+        }
+        let book = self.book();
+        let (Some(keep), Some(nonce)) = (book.deals.get(&duty.id).and_then(|deal| deal.order.keep.as_ref()), duty.nonce)
+        else {
+            return Ok(());
+        };
+        let Some(data) = self.kept_file(keep) else { return Ok(()) };
+        let tree = shelf::Tree::of(&data)?;
+        if tree.root() != keep.root {
+            return bad("a file to keep is not the one that was promised");
+        }
+        let leaf = |i: u64| -> Result<Vec<u8>> {
+            let start = usize::try_from(i).expect("a leaf of a file in memory") * LEAF;
+            Ok(data[start..start + shelf::leaf_size(keep.size, i)].to_vec())
+        };
+        let answer = shelf::answer(&tree, &nonce, duty.window.unwrap_or(0), leaf)?;
+        self.deliver(&duty.id, Some(answer), duty.window)
+    }
+
+    /// The bytes of a kept file, if every piece is here.
+    #[must_use]
+    pub fn kept_file(&self, keep: &Keep) -> Option<Vec<u8>> {
+        let mut out = Vec::new();
+        for name in &keep.blobs {
+            out.extend_from_slice(&self.blob(name)?);
+        }
+        (out.len() as u64 == keep.size).then_some(out)
+    }
+
+    /// When each person last wrote something.
+    #[must_use]
+    pub fn last_seen(&self) -> std::collections::BTreeMap<Key, u64> {
+        self.store.heads().unwrap_or_default().into_iter().map(|head| (head.feed, head.at)).collect()
+    }
+}

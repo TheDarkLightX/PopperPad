@@ -39,6 +39,58 @@ impl SplitUrl {
     }
 }
 
+impl SplitUrl {
+    /// What stands before `@`, and the host with its port.
+    fn netloc_parts(&self) -> (Option<&str>, &str) {
+        match self.netloc.rsplit_once('@') {
+            Some((user, host)) => (Some(user), host),
+            None => (None, &self.netloc),
+        }
+    }
+
+    fn host_and_port(&self) -> (&str, &str) {
+        let (_, host) = self.netloc_parts();
+        match host.split_once('[') {
+            Some((_, bracketed)) => {
+                let (host, rest) = bracketed.split_once(']').unwrap_or((bracketed, ""));
+                (host, rest.split_once(':').map_or("", |(_, port)| port))
+            }
+            None => host.split_once(':').unwrap_or((host, "")),
+        }
+    }
+
+    #[must_use]
+    pub fn username(&self) -> Option<&str> {
+        let (user, _) = self.netloc_parts();
+        user.map(|user| user.split_once(':').map_or(user, |(name, _)| name))
+    }
+
+    /// In small letters, apart from the zone of an address.
+    #[must_use]
+    pub fn hostname(&self) -> Option<String> {
+        let (host, _) = self.host_and_port();
+        let (name, zone) = host.split_at(host.find('%').unwrap_or(host.len()));
+        (!host.is_empty()).then(|| name.to_lowercase() + zone)
+    }
+
+    pub fn port(&self) -> Result<Option<u16>> {
+        let (_, port) = self.host_and_port();
+        if port.is_empty() {
+            return Ok(None);
+        }
+        if !port.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(Error::value(format!(
+                "Port could not be cast to integer value as {}",
+                repr_str(port)
+            )));
+        }
+        let number = port
+            .parse()
+            .map_err(|_| Error::value("Port out of range 0-65535"));
+        number.map(Some)
+    }
+}
+
 fn split_scheme(url: &str) -> (String, &str) {
     let is_scheme = |text: &str| {
         text.starts_with(|first: char| first.is_ascii_alphabetic())

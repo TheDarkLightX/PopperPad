@@ -1,0 +1,406 @@
+//! Which jobs the helper gets, and what becomes of their answers.
+//!
+//! The helper only ever proposes. Every answer is checked here again before it is published, so a broken or tampered
+//! search can waste time but not say anything wrong in the owner's name.
+
+use crate::engine::{best_answer, lock, Best, Engine, View};
+use crate::events::Event;
+use popperpad_commons::name::Ref;
+use popperpad_commons::plan::{self, Task};
+use popperpad_commons::rounds::World;
+use popperpad_commons::terms::Terms;
+use popperpad_commons::value::encode;
+use popperpad_commons::{object, Json, Result};
+use popperpad_helper::policy::{decide, unable, Hold, Rules, Situation, State, Unable};
+use popperpad_helper::sensors::{second_of_day, sensors, Sensors};
+use popperpad_helper::worker::{End, Job, Limits, Note, Report, Workers};
+use popperpad_core::json::loads;
+use popperpad_kernels::read_answer;
+use popperpad_net::Store;
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+/// Work that would end closer to its deadline than this is not started: it would only be thrown away.
+const LAST_CALL: u64 = 5;
+/// Seconds of processor time after which a job is ended. A search that found nothing in a day is started afresh.
+const LONGEST: u64 = 86_400;
+/// One job may use this much memory. Every search in the kernels stays far below it.
+const MEMORY: u64 = 512 << 20;
+/// Seconds for which a held job keeps its place and its memory: somebody who closed the page by mistake opens it again
+/// within minutes.
+const LONGEST_PAUSE: u64 = 600;
+/// A core that is busy draws about this much more than an idle one, in an ordinary laptop or desktop.
+const WATTS_PER_CORE: u64 = 15;
+
+/// What a running job is for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Purpose {
+    Shard(Task),
+    /// Looking for a better answer in a game with sealed answers, until its round closes.
+    Record { game: Ref, until: u64 },
+    /// Help that somebody asked this person for.
+    Order(Ref),
+}
+
+#[derive(Debug, Clone)]
+pub struct Running {
+    pub purpose: Purpose,
+    pub title: String,
+    pub done: u64,
+    pub total: u64,
+    /// The best answer so far that passed our own check.
+    pub best: Option<(u64, Vec<u8>)>,
+}
+
+struct Inside {
+    rules: Rules,
+    state: State,
+    sensors: Sensors,
+    jobs: BTreeMap<String, Running>,
+    page_open: bool,
+    /// Searches that ended without a better answer: game -> the round they were for.
+    fruitless: BTreeMap<Ref, u64>,
+    /// Seconds of work before this start.
+    seconds: u64,
+    closed: bool,
+    /// Since when nothing may run.
+    idle: Option<u64>,
+    workers: Workers,
+}
+
+/// Everything is under one lock, and nothing outside this file is called while it is held.
+pub struct Crew(Mutex<Inside>);
+
+/// What the page shows about the helper.
+pub struct Look {
+    pub rules: Rules,
+    pub state: State,
+    pub sensors: Sensors,
+    /// Why this computer cannot run jobs at all.
+    pub cannot: Option<Unable>,
+    pub protections: Vec<String>,
+    pub jobs: Vec<Running>,
+}
+
+/// Something a helper could do now, best first.
+struct Choice {
+    id: String,
+    purpose: Purpose,
+    title: String,
+    job: Job,
+}
+
+impl Inside {
+    /// Stop all but the first `most` jobs. Dealt work is started again later if there is still time.
+    fn keep(&mut self, most: usize) {
+        let extra: Vec<String> = self.jobs.keys().skip(most).cloned().collect();
+        for id in extra {
+            self.workers.stop(&id);
+            self.jobs.remove(&id);
+        }
+    }
+}
+
+impl Crew {
+    pub fn new(store: &Store) -> Result<Self> {
+        let saved = store.setting("helper")?.and_then(|text| loads(&text).ok());
+        let rules = saved.and_then(|value| Rules::read(&value).ok()).unwrap_or_default();
+        let seconds = store.setting("seconds")?.and_then(|text| text.parse::<u64>().ok()).unwrap_or(0);
+        let inside = Inside {
+            rules,
+            state: State::default(),
+            sensors: Sensors::default(),
+            jobs: BTreeMap::new(),
+            page_open: false,
+            fruitless: BTreeMap::new(),
+            seconds,
+            closed: false,
+            idle: None,
+            workers: Workers::new(),
+        };
+        Ok(Self(Mutex::new(inside)))
+    }
+
+    pub fn change(&self, store: &Store, edit: impl FnOnce(&mut Rules)) -> Result<()> {
+        let text = {
+            let mut inside = lock(&self.0);
+            edit(&mut inside.rules);
+            encode(&inside.rules.json())?
+        };
+        store.set_setting("helper", Some(&String::from_utf8(text).expect("JSON is text")))
+    }
+
+    /// The helper stops with the page unless its owner chose otherwise.
+    pub fn page(&self, open: bool) {
+        lock(&self.0).page_open = open;
+    }
+
+    #[must_use]
+    pub fn look(&self) -> Look {
+        let mut inside = lock(&self.0);
+        Look {
+            rules: inside.rules.clone(),
+            state: inside.state.clone(),
+            sensors: inside.sensors,
+            cannot: unable(&inside.rules, &inside.sensors),
+            protections: inside.workers.protections(),
+            jobs: inside.jobs.values().cloned().collect(),
+        }
+    }
+
+    /// Seconds of work so far and what they cost, in watt-hours.
+    #[must_use]
+    pub fn effort(&self) -> (u64, u64) {
+        let mut inside = lock(&self.0);
+        let seconds = inside.seconds + inside.workers.spent().as_secs();
+        (seconds, seconds * WATTS_PER_CORE / 3_600)
+    }
+
+    pub fn close(&self) {
+        let mut inside = lock(&self.0);
+        inside.closed = true;
+        inside.workers.close();
+    }
+
+    /// One turn: decide whether the helper may run, take in what it found, and give it something to do.
+    pub fn turn(&self, engine: &Engine) -> Result<()> {
+        let choices = self.choices(engine);
+        let now = engine.now();
+        let online = engine.online();
+        let (state, cores, share, notes) = {
+            let mut inside = lock(&self.0);
+            if inside.closed {
+                return Ok(());
+            }
+            inside.sensors = sensors();
+            let situation = Situation {
+                now,
+                second_of_day: second_of_day(now),
+                page_open: inside.page_open,
+                has_job: !choices.is_empty() || !inside.jobs.is_empty(),
+                online,
+            };
+            inside.state = decide(&inside.rules, &inside.sensors, &situation, &inside.state);
+            let state = inside.state.clone();
+            let (cores, share) = inside.rules.allowed(&inside.sensors);
+            let cores = usize::try_from(cores).unwrap_or(1);
+            inside.workers.share(share);
+            if state.may_run {
+                inside.workers.resume();
+                inside.idle = None;
+            } else {
+                inside.workers.pause();
+            }
+            // A paused job keeps its memory. That is fine for a few minutes, unless somebody else needs it now.
+            let idle = now.saturating_sub(*inside.idle.get_or_insert(now));
+            let long = !state.may_run && (idle >= LONGEST_PAUSE || !inside.rules.on);
+            if long || state.hold == Some(Hold::Memory) {
+                inside.keep(0);
+            } else {
+                inside.keep(cores);
+            }
+            let notes = inside.workers.poll();
+            (state, cores, share, notes)
+        };
+        for note in notes {
+            self.hear(engine, note)?;
+        }
+        self.drop_stale(engine)?;
+        if state.may_run {
+            self.fill(&choices, cores, share)?;
+        }
+        Ok(())
+    }
+
+    /// Give up jobs whose time is over. The best answer of a record search is kept as it is found.
+    fn drop_stale(&self, engine: &Engine) -> Result<()> {
+        let now = engine.now();
+        let stale: Vec<String> = lock(&self.0)
+            .jobs
+            .iter()
+            .filter(|(_, job)| match &job.purpose {
+                Purpose::Shard(task) => now >= task.due,
+                Purpose::Record { game, until } => now >= *until || !engine.joined(game),
+                Purpose::Order(order) => !engine.wants_order(order),
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in stale {
+            self.finish(engine, &id)?;
+        }
+        Ok(())
+    }
+
+    fn fill(&self, choices: &[Choice], cores: usize, share: u64) -> Result<()> {
+        let mut inside = lock(&self.0);
+        for choice in choices {
+            if inside.jobs.len() >= cores {
+                break;
+            }
+            if inside.jobs.contains_key(&choice.id) {
+                continue;
+            }
+            inside.workers.start(choice.job.clone(), Limits { cpu_seconds: LONGEST, memory: MEMORY, share })?;
+            let running = Running {
+                purpose: choice.purpose.clone(),
+                title: choice.title.clone(),
+                done: 0,
+                total: 0,
+                best: None,
+            };
+            inside.jobs.insert(choice.id.clone(), running);
+        }
+        Ok(())
+    }
+
+    fn hear(&self, engine: &Engine, note: Note) -> Result<()> {
+        let id = note.id.clone();
+        let progress = |done, total| {
+            if let Some(job) = lock(&self.0).jobs.get_mut(&id) {
+                (job.done, job.total) = (done, total);
+            }
+        };
+        match note.report {
+            Report::Progress { done, total } => {
+                progress(done, total);
+                Ok(())
+            }
+            Report::Answer { done, total, answer, .. } => {
+                progress(done, total);
+                self.weigh(engine, &id, answer)
+            }
+            Report::Ended(end) => {
+                if !matches!(end, End::Over | End::Time) {
+                    engine.trouble(&popperpad_commons::Error::value(format!("a search stopped: {}", end.say())));
+                }
+                self.finish(engine, &id)
+            }
+        }
+    }
+
+    /// Check an answer from the helper and keep it if it is better than what is here.
+    fn weigh(&self, engine: &Engine, id: &str, raw: Vec<u8>) -> Result<()> {
+        let Some(purpose) = lock(&self.0).jobs.get(id).map(|job| job.purpose.clone()) else { return Ok(()) };
+        let score = match &purpose {
+            Purpose::Shard(task) => {
+                engine.game(&task.game).map(|known| engine.score(&known.terms, Some(task.shard), &raw, None))
+            }
+            Purpose::Record { game, .. } => {
+                engine.game(game).map(|known| popperpad_kernels::score(&known.terms, None, &raw, None))
+            }
+            Purpose::Order(order) => Some(engine.check_order(order, &raw)),
+        };
+        let score = match score {
+            Some(Ok(score)) if score > 0 => score,
+            Some(Err(_)) => {
+                let text = "The answer our tool gave didn't pass our own check, so we threw it away.".to_owned();
+                let event = Event { at: engine.now(), kind: "trouble".into(), text, about: None, big: false };
+                return engine.events.tell(&engine.store, event);
+            }
+            _ => return Ok(()),
+        };
+        if let Purpose::Record { game, .. } = &purpose {
+            let answer = read_answer(&raw)?;
+            engine.offer(game, &Best { score, by_hand: false, answer })?;
+        }
+        let whole = {
+            let mut inside = lock(&self.0);
+            let Some(job) = inside.jobs.get_mut(id) else { return Ok(()) };
+            if job.best.as_ref().is_none_or(|(old, _)| score > *old) {
+                job.best = Some((score, raw));
+            }
+            match &purpose {
+                Purpose::Shard(task) => engine.game(&task.game).is_some_and(|known| score >= known.terms.size),
+                Purpose::Order(_) => true,
+                Purpose::Record { .. } => false,
+            }
+        };
+        if whole { self.finish(engine, id) } else { Ok(()) }
+    }
+
+    /// Stop a job and publish what it found.
+    fn finish(&self, engine: &Engine, id: &str) -> Result<()> {
+        let job = {
+            let mut inside = lock(&self.0);
+            inside.workers.stop(id);
+            inside.jobs.remove(id)
+        };
+        engine.store.set_setting("seconds", Some(&self.effort().0.to_string()))?;
+        let Some(job) = job else { return Ok(()) };
+        match (job.purpose, job.best) {
+            (Purpose::Shard(task), Some((_, raw))) if engine.now() < task.due => {
+                let body = object! {
+                    "game" => task.game, "round" => task.round, "shard" => task.shard, "answer" => Ref::of(&raw),
+                };
+                engine.say("result", body, &[raw], &[]).map(|_| ())
+            }
+            (Purpose::Order(order), Some((_, raw))) => engine.deliver(&order, Some(raw), None),
+            (Purpose::Record { game, until }, _) => {
+                lock(&self.0).fruitless.insert(game, until);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    // --- choosing ---------------------------------------------------------------------------------------------------
+
+    /// Everything that could be worked on, soonest deadline first. Searches for records fill the time that is left.
+    fn choices(&self, engine: &Engine) -> Vec<Choice> {
+        let (now, me) = (engine.now(), engine.me());
+        let mut dealt: Vec<(u64, Choice)> = Vec::new();
+        let mut open: Vec<Choice> = Vec::new();
+        for known in engine.games() {
+            let (Some(view), true) = (&known.view, engine.joined(&known.terms.id)) else { continue };
+            let Ok(family) = popperpad_kernels::admit(&known.terms) else { continue };
+            let terms = &known.terms;
+            for task in plan::work(&view.facts, &view.game, me, now) {
+                if task.due <= now + LAST_CALL {
+                    continue;
+                }
+                let id = format!("shard {} {} {}", task.game, task.round, task.shard);
+                let title = family.describe(&terms.params, Some(task.shard));
+                let job = job(&id, terms, Some(task.shard), None, task.shard ^ u64::from(me.0[0]));
+                dealt.push((task.due, Choice { id, purpose: Purpose::Shard(task), title, job }));
+            }
+            open.extend(self.record_choice(engine, terms, view));
+        }
+        dealt.extend(engine.order_choices(now).into_iter().map(|(due, order, family, params, shard)| {
+            let id = format!("order {order}");
+            let title = popperpad_kernels::get(&family).map_or_else(String::new, |kernel| kernel.describe(&params, shard));
+            let seed = u64::from_be_bytes(order.0[..8].try_into().expect("8 bytes"));
+            let job = Job { id: id.clone(), family, params, shard, start: None, seed };
+            (due, Choice { id, purpose: Purpose::Order(order), title, job })
+        }));
+        dealt.sort_by_key(|(due, _)| *due);
+        dealt.into_iter().map(|(_, choice)| choice).chain(open).collect()
+    }
+
+    fn record_choice(&self, engine: &Engine, terms: &Terms, view: &View) -> Option<Choice> {
+        // A program for a level field has to be written by somebody, so there is nothing to search for.
+        if terms.dealt() || terms.drawn() || view.game.halted {
+            return None;
+        }
+        let round = plan::sealing(&view.facts, &view.game, engine.me(), engine.now())?;
+        let until = crate::engine::seal_from(terms, round);
+        let done = lock(&self.0).fruitless.get(&terms.id) == Some(&until);
+        let over = view.game.history.record.is_some_and(|record| engine.goal(terms) <= record);
+        if done || over || engine.now() + LAST_CALL >= until {
+            return None;
+        }
+        let family = popperpad_kernels::admit(terms).ok()?;
+        let published = best_answer(view).and_then(|(_, _, name)| read_answer(&engine.blob(&name)?).ok());
+        let start = engine.best(&terms.id).map(|best| best.answer).or(published);
+        let id = format!("record {} {round}", terms.id);
+        // Every computer searches from its own seed, so that many of them do not do the same work.
+        let mine = engine.store.me().private(&format!("search {} {round}", terms.id));
+        let job = job(&id, terms, None, start, u64::from_be_bytes(mine[..8].try_into().expect("8 bytes")));
+        let title = family.describe(&terms.params, None);
+        Some(Choice { id, purpose: Purpose::Record { game: terms.id, until }, title, job })
+    }
+}
+
+fn job(id: &str, terms: &Terms, shard: Option<u64>, start: Option<Json>, seed: u64) -> Job {
+    let (family, params) = (terms.family.clone(), terms.params.clone());
+    Job { id: id.to_owned(), family, params, shard, start, seed }
+}

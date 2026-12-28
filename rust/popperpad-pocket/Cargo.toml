@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 popperpad-core = { path = "../popperpad-core" }
+# Reads the big integers of `Json`.
+num-traits = "0.2"
 
 [dev-dependencies]
 

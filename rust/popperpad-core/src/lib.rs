@@ -27,6 +27,7 @@ pub mod market_invariants;
 pub mod mechanism;
 pub mod outbox;
 pub mod provenance;
+pub mod pyre;
 pub mod pyrepr;
 pub mod pytext;
 pub mod recipe;

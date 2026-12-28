@@ -1,0 +1,441 @@
+//! Several computers exchange what they have, over real sockets.
+
+mod common;
+
+use common::{give, Computer, Writer, NOW};
+use popperpad_commons::name::Ref;
+use popperpad_commons::object;
+use popperpad_net::address::Address;
+use popperpad_net::file::{export_file, import_file};
+use popperpad_net::store::{Limits as Space, Unsure};
+use popperpad_net::sync::announce;
+use popperpad_net::{identity, invite, open_home};
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::time::Instant;
+
+#[test]
+fn two_computers_end_with_the_same_lines_and_files() {
+    let (host, guest) = (Computer::new(), Computer::new());
+    let relay = host.relay();
+    guest.knows(relay.address());
+    host.say("note", object! {"n" => 1});
+    let page = b"page of the host".to_vec();
+    let body = object! {"page" => Ref::of(&page)};
+    host.store
+        .append("settle", body, NOW, &[page.clone()], &[])
+        .expect("a line");
+    let answer = b"answer of the guest".to_vec();
+    let body = object! {"answer" => Ref::of(&answer)};
+    guest
+        .store
+        .append("result", body, NOW, &[answer.clone()], &[])
+        .expect("a line");
+    guest.store.know(&[host.me()], "host", NOW).expect("known");
+
+    let report = guest.meet();
+    assert_eq!(
+        (report.peers, report.answered, report.added, report.given),
+        (1, 1, 2, 2)
+    );
+    assert_eq!(report.blobs, 1);
+    assert_eq!(guest.all(), host.all());
+    assert_eq!(
+        host.store
+            .blob(&Ref::of(&answer))
+            .expect("a store")
+            .as_deref(),
+        Some(&answer[..])
+    );
+    assert_eq!(
+        guest
+            .store
+            .blob(&Ref::of(&page))
+            .expect("a store")
+            .as_deref(),
+        Some(&page[..])
+    );
+
+    let report = guest.meet();
+    assert_eq!(
+        (report.answered, report.added, report.given, report.blobs),
+        (1, 0, 0, 0),
+        "nothing is new"
+    );
+    guest.say("note", object! {"n" => 2});
+    host.say("note", object! {"n" => 3});
+    guest.meet();
+    assert_eq!(guest.all(), host.all());
+}
+
+/// Neither of the two can be reached from outside. They only make outgoing requests.
+#[test]
+fn two_computers_behind_routers_meet_through_a_relay() {
+    let (relay, ann, bob) = (Computer::new(), Computer::new(), Computer::new());
+    let open = relay.relay();
+    ann.knows(open.address());
+    bob.knows(open.address());
+    let work = vec![3; 40_000];
+    let body = object! {"answer" => Ref::of(&work)};
+    ann.store
+        .append("result", body, NOW, &[work.clone()], &[])
+        .expect("a line");
+    bob.say("ask", object! {"units" => 4});
+    bob.store.know(&[ann.me()], "player", NOW).expect("known");
+    ann.meet();
+    bob.meet();
+    ann.meet();
+    assert_eq!(ann.all(), bob.all());
+    assert_eq!(ann.store.heads().expect("feeds").len(), 2);
+    assert_eq!(
+        bob.store.blob(&Ref::of(&work)).expect("a store").as_deref(),
+        Some(&work[..])
+    );
+    // The relay is a stranger to both and kept what it could check.
+    assert_eq!(relay.all(), bob.all());
+}
+
+#[test]
+fn three_computers_that_each_know_one_other_come_together() {
+    let all: Vec<Computer> = (0..3).map(|_| Computer::new()).collect();
+    let relays: Vec<_> = all.iter().map(Computer::relay).collect();
+    for (i, computer) in all.iter().enumerate() {
+        computer.knows(relays[(i + 1) % 3].address());
+        computer.say("note", object! {"who" => i});
+    }
+    for _ in 0..3 {
+        for computer in &all {
+            computer.meet();
+        }
+    }
+    assert_eq!(all[0].all().len(), 3);
+    assert!(all.iter().all(|computer| computer.all() == all[0].all()));
+}
+
+#[test]
+fn a_story_told_differently_to_two_relays_is_found_out() {
+    let (one, two, reader) = (Computer::new(), Computer::new(), Computer::new());
+    let mut cheat = Writer::new(1);
+    let mut past: Vec<Vec<u8>> = (0..300)
+        .map(|i| cheat.say("note", object! {"n" => i}))
+        .collect();
+    let mut twin = cheat.twin();
+    let mut other = past.clone();
+    past.extend((0..20).map(|i| cheat.say("left", object! {"n" => i})));
+    other.extend((0..900).map(|i| twin.say("right", object! {"n" => i})));
+    give(&one.store, &past);
+    give(&two.store, &other);
+    let relays = [one.relay(), two.relay()];
+    relays
+        .iter()
+        .for_each(|relay| reader.knows(relay.address()));
+    let mut forks = reader.meet().forks;
+    forks.extend(reader.meet().forks);
+    let key = cheat.me.id;
+    assert_eq!(forks, BTreeSet::from([key]));
+    let head = reader.store.head(&key).expect("a store").expect("a feed");
+    assert_eq!(
+        head.split,
+        Some(300),
+        "the first number that was used twice"
+    );
+    assert!(reader.store.proof(&key).expect("a store").is_some());
+    let lines = reader.all().len();
+    assert!(
+        lines > 340,
+        "both stories, as far as there is room: {lines}"
+    );
+
+    // Whoever knows the cheat passes the proof on.
+    assert_eq!(one.store.forked(), Ok(vec![]));
+    reader.store.know(&[key], "player", NOW).expect("known");
+    reader.meet_at(NOW + 4_000);
+    assert_eq!(
+        (one.store.forked(), two.store.forked()),
+        (Ok(vec![key]), Ok(vec![key]))
+    );
+}
+
+#[test]
+fn computers_with_different_halves_of_a_split_feed_come_to_agree() {
+    let (host, guest) = (Computer::new(), Computer::new());
+    let mut cheat = Writer::new(1);
+    let past: Vec<Vec<u8>> = (0..400)
+        .map(|i| cheat.say("note", object! {"n" => i}))
+        .collect();
+    let mut twin = cheat.twin();
+    let left: Vec<Vec<u8>> = (0..100)
+        .map(|i| cheat.say("left", object! {"n" => i}))
+        .collect();
+    let right: Vec<Vec<u8>> = (0..50)
+        .map(|i| twin.say("right", object! {"n" => i}))
+        .collect();
+    give(&host.store, &past);
+    give(&host.store, &left);
+    give(&guest.store, &past);
+    give(&guest.store, &right);
+    guest
+        .store
+        .know(&[cheat.me.id], "player", NOW)
+        .expect("known");
+    let relay = host.relay();
+    guest.knows(relay.address());
+    for i in 0..3 {
+        guest.meet_at(NOW + i);
+    }
+    assert_eq!(guest.all().len(), 550);
+    assert_eq!(guest.all(), host.all());
+    let report = guest.meet_at(NOW + 9);
+    assert_eq!((report.added, report.given), (0, 0));
+}
+
+#[test]
+fn a_restored_key_waits_until_somebody_shows_what_it_wrote() {
+    let (relay, mine) = (Computer::new(), Computer::new());
+    let open = relay.relay();
+    mine.knows(open.address());
+    for i in 0..5 {
+        mine.say("note", object! {"n" => i});
+    }
+    mine.meet();
+    let (me, words) = (mine.me(), mine.store.me().words().join(" "));
+
+    let fresh = Computer::new();
+    identity::prepare(fresh.store.folder(), &words).expect("twelve words");
+    let Computer {
+        folder,
+        store,
+        sync,
+    } = fresh;
+    drop((store, sync));
+    let store = Arc::new(open_home(&folder.path().join("home")).expect("the same person"));
+    let sync = popperpad_net::sync::Sync::new(store.clone());
+    let back = Computer {
+        folder,
+        store,
+        sync,
+    };
+    assert_eq!(
+        (back.me(), back.store.unsure()),
+        (me, Ok(Some(Unsure::Restored)))
+    );
+    let write = || back.store.append("note", object! {"n" => 5}, NOW, &[], &[]);
+    write().expect_err("this key may have written more");
+    back.meet();
+    write().expect_err("there was nobody to ask");
+    back.knows(open.address());
+    back.meet();
+    assert_eq!(back.store.unsure(), Ok(None));
+    assert_eq!(write().expect("a line").seq, 5);
+}
+
+#[test]
+fn an_invitation_makes_two_people_known_to_each_other_once() {
+    let (relay, ann, bob, eve) = (
+        Computer::new(),
+        Computer::new(),
+        Computer::new(),
+        Computer::new(),
+    );
+    invite::make(&ann.store, NOW).expect_err("there is no place to meet");
+    let open = relay.relay();
+    ann.knows(open.address());
+    let link = invite::make(&ann.store, NOW).expect("a link");
+    assert_eq!(
+        invite::Invite::read(&link).expect("our link").from,
+        ann.me()
+    );
+    invite::accept(&ann.store, &link, NOW).expect_err("her own");
+    invite::accept(&bob.store, &link[..link.len() / 2], NOW).expect_err("half a link");
+    invite::accept(&bob.store, &link, NOW + invite::LASTS + 1).expect_err("too late");
+    assert_eq!(bob.all().len(), 0);
+    assert_eq!(
+        invite::accept(&bob.store, &format!(" {link}\n"), NOW),
+        Ok(ann.me())
+    );
+    invite::accept(&bob.store, &link, NOW).expect("twice does no harm");
+    assert_eq!(bob.all().len(), 1);
+
+    // Eve copies the proof from his line, and later opens the same link herself.
+    let proof = bob.store.vouches(&bob.me()).expect("lines")[0].body.clone();
+    eve.knows(open.address());
+    eve.say("vouch", proof);
+    eve.meet();
+    ann.meet();
+    assert_eq!(
+        ann.store.known(Some("contact")),
+        Ok(vec![]),
+        "the proof is for his key only"
+    );
+    bob.meet();
+    ann.meet();
+    ann.meet();
+    invite::accept(&eve.store, &link, NOW).expect("she has the link too");
+    eve.meet();
+    ann.meet();
+    assert_eq!(ann.store.known(Some("contact")), Ok(vec![bob.me()]));
+    assert_eq!(bob.store.known(Some("contact")), Ok(vec![ann.me()]));
+    bob.meet();
+    let both = bob.store.vouched_for(&bob.me()).expect("lines");
+    assert_eq!(
+        both.iter().map(|line| line.feed).collect::<Vec<_>>(),
+        [ann.me()]
+    );
+}
+
+#[test]
+fn an_address_from_somebody_we_know_is_a_hint_and_no_more() {
+    let (host, guest) = (Computer::new(), Computer::new());
+    let relay = host.relay();
+    let secret = Computer::new();
+    let inside = secret.relay();
+    let trap: Address = format!("http://{}", inside.address())
+        .parse()
+        .expect("an address");
+    announce(&host.store, &trap, NOW).expect("said");
+    announce(&host.store, &trap, NOW).expect("said once");
+    assert_eq!(host.all().len(), 1);
+    guest.knows(relay.address());
+    guest.meet();
+    assert_eq!(
+        guest.store.peers().expect("peers").len(),
+        1,
+        "hints of strangers are not even kept"
+    );
+    host.say("peer", object! {"address" => trap.to_string(), "n" => 1});
+    guest
+        .store
+        .know(&[host.me()], "contact", NOW)
+        .expect("known");
+    guest.meet();
+    let heard = guest.store.peers().expect("peers");
+    assert_eq!(heard.len(), 2);
+    secret.say("note", object! {"inside" => true});
+    let report = guest.meet_at(NOW + 50);
+    assert_eq!(
+        (report.peers, report.answered),
+        (2, 1),
+        "it leads into a private network"
+    );
+    assert_eq!(guest.store.head(&secret.me()), Ok(None));
+}
+
+#[test]
+fn a_file_carries_the_same_as_the_network() {
+    let (ann, bob) = (Computer::new(), Computer::new());
+    let page = vec![8; 5_000];
+    let body = object! {"page" => Ref::of(&page)};
+    ann.store
+        .append(
+            "settle",
+            body,
+            NOW,
+            &[page.clone()],
+            &[("salt", "x", b"secret-salt".to_vec())],
+        )
+        .expect("a line");
+    let mut stranger = Writer::new(1);
+    give(&ann.store, &[stranger.say("note", object! {"n" => 1})]);
+    let mut friend = Writer::new(2);
+    give(
+        &ann.store,
+        &(0..3_000)
+            .map(|i| friend.say("note", object! {"n" => i}))
+            .collect::<Vec<_>>(),
+    );
+    ann.store
+        .know(&[friend.me.id], "contact", NOW)
+        .expect("known");
+    let path = ann.folder.path().join("lines.pop");
+    assert_eq!(export_file(&ann.store, &path), Ok(3_001));
+    let raw = std::fs::read(&path).expect("a file");
+    assert!(!raw.windows(11).any(|part| part == b"secret-salt"));
+    assert!(!path.with_extension("pop.part").exists());
+
+    let found = import_file(&bob.store, &path, NOW).expect("a good file");
+    assert_eq!((found.lines, found.blobs, found.refused), (3_001, 1, 0));
+    assert_eq!(
+        bob.store.blob(&Ref::of(&page)).expect("a store").as_deref(),
+        Some(&page[..])
+    );
+    let found = import_file(&bob.store, &path, NOW).expect("the same file");
+    assert_eq!((found.lines, found.blobs, found.refused), (0, 0, 0));
+
+    // Damaged in every way, it brings what is still good and nothing else.
+    let eve = Computer::new();
+    for (at, byte) in [(0, b'x'), (300, b'x'), (raw.len() - 3_000, b'x')] {
+        let mut bad = raw.clone();
+        bad[at] ^= byte;
+        std::fs::write(&path, bad).expect("a file");
+        let _ = import_file(&eve.store, &path, NOW);
+    }
+    for (cut, tail) in [
+        (raw.len() - 10, &b""[..]),
+        (raw.len(), b"file 99999999999\n"),
+        (raw.len(), b"file 0\n"),
+        (5, b""),
+    ] {
+        let mut bad = raw[..cut].to_vec();
+        bad.extend_from_slice(tail);
+        std::fs::write(&path, bad).expect("a file");
+        import_file(&eve.store, &path, NOW).expect_err("a damaged file");
+    }
+    let good = ann.all();
+    assert!(eve.all().iter().all(|line| good.contains(line)));
+}
+
+#[test]
+fn five_thousand_new_keys_leave_everybody_we_know_untouched() {
+    let space = Space {
+        disk: 24 << 20,
+        ..Space::default()
+    };
+    let (relay, ann) = (Computer::with(space), Computer::with(space));
+    let open = relay.relay();
+    ann.knows(open.address());
+    let page = vec![1; 9_000];
+    let mut friend = Writer::new(1);
+    let lines = [
+        friend.say("settle", object! {"page" => Ref::of(&page)}),
+        friend.say("note", object! {"n" => 1}),
+    ];
+    for computer in [&relay, &ann] {
+        computer
+            .store
+            .know(&[friend.me.id], "contact", NOW)
+            .expect("known");
+        give(&computer.store, &lines);
+        assert_eq!(
+            computer.store.put_blob(&Ref::of(&page), &page, NOW),
+            Ok(true)
+        );
+    }
+    let own = ann.say("note", object! {"n" => 1});
+    let start = Instant::now();
+    let crowd: Vec<Vec<u8>> = (0..5_000)
+        .map(|i| Writer::new(1_000 + i).say("note", object! {"text" => "x".repeat(300)}))
+        .collect();
+    for part in crowd.chunks(1_000) {
+        give(&relay.store, part);
+    }
+    let made = start.elapsed();
+    for _ in 0..3 {
+        ann.meet();
+    }
+    println!(
+        "5,000 new keys: {made:?} to sign and take, {:?} with three meetings",
+        start.elapsed()
+    );
+    for computer in [&relay, &ann] {
+        assert_eq!(
+            computer.store.raws(&friend.me.id, 0, usize::MAX),
+            Ok(lines.to_vec())
+        );
+        assert_eq!(computer.store.has_blob(&Ref::of(&page)), Ok(true));
+        let sizes = computer.store.sizes().expect("sizes");
+        assert!(sizes.newcomers <= 3 << 20, "{sizes:?}");
+        let feeds = computer.store.heads().expect("feeds").len();
+        assert!((2_000..5_000).contains(&feeds), "{feeds} feeds");
+    }
+    assert_eq!(ann.store.entry(&own.id), Ok(Some(own)));
+}

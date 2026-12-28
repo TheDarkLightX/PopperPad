@@ -1,14 +1,14 @@
 //! The pages a host publishes: who works on what, which answers are locked in, and what each round pays.
 
+//!
+//! A page names every line it counts, so a reader who lacks one can tell that from a wrong page.
+
+use crate::facts::Upto;
 use crate::name::{Key, Ref};
 use crate::seed::Bytes;
-use crate::value::{bad, key, list, reference, row, text, uint, Fields, MAX_INT};
+use crate::terms::MAX_BUDGET;
+use crate::value::{bad, key, list, reference, rising, row, text, uint, Fields, MAX_INT};
 use popperpad_core::{object, Json, Result};
-use std::collections::BTreeMap;
-
-/// How much of each stamper's feed a page was based on. Time never runs backwards in a feed, so once a stamper has a
-/// line dated at or after a deadline, no stamp from before the deadline can still turn up.
-pub type Upto = BTreeMap<Key, u64>;
 
 /// What a page rests on, so that every reader can compute it again.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -27,6 +27,7 @@ pub struct Deal {
     /// (player, shards wanted, the line that asked), by player.
     pub asks: Vec<(Key, u64, Ref)>,
     pub seats: Vec<(Key, String)>,
+    /// In the page itself, neighbouring shards are written as (first, how many).
     pub dealt: Vec<(Key, Vec<u64>)>,
     pub basis: Basis,
 }
@@ -36,6 +37,8 @@ pub struct Lock {
     pub game: Ref,
     pub round: u64,
     pub seals: Vec<(Key, Ref)>,
+    /// The pledges a draw rests on: (witness, the line with the pledge). They are fixed before anybody drops a value.
+    pub pledges: Vec<(Key, Ref)>,
     pub basis: Basis,
 }
 
@@ -52,8 +55,8 @@ pub struct Paid {
     pub round: u64,
     /// (player, shard, the line with the answer, checked units).
     pub results: Vec<(Key, u64, Ref, u64)>,
-    /// Answers that failed the check, by player.
-    pub missed: Vec<(Key, u64)>,
+    /// Answers that failed the check: (player, the line with the answer).
+    pub missed: Vec<(Key, Ref)>,
     /// Lines whose answer never reached the host.
     pub missing: Vec<Ref>,
     pub paid: Vec<(Key, u64)>,
@@ -64,7 +67,7 @@ pub struct Paid {
 pub enum Void {
     /// Most witnesses did not see the lock in time.
     Lock,
-    /// A pledged value was not dropped, so there is no fair draw.
+    /// No pledged value was dropped, so there is no draw.
     Draw,
 }
 
@@ -74,11 +77,14 @@ pub struct Scored {
     pub game: Ref,
     pub round: u64,
     pub void: Option<Void>,
+    /// The drops that count: (witness, the line with the value).
+    pub drops: Vec<(Key, Ref)>,
+    /// Witnesses who pledged a value and did not show it in time.
     pub struck: Vec<Key>,
     pub seed: Option<Bytes>,
     /// (player, seat, score, the line that opened the answer), in the shuffled order of the round.
     pub scores: Vec<(Key, String, u64, Ref)>,
-    pub missed: Vec<(Key, u64)>,
+    pub missed: Vec<(Key, Ref)>,
     pub missing: Vec<Ref>,
     pub paid: Vec<(Key, u64)>,
     pub record: u64,
@@ -108,14 +114,14 @@ impl First {
                     "game" => page.game, "round" => page.round,
                     "asks" => rows(&page.asks, |(who, wanted, line)| vec![(*who).into(), (*wanted).into(), (*line).into()]),
                     "seats" => rows(&page.seats, |(who, seat)| vec![(*who).into(), seat.into()]),
-                    "dealt" => rows(&page.dealt, |(who, shards)| vec![(*who).into(), shards.clone().into()]),
+                    "dealt" => rows(&page.dealt, |(who, shards)| vec![(*who).into(), ranges(shards)]),
                 },
                 &page.basis,
             ),
             Self::Lock(page) => with_basis(
                 object! {
                     "game" => page.game, "round" => page.round,
-                    "seals" => rows(&page.seals, |(who, line)| vec![(*who).into(), (*line).into()]),
+                    "seals" => named(&page.seals), "pledges" => named(&page.pledges),
                 },
                 &page.basis,
             ),
@@ -141,18 +147,16 @@ impl First {
                     let [who, seat] = row(item)?;
                     Ok((key(who)?, text(seat, 1, 64)?))
                 })?,
-                dealt: each(page.at("dealt"), |item| {
-                    let [who, shards] = row(item)?;
-                    Ok((key(who)?, each(shards, |shard| uint(shard, MAX_INT))?))
-                })?,
+                dealt: read_dealt(page.at("dealt"))?,
                 basis: read_basis(&page)?,
             }));
         }
-        let page = Fields::of(value, &[&names[..], &["seals"]].concat(), "lock")?;
+        let page = Fields::of(value, &[&names[..], &["seals", "pledges"]].concat(), "lock")?;
         Ok(Self::Lock(Lock {
             game: page.reference("game")?,
             round: page.uint("round")?,
             seals: each(page.at("seals"), pair(key, reference))?,
+            pledges: each(page.at("pledges"), pair(key, reference))?,
             basis: read_basis(&page)?,
         }))
     }
@@ -184,7 +188,7 @@ impl Settle {
     }
 
     #[must_use]
-    pub fn missed(&self) -> &[(Key, u64)] {
+    pub fn missed(&self) -> &[(Key, Ref)] {
         match self {
             Self::Paid(page) => &page.missed,
             Self::Scored(page) => &page.missed,
@@ -202,17 +206,18 @@ impl Settle {
                 "results" => rows(&page.results, |(who, shard, line, units)| {
                     vec![(*who).into(), (*shard).into(), (*line).into(), (*units).into()]
                 }),
-                "missed" => amounts(&page.missed), "missing" => page.missing.clone(), "paid" => amounts(&page.paid),
+                "missed" => named(&page.missed), "missing" => page.missing.clone(), "paid" => amounts(&page.paid),
                 "upto" => upto_json(&page.upto),
             },
             Self::Scored(page) => object! {
                 "game" => page.game, "round" => page.round,
                 "void" => page.void.map(|why| if why == Void::Lock { "lock" } else { "draw" }),
-                "struck" => page.struck.clone(), "seed" => page.seed.map(hex::encode),
+                "drops" => named(&page.drops), "struck" => page.struck.clone(),
+                "seed" => page.seed.map(hex::encode),
                 "scores" => rows(&page.scores, |(who, seat, score, line)| {
                     vec![(*who).into(), seat.into(), (*score).into(), (*line).into()]
                 }),
-                "missed" => amounts(&page.missed), "missing" => page.missing.clone(), "paid" => amounts(&page.paid),
+                "missed" => named(&page.missed), "missing" => page.missing.clone(), "paid" => amounts(&page.paid),
                 "record" => page.record, "upto" => upto_json(&page.upto),
             },
         }
@@ -234,7 +239,7 @@ impl Settle {
                         uint(units, MAX_INT)?,
                     ))
                 })?,
-                missed: read_amounts(page.at("missed"))?,
+                missed: each(page.at("missed"), pair(key, reference))?,
                 missing: each(page.at("missing"), reference)?,
                 paid: read_amounts(page.at("paid"))?,
                 upto: read_upto(page.at("upto"))?,
@@ -242,7 +247,11 @@ impl Settle {
         }
         let page = Fields::of(
             value,
-            &[&names[..], &["void", "struck", "seed", "scores", "record"]].concat(),
+            &[
+                &names[..],
+                &["void", "drops", "struck", "seed", "scores", "record"],
+            ]
+            .concat(),
             "settlement",
         )?;
         Ok(Self::Scored(Scored {
@@ -256,6 +265,7 @@ impl Settle {
                     _ => return bad("unknown reason for a void round"),
                 },
             },
+            drops: each(page.at("drops"), pair(key, reference))?,
             struck: each(page.at("struck"), key)?,
             seed: match page.at("seed") {
                 Json::Null => None,
@@ -270,7 +280,7 @@ impl Settle {
                     reference(line)?,
                 ))
             })?,
-            missed: read_amounts(page.at("missed"))?,
+            missed: each(page.at("missed"), pair(key, reference))?,
             missing: each(page.at("missing"), reference)?,
             paid: read_amounts(page.at("paid"))?,
             record: page.uint("record")?,
@@ -301,31 +311,78 @@ fn read_amounts(value: &Json) -> Result<Vec<(Key, u64)>> {
     each(value, pair(key, |amount| uint(amount, MAX_INT)))
 }
 
+fn named(items: &[(Key, Ref)]) -> Json {
+    rows(items, |(who, line)| vec![(*who).into(), (*line).into()])
+}
+
+/// Neighbours as one range. The numbers are rising.
+fn ranges(shards: &[u64]) -> Json {
+    let mut out: Vec<[u64; 2]> = Vec::new();
+    for shard in shards {
+        match out.last_mut() {
+            Some([first, count]) if *first + *count == *shard => *count += 1,
+            _ => out.push([*shard, 1]),
+        }
+    }
+    rows(&out, |[first, count]| {
+        vec![(*first).into(), (*count).into()]
+    })
+}
+
+/// Ranges as short as they can be, so that a deal has one spelling, and never more shards than a host can deal.
+fn read_dealt(value: &Json) -> Result<Vec<(Key, Vec<u64>)>> {
+    let (mut out, mut left) = (Vec::new(), MAX_BUDGET);
+    for item in list(value)? {
+        let [who, ranges] = row(item)?;
+        let mut shards: Vec<u64> = Vec::new();
+        for range in list(ranges)? {
+            let [first, count] = row(range)?;
+            let (first, count) = (uint(first, MAX_INT)?, uint(count, left)?);
+            if count == 0 || shards.last().is_some_and(|last| first <= last + 1) {
+                return bad("the shards of a deal are not written as rising ranges");
+            }
+            left -= count;
+            shards.extend(first..first + count);
+        }
+        out.push((key(who)?, shards));
+    }
+    Ok(out)
+}
+
 fn read_upto(value: &Json) -> Result<Upto> {
-    let rows = read_amounts(value)?;
-    crate::value::rising(&rows.iter().map(|(who, _)| *who).collect::<Vec<_>>())?;
+    let rows = each(value, |item| {
+        let [who, seq, line] = row(item)?;
+        Ok((key(who)?, (uint(seq, MAX_INT)?, reference(line)?)))
+    })?;
+    rising(&rows.iter().map(|(who, _)| *who).collect::<Vec<_>>())?;
     Ok(rows.into_iter().collect())
 }
 
 fn upto_json(upto: &Upto) -> Json {
-    Json::Array(
-        upto.iter()
-            .map(|(who, seq)| Json::Array(vec![(*who).into(), (*seq).into()]))
-            .collect(),
-    )
+    let cells = |(who, (seq, line)): (&Key, &(u64, Ref))| {
+        Json::Array(vec![(*who).into(), (*seq).into(), (*line).into()])
+    };
+    Json::Array(upto.iter().map(cells).collect())
 }
 
 fn read_basis(page: &Fields<'_>) -> Result<Basis> {
-    Ok(Basis {
+    let basis = Basis {
         upto: read_upto(page.at("upto"))?,
         invites: each(page.at("invites"), pair(key, key))?,
         elsewhere: each(page.at("elsewhere"), |item| {
             let [who, lines] = row(item)?;
             let lines = each(lines, reference)?;
-            crate::value::rising(&lines)?;
+            rising(&lines)?;
             Ok((key(who)?, lines))
         })?,
-    })
+    };
+    rising(&firsts(&basis.invites))?;
+    rising(&firsts(&basis.elsewhere))?;
+    Ok(basis)
+}
+
+fn firsts<T>(rows: &[(Key, T)]) -> Vec<Key> {
+    rows.iter().map(|(who, _)| *who).collect()
 }
 
 fn with_basis(page: Json, basis: &Basis) -> Json {

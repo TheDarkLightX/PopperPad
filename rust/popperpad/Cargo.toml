@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 popperpad-core = { path = "../popperpad-core" }
+# Closes what the program was started with, before it starts another.
+close_fds = "0.3"
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 ed25519-dalek = { version = "3", default-features = false, features = ["fast"] }
 getrandom = "0.4"
@@ -16,7 +18,13 @@ hex = "0.4"
 indexmap = "2"
 num-bigint = "0.4"
 num-traits = "0.2"
-rustix = { version = "1", features = ["fs"] }
+# Starts a program in a session of its own, which the standard library does not offer yet.
+process-wrap = { version = "11", default-features = false, features = ["process-session", "std"] }
+rustix = { version = "1", features = ["event", "fs", "process"] }
+# Encrypted connections to a node or a website, with the certificates that the system trusts.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+sha2 = "0.10"
 tempfile = "3"
 
 [lints]

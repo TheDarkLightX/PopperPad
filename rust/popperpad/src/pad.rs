@@ -2,6 +2,7 @@
 
 use crate::cas::{parse_json, Store};
 use crate::clock;
+use crate::doctor::{self, DoctorReport};
 use crate::files;
 use crate::log::Log;
 use popperpad_core::canonical::canonical_json_bytes;
@@ -265,7 +266,7 @@ impl Pad {
     }
 
     pub fn status(&mut self, hyp_ref: &str, context_ref: Option<&str>) -> Result<StatusResult> {
-        let read = self.read_claim(hyp_ref)?;
+        let read = self.read_claim(hyp_ref, false)?;
         compute_status(
             &read.edges(),
             hyp_ref,
@@ -276,12 +277,15 @@ impl Pad {
     }
 
     /// Every derivation of the hypothesis's status, its cuts, and the removals that change it.
+    ///
+    /// Several edges can cite one receipt. With `coalesce_receipt_reads` it is read once, and not once for each edge.
     pub fn provenance(
         &mut self,
         hyp_ref: &str,
         context_ref: Option<&str>,
+        coalesce_receipt_reads: bool,
     ) -> Result<ProvenanceResult> {
-        let read = self.read_claim(hyp_ref)?;
+        let read = self.read_claim(hyp_ref, coalesce_receipt_reads)?;
         compute_provenance(
             &read.edges(),
             hyp_ref,
@@ -305,7 +309,7 @@ impl Pad {
     ) -> Result<CheckPlan> {
         let (mut pending, mut checks) = (Vec::new(), Vec::new());
         for &hyp_ref in hyp_refs {
-            let read = self.read_claim(hyp_ref)?;
+            let read = self.read_claim(hyp_ref, false)?;
             let status = compute_status(
                 &read.edges(),
                 hyp_ref,
@@ -345,7 +349,7 @@ impl Pad {
     }
 
     /// What the log and the store say about one hypothesis.
-    fn read_claim(&mut self, hyp_ref: &str) -> Result<Claim> {
+    fn read_claim(&mut self, hyp_ref: &str, coalesce_receipt_reads: bool) -> Result<Claim> {
         let hypothesis = self.get_object(hyp_ref)?;
         let schema = hypothesis.get("schema").and_then(Json::as_str);
         require(
@@ -357,27 +361,39 @@ impl Pad {
         let edges = edges.pointing_to(hyp_ref, store)?;
         Ok(Claim {
             accepted_recipe_refs,
-            objects: self.cited_objects(&edges),
+            objects: self.cited_objects(&edges, coalesce_receipt_reads),
             edges,
         })
     }
 
-    /// The evidence that edges cite and the recipes of that evidence. What cannot be read is left out.
-    fn cited_objects(&self, edges: &[(String, Json)]) -> Map {
+    /// The evidence that edges cite and the recipes of that evidence. What cannot be read is left out, and tried again
+    /// for the next edge that cites it, also when a receipt that was read in full is not read again.
+    fn cited_objects(&self, edges: &[(String, Json)], coalesce_receipt_reads: bool) -> Map {
         let mut objects = Map::new();
+        let mut resolved = BTreeSet::new();
         for (_, edge) in edges {
             let cited = edge.get("evidence_refs").and_then(Json::as_array);
             for evidence_ref in cited.unwrap_or_default().iter().filter_map(as_ref) {
+                if resolved.contains(evidence_ref) {
+                    continue;
+                }
                 let Ok(evidence) = self.get_object(evidence_ref) else {
                     continue;
                 };
                 let recipe_ref = evidence.get("recipe_ref").and_then(as_ref);
                 let recipe_ref = recipe_ref.map(str::to_owned);
                 objects.insert(evidence_ref.to_owned(), evidence);
-                if let Some(recipe_ref) = recipe_ref.filter(|one| !objects.contains_key(one)) {
-                    if let Ok(recipe) = self.get_object(&recipe_ref) {
-                        objects.insert(recipe_ref, recipe);
-                    }
+                let Some(recipe_ref) = recipe_ref else {
+                    continue;
+                };
+                if !objects.contains_key(&recipe_ref) {
+                    let Ok(recipe) = self.get_object(&recipe_ref) else {
+                        continue;
+                    };
+                    objects.insert(recipe_ref, recipe);
+                }
+                if coalesce_receipt_reads {
+                    resolved.insert(evidence_ref);
                 }
             }
         }
@@ -432,6 +448,12 @@ impl Pad {
             "log_head" => tip.head,
             "event_count" => tip.count,
         })
+    }
+
+    /// What is wrong with the pad, and how much is in it.
+    #[must_use]
+    pub fn doctor(&self) -> DoctorReport {
+        doctor::check(&self.store, &self.log)
     }
 }
 
@@ -591,5 +613,93 @@ impl Edges {
             self.semantic = Some(refs.map(str::to_owned).collect());
         }
         self.read_all(self.semantic.clone().unwrap_or_default(), store)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::files::tests::READ;
+    use std::fs;
+
+    fn put(pad: &mut Pad, value: Json) -> String {
+        pad.put_object(&value).expect("a sound object").reference
+    }
+
+    /// A pad with a claim, and two edges that cite the one receipt for it.
+    fn pad_with_a_shared_receipt(folder: &Path) -> (Pad, String, String) {
+        let mut pad = Pad::open(folder).expect("a pad");
+        let recipe = put(
+            &mut pad,
+            object! {"schema" => "popperpad/recipe/v1", "recipe_id" => "yes", "argv" => vec!["true"]},
+        );
+        let claim = put(
+            &mut pad,
+            object! {
+                "schema" => SCHEMA_HYPOTHESIS_V1,
+                "hypothesis_id" => "h",
+                "title" => "t",
+                "kind" => "other",
+                "statement" => object! {"lang" => "en", "body" => "b"},
+                "tags" => Vec::<Json>::new(),
+                "check_recipe_refs" => vec![&recipe],
+            },
+        );
+        let receipt = put(
+            &mut pad,
+            object! {
+                "schema" => "popperpad/evidence/v1",
+                "evidence_kind" => "check",
+                "recipe_ref" => &recipe,
+                "subject_refs" => vec![&claim],
+                "result" => object! {"status" => "pass", "exit_code" => 0},
+            },
+        );
+        for cited in [vec![&receipt], vec![&receipt, &receipt]] {
+            let edge = object! {
+                "schema" => "popperpad/edge/v1",
+                "edge_type" => "supports",
+                "from_ref" => &receipt,
+                "to_ref" => &claim,
+                "evidence_refs" => cited,
+            };
+            put(&mut pad, edge);
+        }
+        (pad, claim, receipt)
+    }
+
+    #[test]
+    fn a_shared_receipt_is_read_once_only_if_asked() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let (mut pad, claim, receipt) = pad_with_a_shared_receipt(folder.path());
+        let mut reads_with = |coalesce| {
+            READ.take();
+            let found = pad.provenance(&claim, None, coalesce).expect("an answer");
+            let reads = READ.take();
+            let of_receipt = |path: &&PathBuf| path.ends_with(&receipt["sha256:".len() + 2..]);
+            (found, reads.iter().filter(of_receipt).count())
+        };
+        let (usual, often) = reads_with(false);
+        let (coalesced, once) = reads_with(true);
+        assert_eq!((often, once), (3, 1));
+        assert_eq!(usual, coalesced);
+        assert_eq!(usual.state, ClaimState::Supported);
+    }
+
+    #[test]
+    fn a_receipt_whose_recipe_is_missing_is_tried_again() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let (mut pad, claim, receipt) = pad_with_a_shared_receipt(folder.path());
+        let evidence = pad.get_object(&receipt).expect("the receipt");
+        let recipe = evidence.get("recipe_ref").and_then(Json::as_str);
+        let digits = &recipe.expect("a ref")["sha256:".len()..];
+        let objects = folder.path().join("cas/objects/sha256");
+        fs::remove_file(objects.join(&digits[..2]).join(&digits[2..])).expect("the recipe");
+        READ.take();
+        let found = pad.provenance(&claim, None, true).expect("an answer");
+        let reads = READ.take();
+        assert_eq!(found.state, ClaimState::Unknown);
+        let of_recipe = reads.iter().filter(|path| path.ends_with(&digits[2..]));
+        assert_eq!(of_recipe.count(), 3);
     }
 }

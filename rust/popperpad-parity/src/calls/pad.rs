@@ -3,6 +3,7 @@
 use super::experiment_plan::show_plan;
 use super::graph::{show_provenance, show_status};
 use super::market_book;
+use super::node::Node;
 use crate::arguments::{flag, integer, list, map, optional_text, texts};
 use crate::{bytes, rejected, text, Answer};
 use popperpad::cli;
@@ -153,7 +154,9 @@ impl Session {
             }
             "status" => show_status(pad.status(text(&given[0]), optional_text(&given[1]))?),
             "provenance" => {
-                show_provenance(pad.provenance(text(&given[0]), optional_text(&given[1]))?)
+                let coalesce = given.get(2).is_some_and(flag);
+                let found = pad.provenance(text(&given[0]), optional_text(&given[1]), coalesce);
+                show_provenance(found?)
             }
             "plan" => plan(pad, given)?,
             "paths" => {
@@ -162,6 +165,15 @@ impl Session {
                 pad.transfer_paths(from, to, depth, flag(&given[3]))?.into()
             }
             "checkpoint" => show_added(pad.checkpoint()?),
+            "doctor" => {
+                let report = pad.doctor();
+                let report = if flag(&given[0]) {
+                    report.require_ok()?
+                } else {
+                    report
+                };
+                report.as_json()
+            }
             "head" => pad.log.head()?.into(),
             "stats" => {
                 let tip = pad.log.read()?.stats()?;
@@ -229,6 +241,18 @@ impl Session {
             }
             "append" => pad.log.append(map(&given[0]))?.into(),
             "command" => self.command("popperpad", texts(&given[0]), &bytes(&given[1]))?,
+            "ask_node" => {
+                let node = Node::start(list(&given[1]));
+                let arguments: Vec<String> = texts(&given[0]);
+                let arguments = arguments
+                    .iter()
+                    .map(|given| given.replace("HOST", node.address()));
+                let shown = self.command("popperpad", arguments.collect(), &[]);
+                let (address, requests) = node.stop();
+                let shown = dumps(&shown?, Layout::Line)?.replace(&address, "HOST");
+                let shown = without_random_letters(&shown);
+                vec![loads(&shown)?, requests].into()
+            }
             "importer" => self.command("popperpad-literature-importer", texts(&given[0]), &[])?,
             _ => market_book::step(pad, name, given)?,
         })
@@ -297,6 +321,15 @@ impl Session {
         let attempts = self.outbox()?.deliver_pending(&mut handlers, &now)?;
         Ok(attempts.iter().map(show_attempt).collect::<Vec<_>>().into())
     }
+}
+
+/// The name of a temporary folder has eight letters that differ from run to run.
+fn without_random_letters(shown: &str) -> String {
+    let mut parts = shown.split("popperpad_ipfs_");
+    let first = parts.next().unwrap_or_default().to_owned();
+    parts.fold(first, |shown, part| {
+        shown + "popperpad_ipfs_" + part.get(8..).unwrap_or_default()
+    })
 }
 
 fn unexpected(step: &str) -> Error {

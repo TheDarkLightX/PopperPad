@@ -11,7 +11,12 @@ pub const MAX_WITNESSES: usize = 8;
 pub const MAX_ROUNDS: u64 = 10_000;
 /// No single phase of a round lasts longer than a year.
 const YEAR: u64 = 366 * 86_400;
-const MAX_BUDGET: u64 = 1 << 32;
+/// Shards a host can deal in one round. The settlement names every result in about 180 bytes, so this many fill three
+/// quarters of a page. A host who needs more makes its shards larger.
+pub const MAX_BUDGET: u64 = 4_096;
+/// Seconds for a draw. In each half a line has to get to the other witnesses and their stamps have to come back, and
+/// home computers ask each other for news every few seconds.
+pub const MIN_DRAW: u64 = 20;
 const MAX_HONORS: usize = 32;
 const MAX_LOBBY: u64 = 1_024;
 
@@ -109,6 +114,12 @@ impl Terms {
     #[must_use]
     pub fn most(&self) -> usize {
         self.witnesses.len() / 2 + 1
+    }
+
+    /// With an honest majority, one of so many witnesses is honest.
+    #[must_use]
+    pub fn few(&self) -> usize {
+        (self.witnesses.len() + 1 - self.most()).max(1)
     }
 
     #[must_use]
@@ -221,6 +232,9 @@ fn read_clock(value: &Json, play: Play) -> Result<Clock> {
         open: raw.between("open", 1, YEAR)?,
         rounds: raw.between("rounds", 1, MAX_ROUNDS)?,
     };
+    if play == Play::Field && clock.ask < MIN_DRAW {
+        return bad("a draw needs more time for the witnesses to confirm each other");
+    }
     if play == Play::Sweep && clock.ask > clock.work {
         return bad("requests for the next round have to fit into the current one");
     }

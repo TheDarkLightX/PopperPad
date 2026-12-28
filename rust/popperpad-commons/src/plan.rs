@@ -1,10 +1,11 @@
 //! What a player should do now: ask for work, do it, and open sealed answers only when that is safe.
 
-use crate::moves::Move;
+use crate::facts::{round_at, window, Facts, Shown, MAX_ASK};
+use crate::moves::{Move, MOST_TRIES};
 use crate::name::{Key, Ref};
 use crate::pages::First;
 use crate::replay::Game;
-use crate::rounds::{commitment, lock_shown, round_at, window, Facts, MAX_ASK};
+use crate::rounds::commitment;
 use crate::seed::Bytes;
 use popperpad_core::object;
 
@@ -17,7 +18,7 @@ pub struct Task {
     pub shard: u64,
 }
 
-/// Ask for the next round while its window is open. The first ask of a round is the one that counts.
+/// Ask for the next round while its window is open.
 #[must_use]
 pub fn ask(facts: &Facts, me: Key, shards: u64, now: u64) -> Option<Move> {
     let terms = &facts.terms;
@@ -75,18 +76,18 @@ pub fn work(facts: &Facts, game: &Game, me: Key, now: u64) -> Vec<Task> {
     out
 }
 
-/// The round a new sealed answer can still enter. A repeated draw takes no new entries.
+/// The round a new sealed answer can still enter. Somebody who sealed already can do it again with a better answer: the
+/// host locks the latest that arrived in time. A repeated round takes no new entries, so whoever is in it stays in with
+/// the seal of the lock.
 #[must_use]
 pub fn sealing(facts: &Facts, game: &Game, me: Key, now: u64) -> Option<u64> {
     if facts.terms.dealt() || game.halted || !game.history.carried.is_empty() {
         return None;
     }
     let n = round_at(&facts.terms, now)?;
-    let mine = facts
-        .seals
-        .get(&n)
-        .is_some_and(|rows| rows.contains_key(&me));
-    (now < window(&facts.terms, n).close && !mine).then_some(n)
+    let mine = facts.seals.get(&n).and_then(|rows| rows.get(&me));
+    let tries = mine.map_or(0, Vec::len);
+    (now < window(&facts.terms, n).close && tries < MOST_TRIES).then_some(n)
 }
 
 /// Seal an answer for a round. Keep the answer and the salt: without them the seal cannot be opened.
@@ -99,12 +100,12 @@ pub fn seal(facts: &Facts, me: Key, n: u64, answer: &Ref, salt: &Bytes) -> Move 
     )
 }
 
-/// Open my answer once the lock is public and the time for draws is over.
+/// Open my answer once that is safe: whichever of my seals the lock names.
 ///
-/// `kept` finds the (answer, salt) behind one of my seals. A lock that most witnesses have not stamped in time could
-/// still be changed, so stay sealed. But do not wait to see whether the draw is complete: a host could keep its draw
-/// from me and show it later. If the draw fails, the same entries are drawn again and nobody new can join, so an open
-/// answer loses nothing.
+/// `kept` finds the (answer, salt) behind one of my seals. Three things have to be certain before an answer is shown.
+/// Most witnesses have stamped the lock in time, so the host cannot change it any more. The time for draws is over. And
+/// in a game with a draw, enough witnesses dropped a value and enough others confirmed each of them, so nobody can take
+/// the draw back after reading the answer. Otherwise the answer stays sealed and goes into the repeat of the round.
 #[must_use]
 pub fn opening(
     facts: &Facts,
@@ -117,23 +118,23 @@ pub fn opening(
         .rounds
         .last()
         .filter(|round| !game.halted && round.settle.is_none())?;
-    let (First::Lock(page), span) = (&current.first, window(&facts.terms, current.n)) else {
+    let (First::Lock(page), n) = (&current.first, current.n) else {
         return None;
     };
+    let (span, everything) = (window(&facts.terms, n), facts.everything());
     let (_, mine) = page.seals.iter().find(|(who, _)| *who == me)?;
-    let open = facts
-        .opened
-        .values()
-        .any(|rows| rows.contains_key(&(me, *mine)));
-    if open || now < span.drop || now >= span.due {
-        return None;
-    }
-    if !lock_shown(facts, current.n, &current.first_line, &facts.everything()) {
+    // An answer that came too late in an earlier try of this round has to be opened again.
+    let mut before = facts.openings(n, facts.sealed.get(mine)?);
+    let open =
+        before.any(|(said, due)| due == span.due || facts.arrived(&said.mark.id, due, &everything));
+    let safe = facts.shown(&current.first_line, span.shown, &everything) == Shown::InTime
+        && (!facts.terms.drawn() || facts.draw_safe(&game.history, n, &page.pledges));
+    if open || !safe || now < span.drop || now >= span.due {
         return None;
     }
     let (answer, salt) = kept(mine)?;
     let body = object! {
-        "game" => facts.terms.id, "round" => current.n, "seal" => *mine, "answer" => answer, "salt" => hex::encode(salt),
+        "game" => facts.terms.id, "round" => n, "seal" => *mine, "answer" => answer, "salt" => hex::encode(salt),
     };
     Some(Move::plain("open", body))
 }

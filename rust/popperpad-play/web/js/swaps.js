@@ -1,0 +1,749 @@
+// Swaps: who can help whom, and who owes whom.
+import { h } from "./dom.js";
+import { act, app, get, post, refresh, repaint, say, toast } from "./app.js";
+import { icon, who } from "./art.js";
+import { button, empty, field, fold, number, quiet, ready, section, view, wave } from "./ui.js";
+import { circleDrawing, rope } from "./charts.js";
+import { example, familyFields, readParams } from "./family.js";
+import { accept, invite } from "./people.js";
+import { readAnswer } from "./game.js";
+import { ago, many, num, now, size, when } from "./words.js";
+
+const STATE = {
+  asked: "Waiting for an answer",
+  taken: "Somebody is on it",
+  answered: "Answered, not checked yet",
+  thanked: "Done and thanked",
+  late: "Late",
+  refused: "They said no. Your promise still stands.",
+  done: "Done",
+};
+
+const send = (key, what, body, told) =>
+  act(key, async () => {
+    const got = await post(`/api/swaps/${what}`, body);
+    toast(got.say ?? told);
+    await refresh("/api/swaps");
+    return got;
+  });
+
+export function swaps(parts) {
+  const at = parts?.[0];
+  if (at && app.jumped !== "swaps/" + at) {
+    app.jumped = "swaps/" + at;
+    setTimeout(() => document.getElementById(at)?.scrollIntoView({ block: "start" }), 150);
+  }
+  return [
+    view({ title: "Swaps", lead: "Help somebody now, get help back later. Nobody is in the middle." }),
+    h("div", { class: "wide" }, ready("/api/swaps", whole)),
+  ];
+}
+
+function whole(told) {
+  const it = { people: [], offers: [], orders: [], circles: [], shelf: [], ...told };
+  const mine = it.orders.filter((order) => order.to_me && order.state === "asked"),
+    asks = it.orders.filter((order) => !order.to_me && !order.mine && order.state === "asked"),
+    sent = it.orders.filter((order) => order.mine);
+  const circles = it.circles.filter((circle) => ["proposed", "agreed"].includes(circle.state));
+  if (!it.people.length) {
+    return [
+      empty(
+        "Nobody here yet",
+        "Swaps need one other person. A friend, a classmate, a colleague. One link connects the two of you.",
+      ),
+      h("div", { class: "twin", id: "invite" }, invite(), accept()),
+      promises(null),
+    ];
+  }
+  return [
+    mine.length > 0 &&
+      section(
+        "Somebody asked you",
+        {},
+        h(
+          "ul",
+          { class: "orders" },
+          mine.map((order) => h("li", { key: order.ref }, asked(order))),
+        ),
+      ),
+    h(
+      "div",
+      { class: "spread flush" },
+      h(
+        "div",
+        {},
+        section(
+          "You and your people",
+          { side: h("span", { class: "muted" }, many(it.people.length, "person", "people")) },
+          h("ul", { class: "people" }, it.people.map(person)),
+          promises(it.people.find((p) => p.owes_me)),
+        ),
+      ),
+      h("div", {}, section("Bring somebody", { id: "invite" }, invite(), accept())),
+    ),
+    wave(),
+    h(
+      "div",
+      { class: "spread even flush" },
+      h(
+        "div",
+        {},
+        section(
+          "People are asking",
+          {},
+          asks.length
+            ? h(
+                "ul",
+                { class: "orders" },
+                asks.map((order) => h("li", { key: order.ref }, asked(order))),
+              )
+            : quiet("Nobody is asking for anything right now."),
+          askForm(it.people),
+        ),
+      ),
+      h(
+        "div",
+        {},
+        section("People can help with", {}, h("ul", { class: "offers" }, it.offers.map(offer)), offerForm()),
+      ),
+    ),
+    sent.length > 0 && section("You asked", {}, h("ul", { class: "sent" }, sent.map(mineRow))),
+    section(
+      "Circles",
+      {},
+      h(
+        "p",
+        { class: "about" },
+        "When promises run in a ring, everybody can cross out the same amount and nobody has to do anything.",
+      ),
+      circles.map(circle),
+      !circles.length &&
+        h(
+          "div",
+          { class: "row after" },
+          button(
+            "Look for a ring with me in it",
+            () => send("circle", "circle", {}, "Proposed. It counts when everybody has agreed."),
+            { kind: "plain", busy: "circle" },
+          ),
+        ),
+    ),
+    shelf(it.shelf, it.people),
+    others(it.people),
+  ];
+}
+
+/** Everybody else whose records have reached this computer. Knowing of somebody is not trusting them. */
+function others(known) {
+  const ids = new Set(known.map((p) => p.id)),
+    rows = (get("/api/people").value?.people ?? []).filter((p) => !p.me && !ids.has(p.id));
+  if (!rows.length) return null;
+  const more = fold(
+    "others",
+    `${many(rows.length, "other person", "other people")} on the lake`,
+    () =>
+      h(
+        "ul",
+        { class: "plain-list" },
+        rows.map((p) =>
+          h(
+            "li",
+            { key: p.id },
+            h("span", {}, who(p)),
+            p.broken
+              ? h("span", { class: "wrong" }, "told two different stories, so nothing after that counts")
+              : h("span", { class: "muted" }, `last here ${ago(p.last_seen)}`),
+          ),
+        ),
+      ),
+    { kind: "link" },
+  );
+  return section(
+    "Around",
+    { id: "around" },
+    h("p", { class: "about" }, "Their records have reached this computer. That is all it means."),
+    more.button,
+    more.body,
+  );
+}
+
+const promises = (person) =>
+  h(
+    "div",
+    { class: "note promise" },
+    h("h3", {}, "What a promise is"),
+    h(
+      "p",
+      {},
+      person
+        ? [who(person), ` owes you ${num(person.owes_me)} units of computer time. `]
+        : "When you help somebody, they owe you units of computer time. ",
+      h("strong", {}, "It isn't money."),
+      " They can choose not to keep it, and then their track record shows it. You choose how much of anybody's promises you accept.",
+    ),
+  );
+
+function person(p) {
+  const key = "person " + p.id,
+    more = fold(key, "Give, limit or vouch", () => dealings(p));
+  const seen = now() - p.last_seen < 180 ? "here now" : `last here ${ago(p.last_seen)}`;
+  const why =
+    p.why?.length > 1 &&
+    fold("why " + p.id, "How it came about", () =>
+      h(
+        "ul",
+        { class: "holds" },
+        p.why.map((line) => h("li", {}, line)),
+      ),
+    );
+  return h(
+    "li",
+    { class: "person", key: p.id },
+    h("div", { class: "person-top" }, h("h3", {}, who(p)), h("span", { class: "muted" }, seen)),
+    rope(p, app.home.me),
+    h(
+      "p",
+      { class: "muted" },
+      `Kept ${num(p.kept)} of ${many(p.kept + p.missed, "promise")}. You accept up to ${num(p.trust?.limit ?? 0)} of theirs. `,
+      more.button,
+      why && [" ", why.button],
+    ),
+    why && why.body,
+    more.body,
+  );
+}
+
+function dealings(p) {
+  const f = (app.forms["deal " + p.id] ??= {
+    amount: 10,
+    text: "",
+    limit: p.trust?.limit ?? 0,
+    share: p.trust?.share ?? 25,
+  });
+  return h(
+    "div",
+    { class: "note" },
+    h(
+      "div",
+      { class: "fields" },
+      field("Units to give", number(f, "amount", { min: 1, max: p.owes_me || 1e6 }), { id: "f-amount" }),
+      field(
+        "A word with it",
+        h("input", {
+          type: "text",
+          id: "f-text",
+          maxlength: 140,
+          value: f.text,
+          oninput: (event) => {
+            f.text = event.target.value;
+          },
+        }),
+        { id: "f-text" },
+      ),
+    ),
+    h(
+      "div",
+      { class: "row" },
+      button(
+        "Give",
+        () => f.amount >= 1 && send("give", "give", { to: p.id, amount: f.amount, text: f.text }, "Given."),
+        { kind: "plain", busy: "give" },
+      ),
+    ),
+    h(
+      "div",
+      { class: "fields" },
+      field("Most of their promises you accept", number(f, "limit", { min: 0 }), {
+        id: "f-limit",
+        hint: "What you could lose if they never pay back.",
+      }),
+    ),
+    h(
+      "div",
+      { class: "row" },
+      button(
+        "Save the limit",
+        () => f.limit >= 0 && send("trust", "trust", { to: p.id, limit: f.limit, share: f.share }, "Saved."),
+        { kind: "plain", busy: "trust" },
+      ),
+      button(
+        "Vouch for them",
+        () =>
+          act("vouch", async () => {
+            const got = await post(`/api/people/${p.id}/vouch`, {});
+            toast(got.say ?? "Done.");
+          }),
+        { kind: "bare", busy: "vouch" },
+      ),
+    ),
+    quiet(
+      "When you both vouch for each other, a newcomer can share your seat in games until they earn their own. You split your turns with them, so do it for people you know.",
+    ),
+  );
+}
+
+/* ---- asking and answering ---- */
+
+function asked(order) {
+  const f = (app.forms["order " + order.ref] ??= { text: "" }),
+    more = fold("order " + order.ref, "Answer it", () => reply(order, f), { kind: "btn main" });
+  return h(
+    "div",
+    { class: "note order" },
+    h("h3", {}, h("bdi", {}, order.title)),
+    order.text && h("p", { dir: "auto" }, order.text),
+    h(
+      "p",
+      { class: "muted" },
+      "From ",
+      who(order.from),
+      `. By ${when(order.due)}. `,
+      order.price ? `You'd get ${order.pay_text}.` : "For thanks.",
+    ),
+    h(
+      "div",
+      { class: "row" },
+      more.button,
+      order.to_me &&
+        button(
+          "No thanks",
+          () => send("refuse", "answer", { order: order.ref, no: true }, "They know, and can ask somebody else."),
+          { kind: "bare", busy: "refuse" },
+        ),
+    ),
+    more.body,
+  );
+}
+
+function reply(order, f) {
+  const mine = () => {
+    try {
+      f.value = readAnswer(f.text);
+      f.wrong = null;
+    } catch (error) {
+      f.wrong = error.message;
+      repaint();
+      return;
+    }
+    void send("answer", "answer", { order: order.ref, answer: f.value }, "Sent. They check it on their own computer.");
+  };
+  return [
+    app.home.helper.can_run &&
+      h(
+        "div",
+        { class: "row" },
+        button(
+          "Let my computer do it",
+          () => send("answer", "answer", { order: order.ref, auto: true }, "Your computer is on it."),
+          { kind: "plain", busy: "answer" },
+        ),
+        h("span", { class: "muted" }, "Within your limits."),
+      ),
+    field(
+      "Or answer by hand",
+      h("textarea", {
+        class: "code",
+        id: "reply-" + order.ref,
+        rows: 3,
+        spellcheck: "false",
+        value: f.text,
+        oninput: (event) => {
+          f.text = event.target.value;
+        },
+      }),
+      { id: "reply-" + order.ref },
+    ),
+    f.wrong && h("p", { class: "wrong", role: "alert" }, f.wrong),
+    h("div", { class: "row" }, button("Send", mine, { kind: "plain", busy: "answer" })),
+  ];
+}
+
+function mineRow(order) {
+  const done = app.forms["check " + order.ref];
+  const check = () =>
+    act("check", async () => {
+      const got = await post(`/api/library/${order.ref}/check`, {}, 120);
+      app.forms["check " + order.ref] = got;
+      say(got.say);
+    });
+  return h(
+    "li",
+    { key: order.ref },
+    h(
+      "div",
+      {},
+      h("h3", {}, h("bdi", {}, order.title)),
+      h(
+        "p",
+        { class: "muted" },
+        order.to ? ["To ", who(order.to), ". "] : "To anybody. ",
+        `${STATE[order.state] ?? order.state}. For ${order.pay_text}.`,
+      ),
+    ),
+    done
+      ? h("p", { class: "told" }, icon(done.ok ? "check" : "cross"), done.say)
+      : order.state === "answered"
+        ? button("Check the answer here", check, { kind: "main", busy: "check" })
+        : h("span", { class: "muted" }, order.due > now() ? `by ${when(order.due)}` : ""),
+  );
+}
+
+function askForm(people) {
+  const more = fold(
+    "ask",
+    "Ask for help",
+    () =>
+      ready("/api/families", ({ families }) => {
+        const fit = families.filter((family) => family.plays.includes("order")),
+          f = (app.forms.ask ??= { to: "", family: null, params: {}, text: "", price: 0, days: 2 });
+        const family = fit.find((item) => item.name === f.family) ?? fit[0];
+        if (!family) return quiet("There is nothing to ask for yet.");
+        if (f.family !== family.name) {
+          f.family = family.name;
+          f.params = example(family);
+        }
+        const go = () => {
+          let params;
+          try {
+            params = readParams(family, f.params);
+            f.wrong = null;
+          } catch (error) {
+            f.wrong = error.message;
+            repaint();
+            return;
+          }
+          void send(
+            "ask",
+            "order",
+            {
+              to: f.to || null,
+              task: { family: family.name, params, shard: null },
+              price: f.to ? f.price : 0,
+              issuer: null,
+              due: Math.round(now()) + f.days * 86400,
+              text: f.text,
+            },
+            "Asked.",
+          ).then((got) => {
+            if (got) {
+              delete app.forms.ask;
+              app.open.delete("ask");
+              repaint();
+            }
+          });
+        };
+        return h(
+          "form",
+          {
+            class: "note",
+            novalidate: true,
+            onsubmit: (event) => {
+              event.preventDefault();
+              go();
+            },
+          },
+          field(
+            "What do you need?",
+            h(
+              "select",
+              {
+                id: "ask-family",
+                onchange: (event) => {
+                  f.family = event.target.value;
+                  f.params = example(fit.find((item) => item.name === f.family));
+                  repaint();
+                },
+              },
+              fit.map((item) => h("option", { value: item.name, selected: item === family }, item.title)),
+            ),
+            { id: "ask-family", hint: family.about },
+          ),
+          familyFields(family, f.params, "ask"),
+          field(
+            "From whom?",
+            h(
+              "select",
+              {
+                id: "ask-to",
+                onchange: (event) => {
+                  f.to = event.target.value;
+                  repaint();
+                },
+              },
+              h("option", { value: "", selected: !f.to }, "Anybody, for thanks"),
+              people.map((p) => h("option", { value: p.id, selected: p.id === f.to }, p.name)),
+            ),
+            { id: "ask-to" },
+          ),
+          f.to &&
+            field("Units you promise", number(f, "price", { min: 0 }), {
+              id: "f-price",
+              hint: "You can also pay with what they owe you. That goes first.",
+            }),
+          field(
+            "Anything they should know",
+            h("input", {
+              type: "text",
+              id: "ask-text",
+              maxlength: 280,
+              value: f.text,
+              oninput: (event) => {
+                f.text = event.target.value;
+              },
+            }),
+            { id: "ask-text" },
+          ),
+          f.wrong && h("p", { class: "wrong", role: "alert" }, f.wrong),
+          h("div", { class: "row" }, button("Ask", go, { kind: "main", busy: "ask" })),
+        );
+      }),
+    { kind: "btn plain" },
+  );
+  return [h("div", { class: "row after" }, more.button), more.body];
+}
+
+const KIND = {
+  computer: "Computer time",
+  space: "Space for files",
+  checking: "A careful eye",
+  other: "Something else",
+};
+const offer = (item) =>
+  h(
+    "li",
+    { key: item.ref },
+    h("p", {}, h("strong", {}, KIND[item.what] ?? KIND.other), ". ", item.text),
+    h("p", { class: "muted" }, item.mine ? "Your offer" : ["From ", who(item.who)], `, until ${when(item.until)}.`),
+  );
+
+function offerForm() {
+  const f = (app.forms.offer ??= { what: "computer", text: "", units: 100, days: 14 });
+  const go = () => {
+    if (f.text.trim().length < 4) {
+      f.wrong = "Say in a few words what you can do.";
+      repaint();
+      return;
+    }
+    void send(
+      "offer",
+      "offer",
+      { what: f.what, text: f.text.trim(), units: f.units || 0, until: Math.round(now()) + f.days * 86400 },
+      "Your offer is up.",
+    ).then(() => {
+      delete app.forms.offer;
+      app.open.delete("offer");
+      repaint();
+    });
+  };
+  const more = fold(
+    "offer",
+    "Offer something",
+    () =>
+      h(
+        "form",
+        {
+          class: "note",
+          novalidate: true,
+          onsubmit: (event) => {
+            event.preventDefault();
+            go();
+          },
+        },
+        field(
+          "What can you lend?",
+          h(
+            "select",
+            {
+              id: "offer-what",
+              onchange: (event) => {
+                f.what = event.target.value;
+              },
+            },
+            Object.entries(KIND).map(([value, label]) => h("option", { value, selected: value === f.what }, label)),
+          ),
+          { id: "offer-what" },
+        ),
+        field(
+          "In your own words",
+          h("input", {
+            type: "text",
+            id: "offer-text",
+            maxlength: 200,
+            value: f.text,
+            oninput: (event) => {
+              f.text = event.target.value;
+            },
+          }),
+          { id: "offer-text", hint: "Like: a quiet desktop, evenings and weekends." },
+        ),
+        f.wrong && h("p", { class: "wrong", role: "alert" }, f.wrong),
+        h("div", { class: "row" }, button("Put it up", go, { kind: "main", busy: "offer" })),
+        quiet("An offer is a hint, not a promise. You decide each time."),
+      ),
+    { kind: "btn plain" },
+  );
+  return [h("div", { class: "row after" }, more.button), more.body];
+}
+
+/* ---- circles and the shelf ---- */
+
+function circle(it) {
+  const amount = it.edges[0]?.amount ?? 0,
+    agreed = it.agreed?.length ?? 0,
+    first = it.edges.find((edge) => edge.from.me),
+    last = it.edges.find((edge) => edge.to.me);
+  return h(
+    "div",
+    { class: "note circle", key: it.ref },
+    circleDrawing(it),
+    h(
+      "div",
+      {},
+      h("h3", {}, "These promises run in a ring"),
+      h(
+        "p",
+        {},
+        `You owe `,
+        who(first?.to),
+        ". ",
+        who(last?.from),
+        ` owes you. Go round once and everybody is owed ${num(amount)} by the next. So all of you can cross out ${num(amount)}, and nobody has to do anything.`,
+      ),
+      h(
+        "p",
+        { class: "muted" },
+        `${num(agreed)} of ${num(it.edges.length)} have agreed. It counts only if everyone does by ${when(it.until)}. `,
+        who(it.closer),
+        " closes it.",
+      ),
+      it.need_me
+        ? h(
+            "div",
+            { class: "row" },
+            button("Agree", () => send("circle", "circle", { agree: it.ref }, "Agreed."), {
+              kind: "main",
+              busy: "circle",
+            }),
+          )
+        : h("p", { class: "told" }, "You have agreed."),
+    ),
+  );
+}
+
+function shelf(items, people) {
+  const f = (app.forms.keep ??= { path: "", to: people[0]?.id, days: 30, price: 10 });
+  const go = () => {
+    if (!f.path.trim()) {
+      f.wrong = "Say where the file is.";
+      repaint();
+      return;
+    }
+    void send(
+      "keep",
+      "keep",
+      { to: f.to, path: f.path.trim(), every: 86400, times: f.days, price: f.price },
+      "Asked.",
+    ).then(() => {
+      delete app.forms.keep;
+      app.open.delete("keep");
+      repaint();
+    });
+  };
+  const more = fold(
+    "keep",
+    "Ask somebody to keep a file",
+    () =>
+      h(
+        "form",
+        {
+          class: "note",
+          novalidate: true,
+          onsubmit: (event) => {
+            event.preventDefault();
+            go();
+          },
+        },
+        field(
+          "Where is the file on this computer?",
+          h("input", {
+            type: "text",
+            id: "keep-path",
+            spellcheck: "false",
+            value: f.path,
+            oninput: (event) => {
+              f.path = event.target.value;
+            },
+          }),
+          {
+            id: "keep-path",
+            hint: "They can read what you give them. Lock private files first, and keep your own copy.",
+          },
+        ),
+        h(
+          "div",
+          { class: "fields" },
+          field(
+            "Who keeps it?",
+            h(
+              "select",
+              {
+                id: "keep-to",
+                onchange: (event) => {
+                  f.to = event.target.value;
+                },
+              },
+              people.map((p) => h("option", { value: p.id, selected: p.id === f.to }, p.name)),
+            ),
+            { id: "keep-to" },
+          ),
+          field("Days", number(f, "days", { min: 1, max: 366 }), { id: "f-days" }),
+          field("Units for each day", number(f, "price", { min: 0 }), { id: "f-price" }),
+        ),
+        f.wrong && h("p", { class: "wrong", role: "alert" }, f.wrong),
+        h("div", { class: "row" }, button("Ask", go, { kind: "main", busy: "keep" })),
+      ),
+    { kind: "btn plain" },
+  );
+  return section(
+    "The shelf",
+    { id: "shelf" },
+    h(
+      "p",
+      { class: "about" },
+      "Files kept for each other. Once a day the owner asks for 20 random pieces. If even a hundredth of a file is gone, a month of asking finds out 399 times in 400. Nobody can be forced to hand a file back, so keep a copy of what matters.",
+    ),
+    items.length
+      ? h(
+          "ul",
+          { class: "shelf" },
+          items.map((item) =>
+            h(
+              "li",
+              { key: item.ref },
+              h(
+                "div",
+                {},
+                h("h3", {}, h("bdi", {}, item.name)),
+                h(
+                  "p",
+                  { class: "muted" },
+                  size(item.size),
+                  ". ",
+                  item.mine ? [who(item.keeper), " keeps it for you"] : ["You keep it for ", who(item.owner)],
+                  ".",
+                ),
+              ),
+              h(
+                "p",
+                {},
+                `Still there on ${num(item.passed)} of ${many(item.passed + item.missed, "day")}. `,
+                h("span", { class: "muted" }, `Next look ${when(item.next_check)}, until ${when(item.until)}.`),
+              ),
+            ),
+          ),
+        )
+      : quiet("The shelf is empty."),
+    h("div", { class: "row after" }, more.button),
+    more.body,
+  );
+}

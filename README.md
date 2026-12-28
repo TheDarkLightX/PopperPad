@@ -53,6 +53,19 @@ The core discipline is local-first and append-only. Users can keep private pads,
 mirror public pads, or import remote evidence while applying their own trust
 policy.
 
+## The compute commons
+
+```bash
+popperpad play --demo
+```
+
+`popperpad play` opens a pond in your browser where people swap computer time and play fair games that settle small
+pieces of open problems: checking a frontier together, sealed record runs, proofs against counterexamples, and contests
+between programs where everybody gets the same number of steps. There is no account, no coin and no server to trust.
+Every computer works out who is owed what from the same signed lines. See [The commons](docs/commons/README.md), its
+[economics](docs/commons/economics.md), its [architecture](docs/commons/architecture.md) and the
+[fairness models](docs/commons/fairness-models.md).
+
 ## Local signed market
 
 `popperpad market` records bounties, submissions, verdicts, challenges and
@@ -91,6 +104,7 @@ policy.
 
 Design specs:
 
+- [The compute commons](docs/commons/README.md)
 - [Falsification market](docs/falsification-market.md)
 - [Local signed market](docs/local-market.md)
 - [Bundles](docs/bundles.md)

@@ -13,9 +13,19 @@ popperpad-commons = { path = "../popperpad-commons" }
 ed25519-dalek = { version = "3", default-features = false, features = ["fast"] }
 getrandom = "0.4"
 hex = "0.4"
-rusqlite = { version = "0.44", features = ["bundled"] }
+hkdf = "0.12"
+# The part of a web server that reads and writes HTTP, without routes or middleware.
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
 rustix = { version = "1", features = ["fs", "process"] }
+# Without its default, a large C library that takes minutes to build.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+# Its resolver, which this crate replaces, may change with every minor version.
+ureq = { version = "~3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
 [dev-dependencies]
 tempfile = "3"

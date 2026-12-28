@@ -16,11 +16,14 @@ mod market;
 mod market_book;
 mod market_events;
 mod mechanism;
+mod node;
 mod outbox;
 mod pad;
+mod pyre;
 mod recipe;
 mod refinement;
 mod robust_prefix;
+mod runner;
 mod session;
 mod strict_json;
 mod validate;
@@ -45,14 +48,16 @@ pub fn run(name: &str, arguments: &[Json]) -> Answer {
         "literature" => literature::run(call, arguments),
         "log" => log::run(call, arguments),
         "market" => market::run(call, arguments),
-        "cli" | "market_book" => market_book::run(call, arguments),
+        "bundle" | "cli" | "doctor" | "ipfs" | "market_book" => market_book::run(call, arguments),
         "market_events" => market_events::run(call, arguments),
         "mechanism" => mechanism::run(call, arguments),
         "outbox" => outbox::run(call, arguments),
         "pad" => pad::run(call, arguments),
+        "pyre" => pyre::run(call, arguments),
         "recipe" => recipe::run(call, arguments),
         "refinement" => refinement::run(call, arguments),
         "robust_prefix" => robust_prefix::run(call, arguments),
+        "runner" => runner::run(call, arguments),
         "strict_json" => strict_json::run(call, arguments),
         "validate" => validate::run(call, arguments),
         "verifier" => verifier::run(call, arguments),

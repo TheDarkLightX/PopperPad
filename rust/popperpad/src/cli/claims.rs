@@ -1,10 +1,12 @@
 //! Commands about what the evidence says.
 
 use super::{integer, write, Shell};
+use crate::engine;
 use crate::pad::Pad;
 use clap::Subcommand;
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
+use popperpad_core::check::RunIntent;
 use popperpad_core::experiment_plan::{CandidateCheck, ExperimentPlan};
 use popperpad_core::provenance::{Derivation, ProvenanceResult, SideProvenance};
 use popperpad_core::{object, pytext, Json, Result};
@@ -12,10 +14,20 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Run support recipes for a hypothesis (emit evidence + supports edges)
+    Prove(Hypothesis),
+    /// Run refuter recipes for a hypothesis (emit evidence + refutes edges)
+    Refute(Hypothesis),
     /// Compute derived status for a hypothesis
     Status(Hypothesis),
     /// Count a status's derivations and show its single points of failure
-    Provenance(Hypothesis),
+    Provenance {
+        #[command(flatten)]
+        claim: Hypothesis,
+        /// Read a resolved receipt once per provenance query
+        #[arg(long)]
+        coalesce_receipt_reads: bool,
+    },
     /// Choose the checks to run next so the plan stays good in every world
     PlanChecks {
         /// Hypothesis refs (sha256:<64hex>); unknown ones are planned
@@ -61,6 +73,8 @@ pub struct Hypothesis {
 
 pub fn run(command: Command, pad: &mut Pad, shell: &mut Shell) -> Result<u8> {
     let shown = match command {
+        Command::Prove(claim) => return check(&claim, RunIntent::Prove, pad, shell),
+        Command::Refute(claim) => return check(&claim, RunIntent::Refute, pad, shell),
         Command::Status(claim) => {
             let status = pad.status(&claim.hypothesis_ref, claim.context.as_deref())?;
             object! {
@@ -70,9 +84,16 @@ pub fn run(command: Command, pad: &mut Pad, shell: &mut Shell) -> Result<u8> {
                 "refutes" => status.refutes,
             }
         }
-        Command::Provenance(claim) => {
-            let found = pad.provenance(&claim.hypothesis_ref, claim.context.as_deref())?;
-            show_provenance(&found)
+        Command::Provenance {
+            claim,
+            coalesce_receipt_reads,
+        } => {
+            let context = claim.context.as_deref();
+            show_provenance(&pad.provenance(
+                &claim.hypothesis_ref,
+                context,
+                coalesce_receipt_reads,
+            )?)
         }
         Command::PlanChecks {
             hypothesis_refs,
@@ -118,6 +139,19 @@ pub fn run(command: Command, pad: &mut Pad, shell: &mut Shell) -> Result<u8> {
         }
     };
     shell.print(&shown, 0)
+}
+
+/// Run the recipes that can answer, and tell what came out. The code is 0 only if the answer is yes.
+fn check(claim: &Hypothesis, intent: RunIntent, pad: &mut Pad, shell: &mut Shell) -> Result<u8> {
+    let context = claim.context.as_deref();
+    let run = engine::run_hypothesis(pad, &claim.hypothesis_ref, context, intent)?;
+    let shown = object! {
+        "ok" => run.ok(),
+        "verdict" => run.verdict,
+        "evidence_refs" => run.evidence_refs.clone(),
+        "edge_refs" => run.edge_refs.clone(),
+    };
+    shell.print(&shown, u8::from(!run.ok()))
 }
 
 /// Each `RECIPE_REF=INTEGER`, the last one for a recipe. Nothing if one has another form.

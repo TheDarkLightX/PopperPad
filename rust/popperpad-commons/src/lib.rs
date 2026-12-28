@@ -6,6 +6,8 @@
 
 pub mod credit;
 pub mod entry;
+pub mod facts;
+pub mod host;
 pub mod moves;
 pub mod name;
 pub mod page;
@@ -20,6 +22,7 @@ pub mod shelf;
 pub mod standing;
 pub mod terms;
 pub mod value;
+pub mod verdicts;
 
 pub use entry::Entry;
 pub use name::{Key, Ref};

@@ -1,15 +1,17 @@
-//! What the host, a witness or a player should publish next. Plans only: the shell signs and sends.
+//! What a witness or a player should publish next. Plans only: the shell signs and sends.
 //!
 //! Asking twice gives the same answer, so a computer that crashed simply asks again.
 
+use crate::facts::{round_at, window, Facts, Said, Shown, World};
+pub use crate::host::{host_move, Desk};
 use crate::name::{Key, Ref};
-use crate::page;
-use crate::pages::Upto;
-use crate::replay::{next_first, next_settle, Game, Settlements};
-use crate::rounds::{window, Facts, Invited, Said, Step, Window, World};
+use crate::pages::First;
+use crate::replay::Game;
+use crate::rounds::{fits, queue, Seating};
+use crate::seats::{LOBBY, MOST_ON_SEAT};
 use crate::seed::{drop_of, top, Bytes};
 use popperpad_core::{object, Json};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Move {
@@ -30,158 +32,259 @@ impl Move {
     }
 }
 
-/// What a host knows and wants beyond the game's own lines.
-pub struct Desk<'a> {
-    pub now: u64,
-    /// The number of the last line in the host's own feed.
-    pub own_seq: u64,
-    pub invited: &'a Invited,
-    pub settlements: &'a Settlements,
-    /// Seconds to wait for a witness who has written nothing since a deadline.
-    pub patience: u64,
-}
+// --- stamps --------------------------------------------------------------------------------------------------------
 
-/// At most one page. Publish it, then ask again.
+/// The most lines one stamp names: 74 bytes each, so they fill a line.
+const MOST_SEEN: usize = 200;
+/// Requests or sealed answers of one player in one round that a stamper confirms. That is enough to change one's mind
+/// all evening, and too few to fill anybody's feed.
+pub const MOST_TRIES: usize = 8;
+/// Newcomers' lines that a stamper confirms in one round: four times as many people as get in.
+const MOST_NEW_LINES: usize = 1_024;
+
+/// Confirm what just arrived for a round that is still open.
+///
+/// A stamp on an answer says that the stamper has the line and the answer itself. So whoever sees it knows where both
+/// can be had. Late lines get no stamp, and neither do lines that no page could ever name.
 #[must_use]
-pub fn host_move(facts: &Facts, game: &Game, desk: &Desk<'_>, world: &dyn World) -> Option<Move> {
-    let terms = &facts.terms;
-    if game.halted || !game.needs.is_empty() {
-        return None;
-    }
-    let mut upto: Upto = facts.everything();
-    upto.insert(terms.host, desk.own_seq);
-    if let Some(round) = game.rounds.iter().find(|round| round.settle.is_none()) {
-        let due = window(terms, round.n).due;
-        if desk.now >= due && all_in(facts, due, desk.now, desk.patience, &game.history.struck) {
-            let settle = next_settle(facts, game, round, &upto, world)?;
-            if !settle.missing().is_empty() && desk.now < due + desk.patience {
-                // An answer is announced, but its bytes are still on the way.
-                return None;
-            }
-            return publish("settle", terms.id, round.n, &settle.json());
-        }
-        if !terms.dealt() {
-            return None;
-        }
-    }
-    let n = game.rounds.len() as u64;
-    if n >= terms.clock.rounds {
-        return None;
-    }
-    let close = window(terms, n).close;
-    let patience = desk.patience.min(terms.clock.ask);
-    if desk.now < close || !all_in(facts, close, desk.now, patience, &game.history.struck) {
-        return None;
-    }
-    let first = next_first(facts, game, &upto, desk.invited, desk.settlements, world)?;
-    publish(
-        if terms.dealt() { "deal" } else { "lock" },
-        terms.id,
-        n,
-        &first.json(),
-    )
-}
-
-/// Every witness has written something since the deadline, or has been silent for too long.
-fn all_in(facts: &Facts, deadline: u64, now: u64, patience: u64, struck: &BTreeSet<Key>) -> bool {
-    let heard = |who: &Key| {
-        struck.contains(who) || facts.heads.get(who).is_some_and(|(_, at)| *at >= deadline)
-    };
-    now >= deadline + patience || facts.terms.witnesses.iter().all(heard)
-}
-
-fn publish(kind: &'static str, game: Ref, n: u64, value: &Json) -> Option<Move> {
-    let (name, raw) = page::write(value).ok()?;
-    Some(Move {
-        kind,
-        body: object! {"game" => game, "round" => n, "page" => name},
-        page: Some(raw),
-    })
-}
-
-/// The most lines one stamp names: well under the size of a line.
-const MOST_SEEN: usize = 100;
-
-/// Stamp what just arrived for a round that is still open. Late lines get no stamp from an honest stamper.
-#[must_use]
-pub fn stamps(facts: &Facts, me: Key, now: u64) -> Vec<Move> {
-    if !facts.terms.stampers().contains(&me) {
+pub fn stamps(facts: &Facts, game: &Game, me: Key, now: u64, world: &dyn World) -> Vec<Move> {
+    if !facts.terms.stampers().contains(&me) || game.halted {
         return Vec::new();
     }
-    let mut fresh: Vec<Ref> = Vec::new();
-    let mut take = |n: u64, line: Ref, until: fn(Window) -> u64| {
-        let known = facts
-            .stamps
-            .get(&line)
-            .is_some_and(|seen| seen.iter().any(|mark| mark.by == me));
-        if !known && now < until(window(&facts.terms, n)) {
-            fresh.push(line);
-        }
-    };
-    fn all<K, T>(table: &crate::rounds::Table<K, T>) -> impl Iterator<Item = (u64, Ref)> + '_ {
-        let line = |said: &Said<T>| said.mark.id;
-        table
-            .iter()
-            .flat_map(move |(n, rows)| rows.values().map(move |said| (*n, line(said))))
-    }
-    all(&facts.asks).for_each(|(n, line)| take(n, line, |span| span.close));
-    all(&facts.seals).for_each(|(n, line)| take(n, line, |span| span.close));
-    all(&facts.drops).for_each(|(n, line)| take(n, line, |span| span.drop));
-    all(&facts.results).for_each(|(n, line)| take(n, line, |span| span.due));
-    all(&facts.opened).for_each(|(n, line)| take(n, line, |span| span.due));
-    for ((step, n), said) in &facts.host {
-        if *step == Step::Lock {
-            take(*n, said.mark.id, |span| span.drop);
-        }
-    }
+    let mut fresh = answers(facts, game, now, world);
+    fresh.extend(draws(facts, game, me, now));
+    fresh.retain(|line| !stamped_by(facts, line, me));
+    fresh.extend(entries(facts, game, me, now));
     fresh.sort_unstable();
-    fresh
-        .chunks(MOST_SEEN)
-        .map(|seen| Move::plain("stamp", object! {"seen" => seen.to_vec()}))
+    let stamp = |seen: &[Ref]| object! {"game" => facts.terms.id, "seen" => seen.to_vec()};
+    let chunks = fresh.chunks(MOST_SEEN);
+    chunks
+        .map(|seen| Move::plain("stamp", stamp(seen)))
         .collect()
 }
 
-/// Pledge the end of a chain before a drawn game opens.
+fn stamped_by(facts: &Facts, line: &Ref, me: Key) -> bool {
+    let stamps = facts.stamps.get(line);
+    stamps.is_some_and(|stamps| stamps.iter().any(|mark| mark.by == me))
+}
+
+/// Results for shards their author was dealt, and answers that open a seal of the lock. The first few of each place.
+fn answers(facts: &Facts, game: &Game, now: u64, world: &dyn World) -> Vec<Ref> {
+    let mut out = Vec::new();
+    for round in game.rounds.iter().filter(|round| round.settle.is_none()) {
+        let n = round.n;
+        if now >= window(&facts.terms, n).due {
+            continue;
+        }
+        match &round.first {
+            First::Deal(page) => {
+                let rows = facts.results.get(&n);
+                let places = page.dealt.iter();
+                for place in places.flat_map(|(who, own)| own.iter().map(|shard| (*who, *shard))) {
+                    let lines = rows.and_then(|rows| rows.get(&place));
+                    let lines = lines.into_iter().flatten().take(MOST_TRIES);
+                    let here = lines.filter(|said| world.blob(&said.what).is_some());
+                    out.extend(here.map(|said| said.mark.id));
+                }
+            }
+            First::Lock(page) => {
+                let rows = facts.opened.get(&n);
+                for place in &page.seals {
+                    let lines = rows.and_then(|rows| rows.get(place));
+                    let lines = lines.into_iter().flatten().take(MOST_TRIES);
+                    let here = lines.filter(|said| world.blob(&said.what.answer).is_some());
+                    out.extend(here.map(|said| said.mark.id));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The lock of the current round and the values that other witnesses dropped for it.
+fn draws(facts: &Facts, game: &Game, me: Key, now: u64) -> Vec<Ref> {
+    let mut out = Vec::new();
+    let current = game.rounds.last().filter(|round| round.settle.is_none());
+    let Some((round, First::Lock(page))) = current.map(|round| (round, &round.first)) else {
+        return out;
+    };
+    let span = window(&facts.terms, round.n);
+    if now < span.shown {
+        out.push(round.first_line);
+    }
+    let rows = facts.drops.get(&round.n).filter(|_| now < span.drop);
+    for (who, pledge) in page.pledges.iter().filter(|(who, _)| *who != me) {
+        let lines = rows.and_then(|rows| rows.get(who));
+        let Some((lines, pledge)) = lines.zip(facts.pledge(who, pledge)) else {
+            continue;
+        };
+        let right = |said: &&Said<Bytes>| fits(&game.history, pledge, round.n, &said.what);
+        out.extend(lines.iter().find(right).map(|said| said.mark.id));
+    }
+    out
+}
+
+/// Requests and sealed answers for the round that takes them now. Everybody with a seat is heard. A crowd of new keys
+/// can fill no more than its own share.
+fn entries(facts: &Facts, game: &Game, me: Key, now: u64) -> Vec<Ref> {
+    let terms = &facts.terms;
+    let started = round_at(terms, now);
+    if terms.dealt() {
+        let n = started.map_or(0, |n| n + 1);
+        let open = n < terms.clock.rounds && now >= window(terms, n).asks_from;
+        let rows = facts
+            .asks
+            .get(&n)
+            .filter(|_| open && now < window(terms, n).close);
+        return rows.map_or_else(Vec::new, |rows| worth_it(facts, game, n, rows, me));
+    }
+    let open = started.filter(|n| now < window(terms, *n).close);
+    let Some(n) = open.filter(|_| game.history.carried.is_empty()) else {
+        return Vec::new();
+    };
+    let rows = facts.seals.get(&n);
+    rows.map_or_else(Vec::new, |rows| worth_it(facts, game, n, rows, me))
+}
+
+fn worth_it<T>(
+    facts: &Facts,
+    game: &Game,
+    n: u64,
+    rows: &BTreeMap<Key, Vec<Said<T>>>,
+    me: Key,
+) -> Vec<Ref> {
+    let seats = known_seats(facts, game, rows.keys());
+    let mine = |who: &Key| -> usize {
+        let lines = rows[who].iter();
+        lines
+            .filter(|said| stamped_by(facts, &said.mark.id, me))
+            .count()
+    };
+    let mut out = Vec::new();
+    let mut take = |who: &Key, most: usize| -> usize {
+        let left = MOST_TRIES.saturating_sub(mine(who)).min(most);
+        let fresh = rows[who].iter().map(|said| said.mark.id);
+        let before = out.len();
+        out.extend(fresh.filter(|line| !stamped_by(facts, line, me)).take(left));
+        out.len() - before
+    };
+    // Whoever was confirmed before keeps their place on a seat, so one seat never gets more than its share.
+    let mut on_seat: BTreeMap<&str, usize> = BTreeMap::new();
+    let seated: BTreeMap<Key, String> = seats
+        .iter()
+        .filter(|(_, seat)| *seat != LOBBY)
+        .map(|(who, seat)| (*who, seat.clone()))
+        .collect();
+    for (who, seat) in seated.iter().filter(|(who, _)| mine(who) > 0) {
+        *on_seat.entry(seat).or_insert(0) += 1;
+        take(who, MOST_TRIES);
+    }
+    for who in queue(&facts.terms, n, &game.history, &seated) {
+        let keys = on_seat.entry(&seated[&who]).or_insert(0);
+        if mine(&who) == 0 && *keys < MOST_ON_SEAT {
+            *keys += 1;
+            take(&who, MOST_TRIES);
+        }
+    }
+    let newcomers = || seats.iter().filter(|(_, seat)| *seat == LOBBY);
+    let used: usize = newcomers().map(|(who, _)| mine(who)).sum();
+    let mut left = MOST_NEW_LINES.saturating_sub(used);
+    for (who, _) in newcomers() {
+        left -= take(who, left);
+    }
+    out
+}
+
+/// Who has a seat as far as a stamper can tell: by work here, by work elsewhere that a page of this game counted, or
+/// as a guest of somebody like that.
+fn known_seats<'a>(
+    facts: &Facts,
+    game: &Game,
+    people: impl Iterator<Item = &'a Key>,
+) -> BTreeMap<Key, String> {
+    let mut own = Seating::new(
+        &facts.terms,
+        &game.history,
+        BTreeMap::new(),
+        &BTreeMap::new(),
+    )
+    .own;
+    own.extend(&game.history.vouched);
+    let host = |who: &Key| -> Option<Key> {
+        let first = (*who, Key([0; 32]));
+        let known = facts.vouches.range(first..).take_while(|(by, _)| by == who);
+        let mut friends = known.map(|(_, friend)| *friend);
+        friends.find(|friend| own.contains(friend) && facts.invited(*who, *friend))
+    };
+    let seat = |who: &Key| {
+        let holder = if own.contains(who) {
+            Some(*who)
+        } else {
+            host(who)
+        };
+        (
+            *who,
+            holder.map_or_else(|| LOBBY.to_owned(), |key| key.to_string()),
+        )
+    };
+    people.map(seat).collect()
+}
+
+/// A witness writes something after each deadline that a host is waiting for, so that everybody knows nothing from
+/// before it is still to come.
+#[must_use]
+pub fn check_in(facts: &Facts, game: &Game, me: Key, now: u64) -> Option<Move> {
+    let terms = &facts.terms;
+    if !terms.witnesses.contains(&me) || game.halted {
+        return None;
+    }
+    let mine = facts.heads.get(&me).map_or(0, |mark| mark.at);
+    let open = game.rounds.iter().filter(|round| round.settle.is_none());
+    let due = open.map(|round| window(terms, round.n).due);
+    let next = game.rounds.len() as u64;
+    let close = (next < terms.clock.rounds).then(|| window(terms, next).close);
+    let passed = due.chain(close).filter(|at| *at <= now).max()?;
+    let nothing = object! {"game" => terms.id, "seen" => Vec::<Ref>::new()};
+    (mine < passed).then(|| Move::plain("stamp", nothing))
+}
+
+// --- draws ---------------------------------------------------------------------------------------------------------
+
+/// A witness pledges the end of a chain before a drawn game opens.
 #[must_use]
 pub fn pledge(facts: &Facts, me: Key, secret: &Bytes, now: u64) -> Option<Move> {
     let terms = &facts.terms;
-    let mine = terms.drawn() && terms.stampers().contains(&me) && !facts.pledges.contains_key(&me);
+    let mine = terms.drawn() && terms.witnesses.contains(&me) && !facts.pledges.contains_key(&me);
     (mine && now < terms.clock.opens).then(|| {
         let end = hex::encode(top(secret, terms.clock.rounds));
         Move::plain("pledge", object! {"game" => terms.id, "top" => end})
     })
 }
 
-/// Reveal the next draw once the round is locked, and never before.
+/// Show the next value once the round is locked, and never before.
+///
+/// A lock that most witnesses can no longer have seen in time is not worth a value. But one that is still unclear is:
+/// a dishonest witness could show an old stamp later, and then this witness would seem to have kept its value back.
 #[must_use]
-pub fn drops(facts: &Facts, me: Key, secret: &Bytes, now: u64) -> Vec<Move> {
+pub fn drops(facts: &Facts, game: &Game, me: Key, secret: &Bytes, now: u64) -> Option<Move> {
     let (terms, rounds) = (&facts.terms, facts.terms.clock.rounds);
-    if facts
-        .pledges
-        .get(&me)
-        .is_none_or(|said| said.what != top(secret, rounds))
-    {
-        return Vec::new();
-    }
-    let locked = facts
-        .host
-        .keys()
-        .filter(|(step, _)| *step == Step::Lock)
-        .map(|(_, n)| *n);
-    locked
-        .filter(|n| now < window(terms, *n).drop)
-        .filter(|n| {
-            facts
-                .drops
-                .get(n)
-                .is_none_or(|rows| !rows.contains_key(&me))
-        })
-        .map(|n| {
-            let value = hex::encode(drop_of(secret, rounds, n));
-            Move::plain(
-                "drop",
-                object! {"game" => terms.id, "round" => n, "value" => value},
-            )
-        })
-        .collect()
+    let current = game.rounds.last().filter(|round| round.settle.is_none())?;
+    let First::Lock(page) = &current.first else {
+        return None;
+    };
+    let (n, span) = (current.n, window(terms, current.n));
+    let (_, pledge) = page.pledges.iter().find(|(who, _)| *who == me)?;
+    let shown = facts.shown(&current.first_line, span.shown, &facts.everything());
+    let said = facts
+        .drops
+        .get(&n)
+        .is_some_and(|rows| rows.contains_key(&me));
+    let mine = facts.pledge(&me, pledge)?.what == top(secret, rounds);
+    (mine && !said && now < span.drop && shown != Shown::Late).then(|| {
+        let value = hex::encode(drop_of(secret, rounds, n));
+        Move::plain(
+            "drop",
+            object! {"game" => terms.id, "round" => n, "value" => value},
+        )
+    })
 }
