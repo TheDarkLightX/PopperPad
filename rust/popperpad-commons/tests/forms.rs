@@ -345,9 +345,7 @@ fn a_line_with_any_byte_changed_is_refused() {
 
 fn announce(world: &mut World, body: Json) -> Option<popperpad_commons::Result<Terms>> {
     encode(&body).ok()?;
-    if body.as_object().is_none() {
-        return None;
-    }
+    body.as_object()?;
     world.say("host", "game", body);
     let line = world.person("host").feed.pop().unwrap();
     Some(terms::read(&line))

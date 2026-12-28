@@ -10,7 +10,7 @@ use popperpad_play::say::{Desk, Refuse};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub const STATES: [&str; 19] = [
+pub const STATES: [&str; 20] = [
     "off",
     "working",
     "waiting",
@@ -30,6 +30,7 @@ pub const STATES: [&str; 19] = [
     "bare",
     "pond",
     "unsure",
+    "copied",
 ];
 /// Fields that only this desk adds. In the state "bare" the page has to work without them.
 const EXTRA: [&str; 23] = [
@@ -226,7 +227,11 @@ impl Scene {
             turned_on: None,
             name: ME.name.to_owned(),
             backed_up: !state.starts_with("first") && state != "backup",
-            joined: vec!["fractions".to_owned(), "tests".to_owned()],
+            joined: if state.starts_with("first") {
+                Vec::new()
+            } else {
+                vec!["fractions".to_owned(), "tests".to_owned()]
+            },
             timed: vec!["tests".to_owned()],
             puzzle: 0,
             looked: Vec::new(),

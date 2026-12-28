@@ -200,6 +200,13 @@ function list(games) {
       "The lake is quiet",
       "No problems have reached this computer yet. You can work by hand, or post one yourself.",
       link("Post a problem", "problems/new", { kind: "btn main" }),
+      h(
+        "p",
+        { class: "muted" },
+        "To see how a busy lake looks, close PopperPad and start it with ",
+        h("code", {}, "popperpad play --demo"),
+        ". Then programs on your own computer play all the parts.",
+      ),
     );
   const form = (app.forms.problems ??= { kind: "all" }),
     order = { closing: 0, open: 1, soon: 2, stopped: 4, done: 3 };

@@ -14,10 +14,16 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Virtual seconds in one real second.
-const SPEED: u32 = 30;
-/// Real time after which a test gives up. The machine may be busy with other tests.
-const PATIENCE: Duration = Duration::from_secs(90);
+/// Real time after which a test gives up, on a very busy machine.
+const PATIENCE: Duration = Duration::from_secs(400);
+
+/// Virtual seconds in one real second: 30, so that a round takes eight, or fewer where many programs share a processor.
+fn speed() -> u32 {
+    let load = std::fs::read_to_string("/proc/loadavg").ok();
+    let load = load.and_then(|text| text.split(' ').next()?.parse::<f64>().ok()).unwrap_or(0.0);
+    let cores = std::thread::available_parallelism().map_or(1.0, |cores| cores.get() as f64);
+    (30.0 / (load / cores).clamp(1.0, 5.0)) as u32
+}
 const ROUNDS: usize = 4;
 
 struct Pond {
@@ -30,7 +36,7 @@ struct Pond {
 impl Pond {
     fn open(names: &[&'static str]) -> Self {
         let folder = tempfile::tempdir().expect("a folder");
-        let pace = Pace::fast(SPEED, 0);
+        let pace = Pace::fast(speed(), 0);
         let listen = "127.0.0.1:0".parse().expect("an address");
         let relay = Node::start(&folder.path().join("relay"), pace.clone(), Some(listen)).expect("a relay");
         let mut pond = Self { folder, relay, nodes: BTreeMap::new(), pace };
@@ -209,12 +215,15 @@ fn a_flood_gains_nothing() {
     // The flood asks as soon as the next round takes requests, as an attacker would.
     let terms = pond.engine("host").game(&game).expect("a game").terms.clone();
     let next = round_at(&terms, pond.engine("host").now()).expect("an open round") + 1;
-    pond.until("host", "the next round", |engine| engine.now() >= window(&terms, next).asks_from);
-    let flood = flood(&pond, &game, next, 200);
+    let mut flood = Flood::of(200);
+    for round in next..ROUNDS as u64 {
+        pond.until("host", "the next round", |engine| engine.now() >= window(&terms, round).asks_from);
+        flood.ask(&pond, &game, round);
+    }
     pond.until("ana", "the last round", |engine| settled(engine, &game) == ROUNDS);
     let view = pond.view("ana", &game);
     assert!(view.game.faults.iter().all(|fault| !fault.what.stops()), "{:?}", view.game.faults);
-    for key in flood {
+    for key in flood.0.iter().map(|(me, _)| me.id) {
         assert_eq!(view.game.owed.get(&key), None, "a wrong answer earns nothing");
     }
     let deals = view.game.rounds.iter().filter_map(|round| match &round.first {
@@ -222,38 +231,52 @@ fn a_flood_gains_nothing() {
         First::Lock(_) => None,
     });
     let crowded: Vec<_> = deals.filter(|deal| deal.asks.len() > 100).collect();
-    assert!(!crowded.is_empty(), "the flood reached the host");
+    let host = pond.view("host", &game);
+    let seen: Vec<_> = host.game.rounds.iter().map(|round| {
+        let First::Deal(deal) = &round.first else { return (0, 0, 0) };
+        let asks = host.facts.asks.get(&round.n);
+        let stamped = asks.map_or(0, |rows| rows.values().flatten().filter(|said| host.facts.stamps.contains_key(&said.mark.id)).count());
+        (deal.asks.len(), asks.map_or(0, BTreeMap::len), stamped)
+    }).collect();
+    assert!(!crowded.is_empty(), "the flood did not reach the host: (named, asked, stamped) = {seen:?}, from round {next}");
     for deal in crowded {
         let hers = deal.dealt.iter().find(|(key, _)| *key == pond.key("ana"));
         assert!(hers.is_some_and(|(_, shards)| !shards.is_empty()), "ana keeps her turn");
     }
 }
 
-/// The keys of the flood.
-fn flood(pond: &Pond, game: &Ref, round: u64, count: u64) -> Vec<Key> {
-    use popperpad_commons::entry::{write, Draft};
-    use popperpad_net::Me;
-    let rubbish = Ref::of(b"[1,2,3]\n");
-    let (mut keys, mut raws) = (Vec::new(), Vec::new());
-    let now = pond.engine("host").now();
-    for n in 0..count {
-        let mut secret = [7; 16];
-        secret[..8].copy_from_slice(&n.to_be_bytes());
-        let me = Me::of(secret);
-        keys.push(me.id);
-        let ask = object! {"game" => *game, "round" => round, "units" => 1_000_u64};
-        let result = object! {"game" => *game, "round" => round, "shard" => n % 60, "answer" => rubbish};
-        let mut prev = None;
-        for (seq, (kind, body)) in [("ask", ask), ("result", result)].into_iter().enumerate() {
-            let draft = Draft { feed: me.id, seq: seq as u64, prev, at: now, kind, body };
-            let line = write(draft, |message| me.sign(message)).expect("a line");
-            prev = Some(line.id);
-            raws.push(line.raw);
-        }
+/// Made-up keys, each with the number and the name of its last line.
+struct Flood(Vec<(popperpad_net::Me, Option<(u64, Ref)>)>);
+
+impl Flood {
+    fn of(count: u64) -> Self {
+        let key = |n: u64| {
+            let mut secret = [7; 16];
+            secret[..8].copy_from_slice(&n.to_be_bytes());
+            popperpad_net::Me::of(secret)
+        };
+        Self((0..count).map(|n| (key(n), None)).collect())
     }
-    let taken = pond.relay.engine.store.take(raws.iter().map(Vec::as_slice), now).expect("a store");
-    assert_eq!(taken.added.len(), raws.len(), "made-up keys are allowed to speak");
-    keys
+
+    /// Everybody asks for everything and hands in rubbish.
+    fn ask(&mut self, pond: &Pond, game: &Ref, round: u64) {
+        use popperpad_commons::entry::{write, Draft};
+        let (rubbish, now) = (Ref::of(b"[1,2,3]\n"), pond.engine("host").now());
+        let mut raws = Vec::new();
+        for (n, (me, last)) in self.0.iter_mut().enumerate() {
+            let ask = object! {"game" => *game, "round" => round, "units" => 1_000_u64};
+            let result = object! {"game" => *game, "round" => round, "shard" => n as u64 % 60, "answer" => rubbish};
+            for (kind, body) in [("ask", ask), ("result", result)] {
+                let (seq, prev) = last.map_or((0, None), |(seq, id)| (seq + 1, Some(id)));
+                let draft = Draft { feed: me.id, seq, prev, at: now, kind, body };
+                let line = write(draft, |message| me.sign(message)).expect("a line");
+                *last = Some((seq, line.id));
+                raws.push(line.raw);
+            }
+        }
+        let taken = pond.relay.engine.store.take(raws.iter().map(Vec::as_slice), now).expect("a store");
+        assert_eq!(taken.added.len(), raws.len(), "made-up keys are allowed to speak");
+    }
 }
 
 /// Two friends: one asks, the other's computer does the work, a promise changes hands and is worked off.
@@ -284,7 +307,7 @@ fn two_friends_swap_work() {
 /// Two people who know nothing but the page: one opens a meeting place and sends a link, the other pastes it.
 fn two_people_meet_from_the_page() {
     let folder = tempfile::tempdir().expect("a folder");
-    let start = |name: &str| Node::start(&folder.path().join(name), Pace::fast(SPEED, 0), None).expect("a node");
+    let start = |name: &str| Node::start(&folder.path().join(name), Pace::fast(speed(), 0), None).expect("a node");
     let (ana, ben) = (start("ana"), start("ben"));
     let (hers, his) = (LocalDesk::new(ana.engine.clone(), false), LocalDesk::new(ben.engine.clone(), false));
     let post = |desk: &LocalDesk, path: &str, body: Json| desk.post(path, &body).map_err(|refuse| refuse.say);

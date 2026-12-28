@@ -4,6 +4,7 @@ import { act, app, get, post, refresh, repaint, say } from "./app.js";
 import { icon, swan, who } from "./art.js";
 import { keepTime } from "./watch.js";
 import { answerFrom, formOf } from "./answers.js";
+import { language } from "./language.js";
 import { button, link, quiet, ready, section, view, wave } from "./ui.js";
 import { lakeMap } from "./lakemap.js";
 import { recordLine, roundClock, single } from "./charts.js";
@@ -15,8 +16,24 @@ const path = (ref) => `/api/games/${encodeURIComponent(ref)}`;
 const form = (ref) =>
   (app.forms["game " + ref] ??= { shards: 4, text: "", side: "counter", checks: 5, winners: 1, all: false });
 
+let again = null;
+/** A problem that was just posted, or that a friend just spoke of, may take a moment to get here. */
+function onItsWay(ref) {
+  const { value, trouble } = get(path(ref));
+  if (value || trouble?.code !== "unknown") return null;
+  again ??= setTimeout(() => {
+    again = null;
+    void refresh(path(ref));
+  }, 1500);
+  return h(
+    "div",
+    { class: "coming" },
+    h("p", {}, "This one hasn't reached this computer yet. We keep looking, so you can leave this page open."),
+  );
+}
+
 export function game(ref, part) {
-  const page = ready(path(ref), (it) => whole(it, part));
+  const page = onItsWay(ref) ?? ready(path(ref), (it) => whole(it, part));
   return Array.isArray(page)
     ? page
     : [view({ title: "Problem", lead: null }), h("div", { class: "wide" }, h("p", {}, back()), page)];
@@ -207,7 +224,7 @@ function sides(map, it) {
           "p",
           {},
           map.tries
-            ? `${many(map.tries, "person", "people")} looked for a case that breaks it${map.counter ? "." : " and found none. However many white swans you count, one black swan settles it."}`
+            ? `${many(map.tries, "person", "people")} looked for a case that breaks it.${map.counter ? "" : " No answer that settles it has been opened yet. However many white swans you count, one black swan settles it."}`
             : "Nobody has looked yet. You could be the first.",
         ),
         map.proof && [h("p", {}, "Proof from ", who(map.proof.by), ": ", map.proof.text), picture(map.proof.picture)],
@@ -513,6 +530,7 @@ const result = (f) =>
 
 function editor(it) {
   const f = form(it.ref);
+  const words = language("field");
   const starter = (it.map?.starter ?? "").replace(/^\s*\n/, "");
   f.text ||= starter;
   const lines = Math.max(8, f.text.split("\n").length);
@@ -567,8 +585,10 @@ function editor(it) {
     h(
       "p",
       { class: "hint", id: "program-hint" },
-      "The language looks like Python. It can count and compare. It has no files, no clock and no internet.",
+      "The language looks like Python. It can count and compare. It has no files, no clock and no internet. ",
+      words.button,
     ),
+    words.body,
     h(
       "div",
       { class: "row" },
@@ -593,7 +613,7 @@ function editor(it) {
     ),
     result(f),
     waiting(it),
-    quiet(["A practice run uses parcels made up here, not the ones that count. ", sending(it)]),
+    quiet(["A practice run uses cases made up here, not the ones that count. ", sending(it)]),
   );
 }
 

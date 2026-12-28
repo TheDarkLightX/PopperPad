@@ -73,6 +73,37 @@ pub enum Commons {
         #[arg(long, default_value_t = 4)]
         patches: u64,
     },
+    /// Hand in an answer (a file with JSON) or a program for a level field. It is checked here first. Keep `play` or
+    /// `run` going until the answers open
+    Enter {
+        #[command(flatten)]
+        view: View1,
+        game: String,
+        file: PathBuf,
+        /// Only check it, and send nothing
+        #[arg(long)]
+        check: bool,
+    },
+    /// Keep time for a problem whose host named this computer as a witness
+    Watch {
+        #[command(flatten)]
+        view: View1,
+        game: String,
+        /// Stop doing so
+        #[arg(long)]
+        stop: bool,
+    },
+    /// Help without the page, for a computer without a screen: works on the problems you joined until you stop it
+    Run {
+        #[command(flatten)]
+        home: Home,
+        /// Cores to use. The saved number if left out, one on a new computer
+        #[arg(long)]
+        cores: Option<u64>,
+        /// Also run on a computer that doesn't tell its temperature: one core, a quarter of the time
+        #[arg(long)]
+        gently: bool,
+    },
     /// Work a problem out again from the public record: who is owed what, and who broke a rule
     Check {
         #[command(flatten)]
@@ -199,6 +230,35 @@ pub fn commons(command: &Commons, out: Out<'_>) -> Result<()> {
             engine.join(&id, *patches)?;
             Ok(object! {"joined" => id, "patches" => *patches})
         }),
+        Commons::Enter { view, game, file, check } => view.act(out, |engine| {
+            let raw = std::fs::read(file).map_err(|error| io(&error))?;
+            // A program is text that no reader of JSON would take.
+            let body = match popperpad_core::json::loads_utf8(&raw) {
+                Ok(answer) => object! {"answer" => answer},
+                Err(_) => object! {"source" => String::from_utf8_lossy(&raw).into_owned()},
+            };
+            let what = if *check { "try" } else { "enter" };
+            engine.follow(&Ref::parse(game)?)?;
+            engine.tick()?;
+            let desk = LocalDesk::new(engine.clone(), false);
+            let said = desk.post(&format!("/api/games/{game}/{what}"), &body).map_err(plain)?;
+            engine.tick()?;
+            Ok(said)
+        }),
+        Commons::Watch { view, game, stop } => view.act(out, |engine| {
+            let id = Ref::parse(game)?;
+            engine.watch(&id, !stop)?;
+            Ok(object! {"game" => id, "keeps_time" => !stop})
+        }),
+        Commons::Run { home, cores, gently } => {
+            let node = Node::start(&home.path()?, Pace::real(), None)?;
+            node.engine.crew.change(&node.engine.store, |rules| {
+                (rules.on, rules.keep_going) = (true, true);
+                rules.unwatched |= *gently;
+                rules.cores = cores.unwrap_or(rules.cores).clamp(1, popperpad_helper::sensors::cores());
+            })?;
+            help_out(&node.engine, out)
+        }
         Commons::Check { view, game } => view.show(out, |engine| {
             let view = read(engine, &Ref::parse(game)?)?;
             Ok(verdict(engine, &view))
@@ -255,6 +315,39 @@ pub fn commons(command: &Commons, out: Out<'_>) -> Result<()> {
             engine.tick()?;
             Ok(object! {"lines" => taken.lines, "files" => taken.blobs, "refused" => taken.refused})
         }),
+    }
+}
+
+/// Say what the helper does whenever that changes, for as long as the terminal is open.
+fn help_out(engine: &Engine, out: Out<'_>) -> Result<()> {
+    let look = engine.crew.look();
+    for sentence in &look.protections {
+        line(out, sentence)?;
+    }
+    if let Some(missing) = look.cannot {
+        let hint = if missing.unwatched_helps() { " Add --gently to help anyway." } else { "" };
+        line(out, &format!("{}{hint}", missing.say()))?;
+    }
+    if !engine.followed().iter().any(|known| engine.joined(&known.terms.id)) {
+        line(out, "You have not joined a problem yet. See `popperpad commons games` and `popperpad commons join`.")?;
+    }
+    line(out, "Press Ctrl+C to stop.")?;
+    let (mut seen, mut last) = (0, String::new());
+    loop {
+        let look = engine.crew.look();
+        let jobs: Vec<&str> = look.jobs.iter().map(|job| job.title.as_str()).collect();
+        let mut now = look.state.name().to_owned();
+        for part in look.state.why.as_deref().into_iter().chain(jobs) {
+            now = format!("{now}. {part}");
+        }
+        let news = engine.events.latest(1).first().map(|event| event.text.clone()).unwrap_or_default();
+        let now = format!("{now}\n{news}");
+        if now != last {
+            line(out, now.trim_end())?;
+            last = now;
+        }
+        seen = engine.wait(seen, Duration::from_secs(5));
+        std::thread::sleep(Duration::from_secs(1));
     }
 }
 

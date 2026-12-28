@@ -150,7 +150,7 @@ python -m popperpad.shells.data_adapter_jsonl
 
 Codex skills (optional):
 
-- Skill folders live under `skills/` (`popperpad-core`, `popperpad-formal-tools`).
+- Skill folders live under `skills/` (`popperpad-core`, `popperpad-commons`, `popperpad-formal-tools`).
 - Install by copying/symlinking into `$CODEX_HOME/skills/` (or your agent framework’s skills directory).
 
 Create a pad:

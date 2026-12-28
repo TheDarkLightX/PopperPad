@@ -1679,6 +1679,8 @@ legend {
   max-width: 190px;
 }
 .best {
+  /* A long line in a program scrolls in its own box. Without this the page would grow with it. */
+  grid-template-columns: minmax(0, 1fr);
   background: var(--page);
   border-radius: 22px 17px 24px 15px;
   padding: 20px 26px 24px;
@@ -2940,6 +2942,9 @@ legend {
 }
 .result + .told {
   margin-top: 12px;
+}
+.ready-made > p {
+  margin: 18px 0 30px;
 }
 @media print {
   .top,

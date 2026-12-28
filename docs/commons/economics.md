@@ -3,7 +3,8 @@
 PopperPad's commons lets people give each other computer time, check each other's results and play games that solve
 open problems. This page says who can earn what, why the rules are what they are, and what they do not achieve.
 
-The rules live in `rust/popperpad-commons`. The proofs are in `formal/commons`, the game models in
+The rules live in `rust/popperpad-commons`. The proofs are in
+[`formal/commons`](../../formal/commons/README.md), the game models in
 [fairness-models.md](fairness-models.md).
 
 ## There is no coin

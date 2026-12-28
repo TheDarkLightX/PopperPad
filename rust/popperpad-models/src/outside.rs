@@ -80,9 +80,9 @@ fn everywhere(count: usize, work: impl Fn(usize) -> Checked + Sync) -> Checked {
         let all: Vec<_> = (0..wide.map_or(1, usize::from))
             .map(|_| scope.spawn(turn))
             .collect();
-        let ends = all.into_iter().map(|one| one.join());
-        ends.map(|end| end.unwrap_or_else(|_| Err("a worker stopped".to_owned())))
-            .collect()
+        let stopped = |_| Err("a worker stopped".to_owned());
+        all.into_iter()
+            .try_for_each(|one| one.join().unwrap_or_else(stopped))
     })
 }
 

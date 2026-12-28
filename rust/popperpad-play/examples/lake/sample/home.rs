@@ -1,7 +1,8 @@
 //! Home, and the person's own record.
 
 use super::{
-    done, millis, nothing_here, now, refuse, text, with, Refuse, Scene, DAY, FLOCK, HERON, HOUR, ME,
+    done, millis, nothing_here, now, refuse, text, with, Refuse, Scene, CURLEW, DAY, FLOCK, HERON,
+    HOUR, ME,
 };
 use popperpad_core::{object, Json};
 
@@ -117,6 +118,15 @@ impl Scene {
             }
         };
         let job = match text(&helper, "state") {
+            // Nobody can say how long this takes.
+            "working" if self.state == "find" => with(
+                job(
+                    412,
+                    "Looking for a shorter list of tests than the best one so far",
+                    None,
+                ),
+                object! {"game" => "tests", "title" => "Fewer tests, same safety", "asked_by" => CURLEW, "total" => 0},
+            ),
             "working" => {
                 let done = match self.state {
                     "working" => 40 + (now - self.since) % 60,
@@ -139,9 +149,12 @@ impl Scene {
             31
         };
         let quiet = if self.state == "offline" { 5_400 } else { 20 };
-        let unsure = (self.state == "unsure").then_some(
-            "This record was brought back here. PopperPad writes nothing in your name until it knows what you wrote before.",
-        );
+        let (unsure, waits) = match self.state {
+            "unsure" => (Some("This record was brought back here. PopperPad writes nothing in your name until it knows \
+                 what you wrote before."), true),
+            "copied" => (Some("Another computer writes with a copy of these files. Only one of the two can go on."), false),
+            _ => (None, false),
+        };
         let faces = if online == 0 {
             Vec::new()
         } else {
@@ -151,7 +164,7 @@ impl Scene {
         object! {
             "now" => now, "me" => self.me(), "helper" => helper, "job" => job, "next" => self.next(),
             "since" => self.since(now), "effort" => object! {"seconds" => seconds, "wh" => energy},
-            "practice" => self.state == "pond", "unsure" => unsure, "unsure_waits" => unsure.is_some(), "net" => object! {
+            "practice" => self.state == "pond", "unsure" => unsure, "unsure_waits" => waits, "net" => object! {
                 "people" => if alone { 0 } else { 214 }, "online" => online, "last_sync" => now - quiet,
                 "faces" => faces,
             },

@@ -6,6 +6,7 @@ use popperpad_commons::name::Key;
 use popperpad_commons::rounds::window;
 use popperpad_commons::terms::Play;
 use popperpad_commons::{object, Json};
+use popperpad_kernels::templates::{self, Pay};
 use popperpad_kernels::Use;
 
 /// The parts of a round that are not work: an hour is enough for computers that are on, and shorter rounds use as
@@ -42,7 +43,29 @@ pub fn families() -> Json {
             }]
         })
         .collect();
-    object! {"families" => rows}
+    object! {"families" => rows, "ready" => ready()}
+}
+
+/// Problems worth posting, to start from. The form cannot show the programs of a contest, so those are left out.
+fn ready() -> Vec<Json> {
+    let shown = templates::all().into_iter().filter(|template| template.family != own::NAME);
+    shown
+        .filter_map(|template| {
+            // Any witness will do: only the clock is read from this.
+            let body = template.body(0, &[Key([0; 32])]).ok()?;
+            let clock = body.get("clock")?;
+            let pay = match template.pay {
+                Pay::Dealt { count, rate, budget } => object! {"count" => count, "rate" => rate, "budget" => budget},
+                Pay::Sealed { pot, target } => object! {"pot" => pot, "start" => 0_u64, "target" => target},
+            };
+            let row = object! {
+                "title" => template.title, "about" => template.about, "play" => template.play.name(),
+                "family" => template.family, "params" => template.params.clone(),
+                "work" => clock.get("work")?.clone(), "rounds" => clock.get("rounds")?.clone(),
+            };
+            Some(super::with(row, pay))
+        })
+        .collect()
 }
 
 impl LocalDesk {

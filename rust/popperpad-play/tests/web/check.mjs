@@ -211,6 +211,7 @@ job("first minute: catch a mistake, say yes, see the first job", async (at) => {
   const said = await page.locator("main").innerText();
   for (const line of [
     "check small maths jobs",
+    "starting with Fractions all the way to ten million from Quiet Heron",
     "cannot open files",
     "whenever it runs on battery",
     "53 °C",
@@ -251,6 +252,9 @@ job("first minute: catch a mistake, say yes, see the first job", async (at) => {
       { on: true },
     ],
   );
+  const told = page.sent.map(([path]) => path);
+  assert.deepEqual(page.sent[told.indexOf("/api/games/fractions/join")]?.[1], { shards: 4 }, "it takes part in what was named");
+  assert.ok(told.indexOf("/api/games/fractions/join") > told.lastIndexOf("/api/helper"), "and only after the yes");
   assert.match(await page.locator(".first-done").innerText(), /13 is the smallest number that fits/);
   assert.doesNotMatch(await page.locator(".first-done").innerText(), /Practice/);
   await page.getByRole("button", { name: "What's next?" }).click();
@@ -733,6 +737,15 @@ job("swaps: ask, invite, accept, agree", async (at) => {
 });
 
 job("two computers need a place to meet before there is a link", async (at) => {
+  const near = await open(at, "alone", { hash: "swaps" });
+  await near.getByLabel(/We're in the same place/).check();
+  await near.getByRole("button", { name: "Open it and make a link" }).click();
+  await near.getByLabel("Your link").waitFor();
+  assert.deepEqual(
+    near.sent.map(([path]) => path).slice(-2),
+    ["/api/people/meet", "/api/people/invite"],
+  );
+  await close(near);
   const page = await open(at, "alone", { hash: "swaps" });
   assert.equal(await page.getByRole("button", { name: "Make a link" }).count(), 0);
   await page.getByLabel(/Somebody gave me an address/).check();
@@ -747,14 +760,67 @@ job("two computers need a place to meet before there is a link", async (at) => {
   await close(page, { allow: /400/ });
 });
 
-job("after a restore the page waits until the owner is sure", async (at) => {
-  const page = await open(at, "unsure", { hash: "home" });
-  await page.getByRole("heading", { name: "Waiting for your friends' copies" }).waitFor();
-  await sound(page, "unsure");
-  await page.getByRole("button", { name: "I have everything, go on" }).click();
-  await said(page, "PopperPad goes on from here.");
-  assert.deepEqual(page.sent.at(-1), ["/api/you/sure", {}]);
-  await until(() => page.getByRole("heading", { name: "Waiting for your friends' copies" }).count(), 0);
+job("a record that was brought back, or that two computers write, waits for its owner", async (at) => {
+  for (const [state, title, yes] of [
+    ["unsure", "Nothing is written in your name yet", "I have everything, go on"],
+    ["copied", "Two copies are writing as you", "This is the one I use"],
+  ]) {
+    const page = await open(at, state, { hash: "home" });
+    await page.getByRole("heading", { name: title }).waitFor();
+    await sound(page, state);
+    await page.getByRole("button", { name: yes }).click();
+    await said(page, "PopperPad goes on from here.");
+    assert.deepEqual(page.sent.at(-1), ["/api/you/sure", {}]);
+    await until(() => page.getByRole("heading", { name: title }).count(), 0);
+    await close(page);
+  }
+});
+
+job("requests: keep a file, and hear why an answer is wrong", async (at) => {
+  const page = await open(at, "working", { hash: "swaps" });
+  await page.getByRole("button", { name: "Yes, keep it" }).click();
+  await said(page, "Your computer is on it.");
+  assert.deepEqual(page.sent.at(-1), ["/api/swaps/answer", { order: "or6", auto: true }]);
+  const order = page.locator(".order").filter({ hasText: "Colour a map of 48 regions" });
+  await order.getByRole("button", { name: "Answer it" }).click();
+  await order.getByLabel("Or answer by hand").fill("0, 1, 2");
+  await order.getByRole("button", { name: "Send", exact: true }).click();
+  await order.getByRole("alert").getByText("3 colours for 48 regions").waitFor();
+  assert.equal(await order.getByLabel("Or answer by hand").inputValue(), "0, 1, 2");
+  await close(page, { allow: /400/ });
+});
+
+job("a file that can't be used keeps what was typed", async (at) => {
+  const page = await open(at, "working", { hash: "swaps" });
+  await page.getByRole("button", { name: "Ask somebody to keep a file" }).click();
+  await page.getByLabel("Where is the file on this computer?").fill("letters.zip");
+  await page.getByLabel("Days").fill("12");
+  await page.getByRole("button", { name: "Ask", exact: true }).click();
+  await said(page, "We can't use that file");
+  assert.equal(await page.getByLabel("Where is the file on this computer?").inputValue(), "letters.zip");
+  assert.equal(await page.getByLabel("Days").inputValue(), "12");
+  await page.getByLabel("Where is the file on this computer?").fill("/home/me/letters.zip");
+  await page.getByRole("button", { name: "Ask", exact: true }).click();
+  await until(() => page.getByLabel("Where is the file on this computer?").count(), 0);
+  await close(page, { allow: /400/ });
+});
+
+job("the meeting places fit on a small screen", async (at) => {
+  const page = await open(at, "working", { width: 320, hash: "swaps" });
+  await page.getByRole("button", { name: "Meeting places" }).click();
+  await said(page, "lake.example:4747");
+  await sound(page, "meeting places at 320");
+  await page.getByRole("button", { name: "Take lake.example:4747 off" }).click();
+  await said(page, "First, your computers need a place to meet.");
+  assert.deepEqual(page.sent.at(-1), ["/api/people/relay", { drop: "http://lake.example:4747" }]);
+  await close(page);
+});
+
+job("the best program is a start for the next one", async (at) => {
+  const page = await open(at, "working", { hash: "problems/vans" });
+  await said(page, "this round didn't count");
+  await page.getByRole("button", { name: "Start from this one" }).click();
+  assert.match(await page.getByRole("textbox", { name: "Your program" }).inputValue(), /The fullest van/);
   await close(page);
 });
 

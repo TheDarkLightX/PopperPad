@@ -42,6 +42,14 @@ popperpad play
 | **Close a circle** | Ana owes Ben, Ben owes Cleo, Cleo owes Ana: one click and nobody owes anything. |
 | **Post a problem** | Pick a ready-made one or set your own, name three people as witnesses, and anybody can work on it. |
 
+Everything also works without the page, on a computer without a screen or for a program that acts for you:
+
+```bash
+popperpad commons --help
+```
+
+`popperpad commons run` helps with the problems you joined until you stop it.
+
 ## Who pays, and with what
 
 Promises of computer time are the usual currency between people, and each has a name on it. A host can also name another

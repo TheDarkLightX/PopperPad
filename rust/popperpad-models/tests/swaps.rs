@@ -18,8 +18,11 @@ use swaps::{ask, keep_file, Ask, Kept, EVERY};
 const LONGEST: usize = 40;
 const PRICE: u64 = 5;
 
-/// Every path of a game with the states it goes through, the start first.
-fn stories<G: Game>(game: &G) -> Vec<Vec<(Option<G::Move>, G::State)>> {
+/// The states a game goes through, and the move that led to each. No move leads to the start.
+type Story<G> = Vec<(Option<<G as Game>::Move>, <G as Game>::State)>;
+
+/// Every path of a game.
+fn stories<G: Game>(game: &G) -> Vec<Story<G>> {
     let mut out = Vec::new();
     paths(game, LONGEST, |path, end| {
         assert!(path.len() < LONGEST, "this game does not end");

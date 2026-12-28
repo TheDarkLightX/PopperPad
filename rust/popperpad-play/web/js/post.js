@@ -6,6 +6,7 @@ import { single } from "./charts.js";
 import { example, familyFields, readParams } from "./family.js";
 import { many, num, PLAY, span, when } from "./words.js";
 import { who } from "./art.js";
+import { language } from "./language.js";
 
 const HOUR = 3600;
 const PACE = { "10 minutes": 600, "1 hour": HOUR, "6 hours": 6 * HOUR, "1 day": 24 * HOUR, "1 week": 168 * HOUR };
@@ -47,7 +48,7 @@ export const postProblem = () => [
     lead: "Anyone who gets it can check it. You choose what it is worth to you.",
     kids: h("p", { class: "slot-row" }, link("All problems", "problems")),
   }),
-  ready("/api/families", ({ families }) => body(families)),
+  ready("/api/families", ({ families, ready: made }) => body(families, made ?? [])),
 ];
 
 /** What is posted. Says in words what is missing. */
@@ -111,7 +112,37 @@ function rehearse(f, family, cut) {
   }, 400);
 }
 
-function body(families) {
+/** A blank form is hard. These are problems worth asking, with numbers that make sense. */
+function readyMade(made, families, f) {
+  if (!made.length || f.title || f.about) return null;
+  const take = (item) => () => {
+    const { params, ...rest } = item,
+      family = families.find((row) => row.name === item.family && row.plays.includes(item.play));
+    Object.assign(f, rest, { params: example({ example: params }), cause: family?.cause ?? "" });
+    repaint();
+    document.getElementById("f-title")?.focus();
+  };
+  return h(
+    "fieldset",
+    { class: "ready-made" },
+    h("legend", { class: "as-h2" }, "Take one that is ready"),
+    h(
+      "ul",
+      { class: "plain-list" },
+      made.map((item) =>
+        h(
+          "li",
+          { key: item.title },
+          h("span", {}, h("strong", {}, item.title), h("span", { class: "muted" }, ` ${PLAY[item.play].name}`)),
+          button("Start from this", take(item), { kind: "link", name: `Start from this: ${item.title}` }),
+        ),
+      ),
+    ),
+    h("p", { class: "muted" }, "Or ask your own question:"),
+  );
+}
+
+function body(families, made) {
   const f = (app.forms.post ??= fresh()),
     fit = families.filter((family) => family.plays.includes(f.play));
   let family = fit.find((item) => item.name === f.family);
@@ -125,6 +156,7 @@ function body(families) {
   const piece = (family?.piece ?? "piece").replace(/^./, (c) => c.toUpperCase());
   const n = (name, label, options = {}) =>
     field(label, number(f, name, { min: 1, ...options }), { id: "f-" + name, hint: options.hint });
+  const words = language("post");
   const friends = f.play === "sweep" ? null : get("/api/people").value?.people?.filter((p) => p.friend).length;
   const send = () => {
     let draft;
@@ -159,6 +191,7 @@ function body(families) {
           send();
         },
       },
+      readyMade(made, families, f),
       h("h2", {}, "What do you want to know?"),
       field(
         "Title",
@@ -262,6 +295,7 @@ function body(families) {
         ),
         { id: "f-family", hint: family?.about },
       ),
+      family?.name === "pocket" && [words.button, words.body],
       family && familyFields(family, f.params),
       h(
         "fieldset",

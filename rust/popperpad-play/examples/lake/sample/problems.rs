@@ -33,6 +33,16 @@ def place(parcel, vans, limit):
     return len(vans)
 ";
 
+const BEST: &str = "\
+def place(parcel, vans, limit):
+    # The fullest van that still has room.
+    best = len(vans)
+    for i in range(len(vans)):
+        if vans[i] + parcel <= limit and (best == len(vans) or vans[i] > vans[best]):
+            best = i
+    return best
+";
+
 /// Goldbach's other guess: an odd number that is not prime is a prime plus twice a square.
 pub fn breaks_other_guess(n: u64) -> bool {
     let squares = (1..).map(|k| 2 * k * k).take_while(|twice| *twice < n);
@@ -348,7 +358,7 @@ impl Scene {
             "sweep" => sweep(name, &found),
             "relay" => relay(name, &found),
             "duel" => duel(name),
-            _ => field(),
+            _ => field(&found),
         };
         let witnesses = match text(&found, "play") {
             "sweep" => Vec::new(),
@@ -604,7 +614,7 @@ fn duel(name: &str) -> Json {
     }
 }
 
-fn field() -> Json {
+fn field(game: &Json) -> Json {
     let board = [
         (CURLEW, 8_790),
         (HERON, 8_655),
@@ -614,14 +624,30 @@ fn field() -> Json {
         (SAM, 8_102),
         (ANA, 7_544),
     ];
+    let closes = number(game, "closes_at");
+    let past = rounds(number(game, "round"), 3, |n| {
+        let own = match n {
+            9 => {
+                object! {"note" => "No draw was made, so this round didn't count. Its programs play again"}
+            }
+            // Two programs were equally good.
+            10 => object! {"by" => CURLEW, "best" => 8_790, "sharing" => 2},
+            _ => object! {"by" => HERON, "best" => 8_655, "sharing" => 1},
+        };
+        let usual = object! {
+            "n" => n, "state" => "done", "close" => closes - (11 - n) * 2 * DAY, "by" => Json::Null,
+            "best" => Json::Null, "units" => 0, "paid" => 0, "note" => Json::Null, "sharing" => 0,
+        };
+        with(usual, own)
+    });
     object! {
         "pay" => object! {"pot" => 0, "start" => 0, "target" => 10_000},
         "about" => "Parcels arrive one at a time. Your program picks the van. Fuller vans mean fewer trips.",
         "map" => object! {
-            "kind" => "field", "budget" => 200_000, "starter" => STARTER, "replay" => vans(packed(true)),
-            "note" => "Last week's best program, on one of last week's draws.",
+            "kind" => "field", "budget" => 200_000, "starter" => STARTER, "note" => Json::Null,
+            "replay" => object! {"kind" => "text", "text" => BEST},
         },
-        "board" => board.map(|(who, best)| row(who, 0, 0, Some(best))).to_vec(),
+        "board" => board.map(|(who, best)| row(who, 0, 0, Some(best))).to_vec(), "rounds" => past,
     }
 }
 
@@ -726,10 +752,20 @@ pub fn families() -> Vec<Json> {
         object! {
             "name" => "pocket", "title" => "Your own checker",
             "about" => "You write a tiny program that checks answers.",
-            "plays" => vec!["sweep", "relay", "duel", "field", "order"],
-            "example" => object! {"source" => "def check(answer):\n    return answer * answer == 144\n"},
-            "fields" => vec![field("source", "Program", "long", None,
-                Some("It can count and compare. It cannot open files or use the internet."))],
+            "plays" => vec!["sweep", "relay", "duel", "order"],
+            "example" => object! {"check" => "def main(answer):\n    return answer * answer == 144\n"},
+            "fields" => vec![
+                field("check", "The check", "long", None,
+                    Some("It can count and compare. It cannot open files or use the internet.")),
+                with(field("find", "A search, if you have one", "long", None, None), object! {"optional" => true}),
+            ],
+        },
+        // The same family once more, for the one play that needs other settings.
+        object! {
+            "name" => "pocket", "title" => "Your own contest between programs",
+            "about" => "You write a tiny program that checks answers.", "plays" => vec!["field"],
+            "example" => object! {"starter" => STARTER},
+            "fields" => vec![field("starter", "The program people start from", "long", None, None)],
         },
     ]
 }

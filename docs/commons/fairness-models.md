@@ -14,6 +14,9 @@ The games are in `rust/popperpad-models`. Each one is checked three times:
 Every question also has a variant with one rule taken out, or a weaker group of witnesses, in which the honest person
 loses. That shows that the question can be failed at all.
 
+Some of the claims are also proved in Lean, for any number of witnesses and rounds: see
+[formal/commons](../../formal/commons/README.md).
+
 ## What holds
 
 "Most" means more than half of the witnesses a game names. An honest witness stamps what it gets in time and writes a
@@ -24,10 +27,10 @@ line after every deadline.
 | Whoever opens an answer has a right to the reward, or there is proof against the host. | most witnesses are honest |
 | A sealed answer is never passed over without proof. | at least half are honest |
 | Work that was dealt, done and handed in on time is paid, or there is proof. | most are honest |
-| Whoever has a seat and keeps asking gets work, or a visible mark on the host, again and again. | the host keeps dealing |
-| A host that follows the rules is never stopped, whatever others stamp, hold back or date back. | at least half are honest |
+| Whoever has a seat and keeps asking gets work at least once in as many rounds as it takes to serve every seat, or there is a visible mark on the host. | the host keeps dealing, and at most 1,024 seats ask |
+| A host that follows the rules is never stopped, whatever others stamp, hold back or date back. | most are honest |
 | That host can always go on. | most are honest |
-| Nobody knows the tests of a Level Field before the programs are locked in. | at least half are honest |
+| Nobody knows the tests of a Level Field before the programs are locked in. | most are honest |
 | An honest witness is never put out of the draw for nothing. | most are honest |
 | A program that was opened by the rules is scored, even if the host would rather not. So a Level Field can carry a pot. | most are honest |
 | Whoever helps on an order is entitled to its price, or there is proof. Whoever asks never pays without a right answer. | always |
@@ -39,9 +42,12 @@ it is ever paid is another matter: no rule here can make somebody pay.
 
 ## What does not hold
 
-- **Half is not enough.** With four, six or eight witnesses, half of them can hold a round up for good, and an answer
-  that was opened by then is neither paid nor proven. An odd number does not have this gap. Choose three, or five for a
-  large prize.
+- **Half is not enough.** With four, six or eight witnesses and exactly half of them honest, a line that all honest ones
+  stamped still cannot be passed over. But the other half can hold a round up for good, so that an open answer ends
+  neither paid nor proven. They can call a lock late, and show as many stamps for a made-up line as a proof needs. A
+  host that waits as it should is not caught out by that, but nobody should rely on it. And they can choose the tests if
+  honest witnesses fall asleep after they stamped the list. An odd number does not have this gap. Choose three, or five
+  for a large prize.
 - **With most witnesses on its side, a host can do almost anything**: pass answers over, or know the tests early. The
   page shows who the witnesses are.
 - **Games without witnesses** rest on the host's word that a result never came. Use them only among friends.
@@ -52,9 +58,11 @@ it is ever paid is another matter: no rule here can make somebody pay.
   two.
 - **Newcomers without a seat** share the lobby with any number of new keys, so they can be out of luck for long. One
   invitation or two checked patches end that.
+- **A very full house can keep somebody out.** A page holds 1,024 people. Once 2,048 people have a seat and ask in every
+  round, two groups can fill the pages in turn. Somebody who never got onto a page is not remembered as waiting.
 - **A host can stop** dealing whenever it likes.
-- **A silent person keeps promises set aside.** If you ask for help and the other side names an answer without its bytes,
-  or never writes again, nobody can tell whose fault that is, and what you offered stays reserved.
+- **A silent person keeps promises set aside.** If you ask for help and the other side names an answer without its
+  bytes, or never writes again, nobody can tell whose fault that is, and what you offered stays reserved.
 - **A late answer can carry an early date** if its writer was silent since. You still get a right answer for the price.
 - **A closer can leave a circle open** by never writing again. Then nothing is cleared and nothing is lost, but the
   promises stay reserved.
@@ -70,9 +78,13 @@ witness confirmed it in time.
 
 So nobody knows the tests before the list is out, and a value that an honest witness has shown cannot be left out. A
 witness who works against the others can still decide, after it has seen the honest values, whether to show its own. One
-alone has to decide before the programs are opened. Two can confirm each other later, with old dates. The
-host can also have a round put off, if it showed the list to too few honest witnesses and its own friends say they
-missed it. This is how many outcomes such a group can choose from in one round. The last column is for a whole game:
+alone has to decide before the programs are opened. Two can confirm each other later, with old dates.
+
+The host can also have a round put off, if it showed the list to too few honest witnesses and its own friends say they
+missed it. Nothing is opened in such a round, and everybody sees that it was put off, but the group gets a new draw. It
+can do that again in every round that is left.
+
+This is how many outcomes such a group can choose from in one round. The last column is for a whole game:
 
 | Witnesses | Bad ones | Today | If honest witnesses waited for each other | If a missing value stopped the round |
 | ---: | ---: | ---: | ---: | ---: |
@@ -96,7 +108,7 @@ did not count is out of later draws. With three or five witnesses the difference
 | Without this rule | What happens |
 | --- | --- |
 | Answers go in sealed | The sponsor reads the answer, cancels the bounty, or hands it in under another key. |
-| A page rests on most witnesses, as they were after the deadline | The host quotes old lines and says the answer never came. |
+| What a page leaves out is judged by all lines a reader has, and not only by those it quotes | The host quotes old lines and says the answer never came. |
 | An unclear lock makes the round wait if somebody has opened | The host reads the answer, makes the lock look unclear and calls the round off. It also works if only the last round is protected. |
 | Work goes to whoever has waited longest | A shuffle, a race, or fresh seats that go first can pass one person over for ever. |
 | An honest host counts witnesses before it publishes without a line | Waiting for some time instead lets one bad witness make it look guilty later, with an old date. |
@@ -158,7 +170,9 @@ cargo run --release -p popperpad-models -- check PATH/TO/zeno-fcis PATH/TO/zenof
 
 ## What this does not show
 
-These are results about small models. The tests act out every way the bounded games can go, but a model leaves out what
-its author did not think of. It takes signatures and hashes as unbreakable, and it assumes that honest witnesses can
-reach each other within half of the time a round gives them. The games say nothing about whether a problem is worth
-solving, or whether two witnesses who seem independent are friends.
+These are results about small models, and a model leaves out what its author did not think of. The solvers look at up to
+eight witnesses. The tests act out every way the sealed games can go for five groups: one honest witness of one, two of
+three, three of five, two of four and one of three. The draw is acted out for groups in which at least half are honest,
+and the rules for who gets work with up to four others in the queue. A model takes signatures and hashes as unbreakable,
+and it assumes that honest witnesses can reach each other within half of the time a round gives them. The games say
+nothing about whether a problem is worth solving, or whether two witnesses who seem independent are friends.

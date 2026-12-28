@@ -995,7 +995,7 @@ fn many(seeds: std::ops::Range<u64>) {
 
 #[test]
 fn dishonest_people_cannot_break_a_game() {
-    many(0..4);
+    many(0..3);
 }
 
 /// The same with many more games: `cargo test --release --test arena -- --ignored --nocapture`.

@@ -67,8 +67,13 @@ export const familyFields = (family, params, prefix = "p") =>
 
 /** Turns what was typed into parameters, or says in words what is missing. */
 export function readParams(family, params) {
-  const out = {};
-  for (const field of fieldsOf(family)) {
+  const out = {},
+    fields = fieldsOf(family);
+  // A setting without a field goes along as it came. Leaving it out would ask for something else.
+  for (const [key, value] of Object.entries(params))
+    if (!fields.some((field) => field.key === key))
+      out[key] = typeof family.example?.[key] === "object" ? JSON.parse(value) : value;
+  for (const field of fields) {
     const value = params[field.key];
     if (field.kind === "int") {
       if (!Number.isSafeInteger(value)) throw new Error(`${field.label} needs a whole number.`);

@@ -124,6 +124,23 @@ impl Scene {
                 ),
             ),
             order(
+                "or6",
+                ANA,
+                Some(ME),
+                "Keep a file for them: Choir recordings",
+                "",
+                with(
+                    terms(
+                        10,
+                        10,
+                        "a promise of 10 units a day from Ana",
+                        now + DAY,
+                        "asked",
+                    ),
+                    object! {"keep" => object! {"size" => 41_000_000, "every" => DAY, "times" => 30}},
+                ),
+            ),
+            order(
                 "or3",
                 ME,
                 Some(HERON),
@@ -177,7 +194,7 @@ impl Scene {
             with(both, own)
         };
         let checks = |passed: u32, missed: u32, next: u64, until: u64, price: u32| {
-            object! {"passed" => passed, "missed" => missed, "next_check" => next, "until" => until, "price" => price}
+            object! {"here" => true, "state" => "kept", "passed" => passed, "missed" => missed, "next_check" => next, "until" => until, "price" => price}
         };
         let shelf = vec![
             kept(
@@ -195,6 +212,17 @@ impl Scene {
                 ANA,
                 ME,
                 checks(8, 1, now + 9 * HOUR, now + 12 * DAY, 40),
+            ),
+            kept(
+                "sh3",
+                "Letters",
+                1_200_000,
+                ME,
+                SAM,
+                with(
+                    checks(0, 0, now + DAY, now + 30 * DAY, 5),
+                    object! {"state" => "asked"},
+                ),
             ),
         ];
         object! {
@@ -283,11 +311,31 @@ impl Scene {
                 "Your offer is up."
             }
             "order" => "Asked. We'll tell you when somebody answers.",
-            "answer" => "Sent.",
+            "answer" if body.get("no").is_some_and(Json::is_truthy) => {
+                "They know, and can ask somebody else."
+            }
+            "answer" if body.get("auto").is_some_and(Json::is_truthy) => "Your computer is on it.",
+            "answer" => {
+                let regions = body
+                    .get("answer")
+                    .and_then(Json::as_array)
+                    .map_or(0, <[Json]>::len);
+                if text(body, "order") == "or2" && regions != 48 {
+                    let say = format!(
+                        "That doesn't pass the check here: {regions} colours for 48 regions. Nothing was sent."
+                    );
+                    return Err(refuse(&say, None, "wrong", 400));
+                }
+                "It passed the check here, and it's sent."
+            }
             "give" => "Given.",
             "trust" => "Saved.",
             "circle" => "Agreed. It closes when everyone has.",
-            "keep" => "Asked.",
+            "keep" if !text(body, "path").starts_with('/') => {
+                let say = "We can't use that file: it isn't there or can't be read.";
+                return Err(refuse(say, None, "file", 400));
+            }
+            "keep" => "Asked. Keep your own copy until they have shown it once.",
             _ => return Err(nothing_here()),
         }))
     }

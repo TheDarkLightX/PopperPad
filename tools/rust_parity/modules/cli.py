@@ -376,13 +376,15 @@ def _random_command(rng: random.Random) -> list[Any]:
     for option in chosen:
         given.append(_random_option(rng, option, options[option]))
     # The Rust program also takes refs that an option stands between.
-    has_list = name == "plan-checks"
+    has_list = name in ("plan-checks", "bundle export")
     if rng.random() < 0.05 and not has_list:
         given.append([rng.choice(("x", "", "-x", "--x", "-1", "--pad", "--help", "-h"))])
     rng.shuffle(given)
     words = [*name.split(), *(word for words in given for word in words)]
     words = ["market", *words] if in_market else words
     at = 0 if has_list or rng.random() < 0.9 else rng.randrange(len(words) + 1)
+    if name.startswith("adapter") and 0 < at < 3:
+        at = 0  # The Rust program takes the pad there too.
     words[at:at] = ["--pad", "PAD/pad"] if rng.random() < 0.95 else ["--pad=PAD/pad", "--pad", rng.choice(("PAD/other", "PAD/terms"))]
     given = rng.choice((TERMS, BASE[0], papers.CITRACER, b"x")) if name != "open" else TERMS
     return ["command", words, _bytes(given).hex() if "-" in words else ""]
