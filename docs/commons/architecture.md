@@ -62,6 +62,17 @@ answer is saved in the same transaction as its seal.
 Everything the helper finds is checked again before it is published. Everything that arrives from others is checked
 before it counts.
 
+Checking a stranger's answer can mean running a stranger's program, so three things keep it from holding anybody up:
+
+- One check may take at most 20 million steps, about a third of a second in the worst case we could build.
+- New checks get a tenth of a second in each turn, and the rest waits for the next one. An answer that waits counts as
+  one whose bytes have not arrived, so nothing is concluded from it and nobody is blamed. Between long turns the engine
+  rests as long as it worked. Results are kept, so nothing is checked twice.
+- Swaps between two strangers are not checked at all, and games you only looked at are checked while the page is open.
+
+The helper's off switch, the battery and the temperature are watched by a thread of their own, so stopping never waits
+for a check.
+
 ## Programs from strangers
 
 Checkers and contest entries are written in Pocket, a small language that can count, compare and use lists. It has no

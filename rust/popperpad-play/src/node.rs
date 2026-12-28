@@ -17,6 +17,10 @@ use std::time::{Duration, Instant};
 
 /// Seconds between two exchanges when nothing happens here. Rounds last minutes at least, so this is soon enough.
 const QUIET: Duration = Duration::from_secs(20);
+/// How often to look at the owner's limits, the battery and the temperature.
+const MIND: Duration = Duration::from_millis(500);
+/// The longest rest after a long turn.
+const REST: Duration = Duration::from_secs(1);
 /// The longest wait after failures. A computer that was closed for a night is back within this time.
 const LONGEST: Duration = Duration::from_secs(300);
 /// How often to look for lines that guests brought.
@@ -78,6 +82,13 @@ impl Node {
         let mut threads = Vec::new();
         let (theirs, quit, turn) = (engine.clone(), stop.clone(), pace.turn);
         threads.push(std::thread::spawn(move || work(&theirs, &quit, turn)));
+        let (theirs, quit) = (engine.clone(), stop.clone());
+        threads.push(std::thread::spawn(move || {
+            while !quit.load(Ordering::SeqCst) {
+                theirs.crew.mind(theirs.now(), theirs.online());
+                std::thread::sleep(turn.max(MIND));
+            }
+        }));
         let sync = Arc::new(Sync::new(store.clone()));
         let (theirs, line, quit, quiet) = (engine.clone(), sync.clone(), stop.clone(), pace.quiet);
         threads.push(std::thread::spawn(move || {
@@ -106,10 +117,10 @@ impl Node {
         self.stop.store(true, Ordering::SeqCst);
         self.sync.stop(); // or a silent relay could hold up the end
         self.engine.ring();
+        self.engine.crew.close(); // before the last turn, which may take a while
         for thread in self.threads.drain(..) {
             let _ = thread.join();
         }
-        self.engine.crew.close();
         drop(self.relay.take());
     }
 }
@@ -125,9 +136,12 @@ fn work(engine: &Engine, stop: &AtomicBool, turn: Duration) {
     while !stop.load(Ordering::SeqCst) {
         // Look at the number first, so that nothing that arrives during the turn is slept through.
         let before = engine.wait(0, Duration::ZERO);
+        let began = Instant::now();
         if let Err(error) = engine.tick() {
             engine.trouble(&error);
         }
+        // However much there is to check, half of one core stays free for the owner's own programs.
+        std::thread::sleep(began.elapsed().min(REST));
         seen = engine.wait(seen.max(before), turn);
     }
 }

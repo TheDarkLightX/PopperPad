@@ -62,18 +62,51 @@ impl Cell {
         if beat * (settings * digits + 2) + 2 > crate::MAX_ANSWER as u64 {
             return bad("a list this long could not be sent");
         }
-        Ok(Self {
+        let cell = Self {
             strength: strength as usize,
             settings: settings as usize,
             positions: positions as u8,
             beat: beat as usize,
-        })
+        };
+        crate::read::possible(beat, cell.proved(), true)?;
+        Ok(cell)
+    }
+
+    /// The fewest tests, where that is proved: K. A. Bush (1952) when the positions are a prime power q, at most q
+    /// settings meet and there are at most q + 1 settings; Daniel Kleitman and Joel Spencer (1973) for two switches at a
+    /// time; and the computer searches of Kokkala and others (2019) and of Hiess and Kampel (2025).
+    pub(crate) fn proved(&self) -> Option<u64> {
+        let (t, k, v) = (
+            self.strength as u64,
+            self.settings as u64,
+            u64::from(self.positions),
+        );
+        let prime_power = [2, 3, 4, 5, 7, 8, 9, 11, 13, 16].contains(&v);
+        if prime_power && t <= v && k <= v + 1 {
+            return Some(v.pow(t as u32));
+        }
+        match (t, v) {
+            (2, 2) => (2..).find(|n: &u64| binomial(n - 1, n.div_ceil(2)) >= k),
+            (2, 3) if k == 10 => Some(14),
+            (2, 3) if (11..=20).contains(&k) => Some(15),
+            (3, 2) if (17..=20).contains(&k) => Some(18),
+            (4, 2) if k == 18 => Some(36),
+            _ => None,
+        }
     }
 
     /// Combinations of positions in one group.
     fn every(&self) -> usize {
         usize::from(self.positions).pow(self.strength as u32)
     }
+}
+
+/// `n` choose `k`, for the small numbers here.
+fn binomial(n: u64, k: u64) -> u64 {
+    if k > n {
+        return 0;
+    }
+    (1..=k.min(n - k)).fold(1_u64, |out, i| out.saturating_mul(n - k.min(n - k) + i) / i)
 }
 
 /// `n` choose `k`, which is small here.
@@ -104,14 +137,15 @@ fn cells(params: &Json) -> Result<Vec<Cell>> {
             Cell::new(numbers)
         })
         .collect::<Result<Vec<_>>>()?;
-    // A list for more settings, or for more of them meeting, with no more tests, answers a smaller cell as well: drop
-    // columns. Such a cell, or the same one twice, would pay twice for one list.
+    // A list for at least as many settings, at least as many meeting, answers a smaller cell as well once columns are
+    // dropped, if it is short enough. No list is shorter than v^t, so a wider cell that could be that short makes one
+    // list pay twice. The same cell twice is caught too.
     for (i, a) in cells.iter().enumerate() {
         let implied = |b: &Cell| {
             b.positions == a.positions
                 && b.strength >= a.strength
                 && b.settings >= a.settings
-                && b.beat <= a.beat
+                && b.every() <= a.beat
         };
         if cells.iter().enumerate().any(|(j, b)| j != i && implied(b)) {
             return bad("one cell of this library follows from another one");
@@ -235,6 +269,11 @@ impl Family for Covering {
 
     fn admit(&self, params: &Json) -> Result<()> {
         one(params).map(|_| ())
+    }
+
+    fn fits(&self, play: Play, params: &Json) -> Result<()> {
+        let cell = one(params)?;
+        crate::read::beatable(play, cell.beat as u64, cell.proved(), true)
     }
 
     fn check(
@@ -944,8 +983,15 @@ mod tests {
                 "{t} {k} {v}"
             );
         }
-        // Every list of 5 tests for 5 switches, up to the order of its rows and the names of the positions: none works.
-        let cell = Cell::new([2, 5, 2, 5]).unwrap();
+        // Every list of 5 tests for 5 switches, up to the order of its rows and the names of the positions: none works,
+        // which is why `Cell::new` refuses to ask for one.
+        assert!(Cell::new([2, 5, 2, 5]).is_err());
+        let cell = Cell {
+            strength: 2,
+            settings: 5,
+            positions: 2,
+            beat: 5,
+        };
         let mut pick = [0_u32; 4];
         let mut tried = 0;
         loop {
@@ -994,9 +1040,14 @@ mod tests {
             vec![vec![2_u64, 5, 3, 13], vec![2, 6, 3, 13]],
             vec![vec![2, 5, 3, 13], vec![2, 5, 3, 13]],
             vec![vec![2, 5, 2, 8], vec![3, 5, 2, 8]],
+            // A list for 7 settings may have 12 tests, short enough for 5 settings.
+            vec![vec![2, 5, 3, 12], vec![2, 7, 3, 13]],
         ] {
             assert!(Library.admit(&object! {"cells" => cells}).is_err());
         }
+        // Lists for switches, three of which meet, have at least 8 tests: too many to answer a cell of 6.
+        let apart = object! {"cells" => vec![vec![2_u64, 10, 2, 6], vec![3, 11, 2, 16]]};
+        assert!(Library.admit(&apart).is_ok());
         assert!(Covering.admit(&params(4, 4, 13, 28_561)).is_err());
     }
 

@@ -36,6 +36,12 @@ fn settings(params: &Json) -> Result<Settings> {
     })
 }
 
+/// The length to beat, and the shortest length, which is proved for every allowed number of marks.
+fn best(params: &Json) -> Result<(u64, Option<u64>)> {
+    let s = settings(params)?;
+    Ok((s.beat, Some(u64::from(SHORTEST[s.marks - 1]))))
+}
+
 /// The first distance that turns up twice.
 pub fn repeated(marks: &[u64]) -> Option<u64> {
     let mut gaps: Vec<u64> = marks
@@ -63,12 +69,18 @@ impl Family for Golomb {
          ones are proved for up to 28 marks."
     }
 
+    fn fits(&self, play: Play, params: &Json) -> Result<()> {
+        let (beat, proved) = best(params)?;
+        crate::read::beatable(play, beat, proved, true)
+    }
+
     fn uses(&self) -> &'static [Use] {
         &[Use::Game(Play::Relay), Use::Game(Play::Duel), Use::Order]
     }
 
     fn admit(&self, params: &Json) -> Result<()> {
-        settings(params).map(|_| ())
+        let (beat, proved) = best(params)?;
+        crate::read::possible(beat, proved, true)
     }
 
     fn check(

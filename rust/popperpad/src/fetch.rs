@@ -53,7 +53,6 @@ pub fn fetch(page: &Page, variable: Variable) -> Result<(u16, Vec<u8>)> {
             Some(place) => next_place(&url, place)?,
             None => None,
         };
-        // Python counts no place before it goes to the second one.
         let is_known = |next: &String| visited.get(next).is_some_and(|times| *times >= MAX_REPEATS);
         let next = next.filter(|next| !(is_known(next) || visited.len() >= MAX_PLACES));
         let Some(next) = next else {
@@ -231,4 +230,73 @@ fn is_excepted(host: &str, excepted: &str) -> bool {
         let is_in = |host: &str| host == name || host.ends_with(&format!(".{name}"));
         !name.is_empty() && (is_in(without_port) || is_in(&host))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found(variables: &[(&str, &str)], scheme: &str, host: &str) -> Result<Option<Proxy>> {
+        let variable = |name: &str| {
+            let given = variables.iter().find(|(given, _)| *given == name);
+            given.map(|(_, value)| (*value).to_owned())
+        };
+        proxy(scheme, host, &variable)
+    }
+
+    #[test]
+    fn the_environment_names_the_proxy() {
+        let address = |variables: &[(&str, &str)], scheme| {
+            let proxy = found(variables, scheme, "h:443").expect("a proxy or none");
+            proxy.map(|proxy| (proxy.server.host, proxy.server.port, proxy.authorization))
+        };
+        let upper = ("HTTPS_PROXY", "http://upper:1");
+        let plain = |host: &str, port| Some((host.to_owned(), port, None));
+        assert_eq!(address(&[upper], "https"), plain("upper", 1));
+        assert_eq!(address(&[upper], "http"), None);
+        let lower = ("https_proxy", "lower");
+        assert_eq!(address(&[upper, lower], "https"), plain("lower", 443));
+        assert_eq!(address(&[upper, ("https_proxy", "")], "https"), None);
+        let known = ("http_proxy", "http://me%20:p%3Aw@[::1]:8080/x");
+        let secret = Some("Basic bWUgOnA6dw==".to_owned());
+        assert_eq!(
+            address(&[known], "http"),
+            Some(("::1".to_owned(), 8080, secret))
+        );
+        for wrong in ["http:/h", "http://h:x", "http://h%0d%0aX:1"] {
+            assert!(
+                found(&[("https_proxy", wrong)], "https", "h").is_err(),
+                "{wrong}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_environment_can_except_a_host() {
+        for (excepted, is_direct) in [
+            ("*", true),
+            ("a.example.org", true),
+            (".Example.org , x", true),
+            ("org", true),
+            ("a.example.org:443", true),
+            ("ample.org", false),
+            ("example.org:80", false),
+            (" * ", false),
+            (",", false),
+        ] {
+            let variables = [("https_proxy", "p"), ("NO_PROXY", excepted)];
+            let proxy = found(&variables, "https", "A.example.org:443").expect("a proxy or none");
+            assert_eq!(proxy.is_none(), is_direct, "{excepted}");
+        }
+    }
+
+    #[test]
+    fn a_place_cannot_carry_another_header() {
+        let next = |place| next_place("https://a/b/c?d", place).expect("a place");
+        assert_eq!(next("e f\u{e9}").as_deref(), Some("https://a/b/e%20f%E9"));
+        assert_eq!(next("//x").as_deref(), Some("https://x/"));
+        assert_eq!(next("file:///etc/passwd"), None);
+        assert!(server("a:80\r\nX: y", true).is_err());
+        assert!(server("a:80\r\n", true).is_err());
+    }
 }

@@ -1,4 +1,6 @@
-//! What every step costs, in fuel. One unit takes a home computer one to three nanoseconds in most programs.
+//! What every step costs, in fuel. One unit takes a computer with 2 GHz one to three nanoseconds in most programs, and
+//! up to 16 in the slowest we know that have 32,768 cells of memory. With more memory, waiting for it takes longer: 60
+//! to 200 nanoseconds with a million cells. `tests/worst.rs` measures this.
 //!
 //! Prices are part of the language: two people who run the same program must count the same fuel. Changing one changes
 //! results that others have published, so `tests/vectors.json` notices.
@@ -26,7 +28,7 @@ pub const LIST: u32 = 16;
 /// Every list that is opened while values are compared, sorted, read or given back, plus 1 for each item in it. It is
 /// often not in the fast part of the computer's memory.
 pub const OPEN: u32 = 4;
-/// `gcd`: up to 92 divisions for the worst pair, about 40 on average.
+/// `gcd`: up to 126 rounds of a shift and a difference for the worst pair, about 45 on average.
 pub const GCD: u32 = 60;
 /// `isqrt`: three divisions and some steps around them.
 pub const ROOT: u32 = 20;

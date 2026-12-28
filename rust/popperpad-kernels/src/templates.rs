@@ -153,9 +153,10 @@ pub fn all() -> Vec<Template> {
             title: "Three fractions, beyond the last number checked",
             about: "In 1948 Paul Erdős and Ernst Straus guessed that 4/n is always three unit fractions added together. A \
                     preprint of 2025 reports that nobody finds an exception up to 10^18. This game goes on above that, \
-                    with the numbers that Louis Mordell's formulas leave. Most of them follow from smaller numbers or \
-                    from newer formulas, and about one in ten is a prime that nobody has checked. A piece of 1,000 \
-                    numbers takes this computer a few hundredths of a second, so the game pays nothing, only thanks. \
+                    with the numbers that Louis Mordell's formulas leave. Only the primes among them count, about one in \
+                    ten, because any other number follows from one of its factors. Nobody has checked these primes, \
+                    though newer formulas may cover some. A piece of 1,000 numbers takes this computer a few \
+                    hundredths of a second, so the game pays nothing, only thanks. \
                     Each game starts at a place drawn from the host's key and the day, so two games rarely cover the \
                     same numbers. No pile of checked numbers can prove the guess.",
             play: Play::Sweep,
@@ -293,25 +294,19 @@ fn vans(club: bool) -> Template {
     }
 }
 
-/// Strength, settings, positions and the most tests: always at least one test less than the file that NIST offers. The
-/// number of tests in those files is from <https://math.nist.gov/coveringarrays/ipof/>, read on 2026-12-28.
+/// Strength, settings, positions and the most tests: at least one test less than the file that NIST offers
+/// (<https://math.nist.gov/coveringarrays/ipof/>), and never less than the shortest list known in Charles Colbourn's
+/// tables or by K. A. Bush's construction, read on 2026-12-28.
 fn library() -> Vec<Vec<u64>> {
+    // One cell for each number of positions and of settings that meet, so that no list answers two cells.
     [
-        [2, 5, 3, 12],
-        [2, 7, 3, 13],
-        [2, 9, 3, 14],
-        [2, 10, 3, 15],
-        [2, 20, 3, 18],
-        [2, 5, 4, 19],
-        [2, 6, 4, 21],
-        [2, 8, 4, 25],
-        [2, 10, 4, 27],
-        [3, 5, 2, 10],
-        [3, 6, 2, 12],
-        [3, 8, 2, 14],
+        [2, 10, 2, 6],
         [3, 11, 2, 16],
-        [3, 5, 3, 36],
+        [2, 10, 3, 15],
         [3, 6, 3, 40],
+        [2, 10, 4, 27],
+        [2, 6, 5, 25],
+        [2, 8, 7, 49],
     ]
     .iter()
     .map(|row| row.to_vec())
@@ -365,6 +360,42 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count);
+    }
+
+    /// Steps of a search are a few nanoseconds each, so a billion is about a core-second.
+    const SECOND: u64 = 1_000_000_000;
+
+    #[test]
+    fn a_dealt_piece_pays_one_credit_for_about_a_core_second() {
+        for template in all().into_iter().chain(club_night()) {
+            let Pay::Dealt { rate, .. } = template.pay else {
+                continue;
+            };
+            let family = crate::get(template.family).unwrap();
+            let params = template.start(1_800_000_000, &Key([3; 32]));
+            let cut = family.cut(&params).unwrap();
+            let mut search = family.find(&params, Some(0), 1, None).unwrap();
+            let steps = (0..10_000)
+                .map(|_| search.step(1_000_000))
+                .find(|p| p.over)
+                .unwrap()
+                .done;
+            let credits = rate * cut.size;
+            // A piece that pays nothing must say so in the text, and one that pays must hold that much work.
+            if credits == 0 {
+                assert!(
+                    steps < SECOND && template.about.contains("pays nothing"),
+                    "{} {steps}",
+                    template.name
+                );
+            } else {
+                assert!(
+                    steps >= credits * SECOND / 2,
+                    "{} {steps} steps for {credits} credits",
+                    template.name
+                );
+            }
+        }
     }
 
     #[test]

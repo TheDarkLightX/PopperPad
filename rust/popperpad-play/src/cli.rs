@@ -1,19 +1,19 @@
 //! `popperpad play` opens the commons in the browser. `popperpad commons` does the same things in a terminal.
 
-use crate::app::{open_page, App};
+use crate::app::{open_page, open_running, App};
+use crate::counter;
 use crate::demo::Pond;
 use crate::desk::LocalDesk;
-use crate::engine::{Engine, View};
-use crate::events::{broke, grouped};
+use crate::engine::Engine;
+use crate::events::grouped;
 use crate::node::{Node, Pace};
 use crate::people;
 use crate::say::{Desk, Refuse};
 use clap::{Args, Subcommand};
-use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::{object, Error, Json, Result};
-use popperpad_core::json::{dumps, Layout};
+use popperpad_core::json::{dumps, loads, loads_utf8, Layout};
 use popperpad_kernels::templates;
-use popperpad_net::{file, invite, open_home};
+use popperpad_net::{file, open_home};
 use std::io::Write;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -67,6 +67,12 @@ pub enum Commons {
     Status(View1),
     /// The problems this computer has heard of
     Games(View1),
+    /// Everything about one problem: its settings, the rules, the record, and when what is due
+    Show {
+        #[command(flatten)]
+        view: View1,
+        game: String,
+    },
     /// Take part in a problem
     Join {
         #[command(flatten)]
@@ -75,6 +81,12 @@ pub enum Commons {
         /// Patches to ask for in every round
         #[arg(long, default_value_t = 4)]
         patches: u64,
+    },
+    /// Take no new work from a problem. What was dealt already is still finished
+    Leave {
+        #[command(flatten)]
+        view: View1,
+        game: String,
     },
     /// Hand in an answer (a file with JSON) or a program for a level field. It is checked here first. Keep `play` or
     /// `run` going until the answers open
@@ -131,6 +143,15 @@ pub enum Commons {
         /// Comma-separated values instead of JSON
         #[arg(long)]
         csv: bool,
+    },
+    /// Anything else that the page can do, for agents: `api /api/swaps`, or `api /api/swaps/ask '{"…": …}'` to change
+    /// something
+    Api {
+        #[command(flatten)]
+        view: View1,
+        path: String,
+        /// JSON to send, or @FILE. Without it the path is only read
+        body: Option<String>,
     },
     /// Make a link that lets somebody know you
     Invite(View1),
@@ -189,8 +210,16 @@ pub fn play(options: &Play, out: Out<'_>) -> Result<()> {
     } else {
         home
     };
-    if let Some(url) = crate::app::find_running(&home) {
-        return line(out, &format!("PopperPad is already open: {url}"));
+    // Only a new code or a new page gets in, so an address alone would lead to a locked door.
+    if let Some(running) = open_running(&home) {
+        line(out, "PopperPad is already open.")?;
+        return line(
+            out,
+            &format!(
+                "If no page appeared, open {} and type this code: {}",
+                running.url, running.code
+            ),
+        );
     }
     let (pond, node);
     let engine: Arc<Engine> = if options.demo {
@@ -211,16 +240,19 @@ pub fn play(options: &Play, out: Out<'_>) -> Result<()> {
             &format!("The meeting place could not be opened: {error}"),
         )?;
     }
-    let app = App::start(desk, &home, options.port)?;
-    if options.no_browser {
-        line(
-            out,
-            &format!("Open {} and type this code: {}", app.url(), app.code()),
-        )?;
+    counter::open(&desk)?;
+    let app = App::start(desk.clone(), &home, options.port)?;
+    // Some browsers cannot read the file that lets them in, and a computer may have no browser at all.
+    let opened = !options.no_browser && open_page(&app, &home).is_ok();
+    let when = if opened {
+        "If no page appeared, open"
     } else {
-        open_page(&app, &home)?;
-        line(out, &format!("PopperPad is open at {}", app.url()))?;
-    }
+        "Open"
+    };
+    line(
+        out,
+        &format!("{when} {} and type this code: {}", app.url(), app.code()),
+    )?;
     line(
         out,
         "Press Ctrl+C to stop. Closing the page stops the helper.",
@@ -235,6 +267,8 @@ pub fn commons(command: &Commons, out: Out<'_>) -> Result<()> {
             let node = Node::start(&home.path()?, Pace::real(), Some(*listen))?;
             let address = node.address().expect("a node with a listener is a relay");
             line(out, &format!("Passing lines on at http://{address}. Press Ctrl+C to stop."))?;
+            let desk = Arc::new(LocalDesk::new(node.engine.clone(), false));
+            counter::open(&desk)?;
             loop {
                 std::thread::park();
             }
@@ -247,31 +281,32 @@ pub fn commons(command: &Commons, out: Out<'_>) -> Result<()> {
             })
         }),
         Commons::Games(view) => view.games(out),
-        Commons::Join { view, game, patches } => view.act(out, |engine| {
-            let id = Ref::parse(game)?;
-            engine.join(&id, *patches)?;
-            Ok(object! {"joined" => id, "patches" => *patches})
-        }),
-        Commons::Enter { view, game, file, check } => view.act(out, |engine| {
+        Commons::Show { view, game } => view.act(out, "show", &object! {"game" => game.as_str()}),
+        Commons::Join { view, game, patches } => {
+            view.act(out, "join", &object! {"game" => game.as_str(), "patches" => *patches})
+        }
+        Commons::Leave { view, game } => view.act(out, "leave", &object! {"game" => game.as_str()}),
+        Commons::Enter { view, game, file, check } => {
             let raw = std::fs::read(file).map_err(|error| io(&error))?;
             // A program is text that no reader of JSON would take.
-            let body = match popperpad_core::json::loads_utf8(&raw) {
+            let answer = match loads_utf8(&raw) {
                 Ok(answer) => object! {"answer" => answer},
                 Err(_) => object! {"source" => String::from_utf8_lossy(&raw).into_owned()},
             };
             let what = if *check { "try" } else { "enter" };
-            engine.follow(&Ref::parse(game)?)?;
-            engine.tick()?;
-            let desk = LocalDesk::new(engine.clone(), false);
-            let said = desk.post(&format!("/api/games/{game}/{what}"), &body).map_err(plain)?;
-            engine.tick()?;
-            Ok(said)
-        }),
-        Commons::Watch { view, game, stop } => view.act(out, |engine| {
-            let id = Ref::parse(game)?;
-            engine.watch(&id, !stop)?;
-            Ok(object! {"game" => id, "keeps_time" => !stop})
-        }),
+            view.act(out, what, &object! {"game" => game.as_str(), "answer" => answer})
+        }
+        Commons::Watch { view, game, stop } => {
+            view.act(out, "watch", &object! {"game" => game.as_str(), "yes" => !stop})
+        }
+        Commons::Api { view, path, body: None } => view.act(out, "get", &object! {"path" => path.as_str()}),
+        Commons::Api { view, path, body: Some(body) } => {
+            let sent = match body.strip_prefix('@') {
+                Some(file) => loads_utf8(&std::fs::read(file).map_err(|error| io(&error))?)?,
+                None => loads(body)?,
+            };
+            view.act(out, "post", &object! {"path" => path.as_str(), "body" => sent})
+        }
         Commons::Run { home, cores, gently } => {
             let node = Node::start(&home.path()?, Pace::real(), None)?;
             node.engine.crew.change(&node.engine.store, |rules| {
@@ -279,74 +314,69 @@ pub fn commons(command: &Commons, out: Out<'_>) -> Result<()> {
                 rules.unwatched |= *gently;
                 rules.cores = cores.unwrap_or(rules.cores).clamp(1, popperpad_helper::sensors::cores());
             })?;
+            let desk = Arc::new(LocalDesk::new(node.engine.clone(), false));
+            counter::open(&desk)?;
             help_out(&node.engine, out)
         }
-        Commons::Check { view, game } => view.show(out, |engine| {
-            let view = read(engine, &Ref::parse(game)?)?;
-            Ok(verdict(engine, &view))
-        }),
+        Commons::Check { view, game } => view.act(out, "check", &object! {"game" => game.as_str()}),
         Commons::Host { view, what: None, .. } => view.show(out, |_| {
             let rows = templates::all().into_iter().map(|item| object! {"name" => item.name, "title" => item.title});
             Ok(object! {"templates" => rows.collect::<Vec<_>>()})
         }),
-        Commons::Host { view, what: Some(what), witnesses } => view.act(out, |engine| {
-            let body = match templates::all().into_iter().find(|template| template.name == what) {
-                Some(template) => {
-                    let named = match witnesses.is_empty() {
-                        true => LocalDesk::new(engine.clone(), false).witnesses()?,
-                        false => witnesses.iter().map(|key| Key::parse(key)).collect::<Result<_>>()?,
-                    };
-                    template.body(engine.now(), &named).map_err(|error| match named.is_empty() {
-                        true => Error::value(format!("{}. Invite a friend, or name somebody with --witness", error.message)),
-                        false => error,
-                    })?
-                }
-                None => {
-                    let raw = std::fs::read(what).map_err(|error| io(&error))?;
-                    popperpad_core::json::loads_utf8(&raw)?
-                }
+        Commons::Host { view, what: Some(what), witnesses } => {
+            let body = if templates::all().iter().any(|template| template.name == what) {
+                object! {"name" => what.as_str(), "witnesses" => witnesses.clone()}
+            } else {
+                object! {"body" => loads_utf8(&std::fs::read(what).map_err(|error| io(&error))?)?}
             };
-            engine.rehearse(&body)?;
-            Ok(object! {"game" => engine.host(body)?.id})
-        }),
+            view.act(out, "host", &body)
+        }
         Commons::Payouts { view, game, csv } => {
-            let engine = view.engine()?;
-            let read = read(&engine, &Ref::parse(game)?)?;
-            if !*csv {
-                return show(out, &payouts(&engine, &read), true);
-            }
-            line(out, "person,amount,unit,game")?;
-            for (who, amount) in &read.game.owed {
-                line(out, &format!("{who},{amount},{},{}", quoted(&read.facts.terms.unit), read.facts.terms.id))?;
-            }
-            Ok(())
+            let found = view.ask("payouts", &object! {"game" => game.as_str()})?;
+            if *csv { table(out, &found) } else { show(out, &found, true) }
         }
-        Commons::Invite(view) => {
-            view.act(out, |engine| Ok(object! {"link" => invite::make(&engine.store, engine.now())?}))
-        }
-        Commons::Accept { view, link } => view.act(out, |engine| {
-            let desk = LocalDesk::new(engine.clone(), false);
-            desk.post("/api/people/accept", &object! {"link" => link.as_str()}).map_err(plain)
-        }),
-        Commons::Connect { view, address } => view.act(out, |engine| {
-            engine.store.add_peer(address, "hand", engine.now())?;
-            Ok(object! {"relay" => address.as_str()})
-        }),
-        Commons::Sync(view) => view.act(out, |engine| {
-            let report = popperpad_net::sync::Sync::new(engine.store.clone()).once(engine.now())?;
-            engine.tick()?;
-            Ok(object! {"answered" => report.answered, "lines" => report.added, "files" => report.blobs})
-        }),
+        Commons::Invite(view) => view.act(out, "invite", &Json::Null),
+        Commons::Accept { view, link } => view.act(out, "accept", &object! {"link" => link.as_str()}),
+        Commons::Connect { view, address } => view.act(out, "connect", &object! {"address" => address.as_str()}),
+        Commons::Sync(view) => view.act(out, "sync", &Json::Null),
         Commons::Export { view, file } => view.show(out, |engine| {
             let lines = file::export_file(&engine.store, file)?;
             Ok(object! {"lines" => lines, "file" => file.display().to_string()})
         }),
-        Commons::Import { view, file } => view.act(out, |engine| {
-            let taken = file::import_file(&engine.store, file, engine.now())?;
-            engine.tick()?;
-            Ok(object! {"lines" => taken.lines, "files" => taken.blobs, "refused" => taken.refused})
-        }),
+        Commons::Import { view, file } => {
+            // The program that takes it in may run in another folder.
+            let file = std::fs::canonicalize(file).map_err(|error| io(&error))?;
+            view.act(out, "import", &object! {"file" => file.display().to_string()})
+        }
     }
+}
+
+/// What a game owes as comma-separated values.
+fn table(out: Out<'_>, payouts: &Json) -> Result<()> {
+    line(out, "person,amount,unit,game")?;
+    let sheet = payouts.get("sheet");
+    let text = |name: &str| {
+        sheet
+            .and_then(|sheet| sheet.get(name))
+            .map_or_else(String::new, scalar)
+    };
+    let paid = sheet
+        .and_then(|sheet| sheet.get("paid"))
+        .and_then(Json::as_array);
+    for row in paid.unwrap_or_default() {
+        let cell = |name: &str| row.get(name).map_or_else(String::new, scalar);
+        line(
+            out,
+            &format!(
+                "{},{},{},{}",
+                cell("to"),
+                cell("amount"),
+                quoted(&text("unit")),
+                text("game")
+            ),
+        )?;
+    }
+    Ok(())
 }
 
 /// Say what the helper does whenever that changes, for as long as the terminal is open.
@@ -412,54 +442,6 @@ fn plain(refuse: Refuse) -> Error {
     Error::value(refuse.say)
 }
 
-/// A game read in full from what is on this computer.
-fn read(engine: &Engine, id: &Ref) -> Result<Arc<View>> {
-    engine.follow(id)?;
-    engine.tick()?;
-    engine
-        .game(id)
-        .and_then(|known| known.view.clone())
-        .ok_or_else(|| Error::value("this game can't be read yet"))
-}
-
-fn verdict(engine: &Engine, view: &View) -> Json {
-    let name = |who| people::name(&engine.store, who);
-    let owed = view
-        .game
-        .owed
-        .iter()
-        .map(|(who, amount)| object! {"who" => *who, "name" => name(who), "amount" => *amount});
-    let faults = view.game.faults.iter().map(|fault| {
-        object! {
-            "who" => fault.who, "name" => name(&fault.who), "what" => broke(fault.what), "round" => fault.round,
-            "lines" => fault.lines.clone(), "ends_the_game" => fault.what.stops(),
-        }
-    });
-    object! {
-        "game" => view.facts.terms.id, "title" => view.facts.terms.title.as_str(), "unit" => view.facts.terms.unit.as_str(),
-        "rounds_settled" => view.game.rounds.iter().filter(|round| round.settle.is_some()).count(),
-        "owed" => owed.collect::<Vec<_>>(), "faults" => faults.collect::<Vec<_>>(), "stopped" => view.game.halted,
-        "complete" => view.game.needs.is_empty(),
-    }
-}
-
-/// What a host pays outside PopperPad, with the lines that prove each amount.
-fn payouts(engine: &Engine, view: &View) -> Json {
-    let settles: Vec<Ref> = view.facts.host.values().map(|said| said.mark.id).collect();
-    let paid = view
-        .game
-        .owed
-        .iter()
-        .map(|(who, amount)| object! {"to" => *who, "amount" => *amount});
-    let body = object! {
-        "schema" => "popperpad/commons/payouts/1", "game" => view.facts.terms.id, "host" => view.facts.terms.host,
-        "unit" => view.facts.terms.unit.as_str(), "paid" => paid.collect::<Vec<_>>(), "pages" => settles,
-        "stopped" => view.game.halted, "read_by" => engine.me(),
-    };
-    let raw = popperpad_commons::value::encode(&body).expect("whole numbers and texts");
-    object! {"sheet" => body, "signature" => hex::encode(engine.store.me().sign(&raw))}
-}
-
 /// A short time for one-off commands: enough to read what is here, without waiting for others.
 const ONE_LOOK: Duration = Duration::from_secs(30);
 
@@ -478,15 +460,19 @@ impl View1 {
         Ok(engine)
     }
 
-    /// The same for commands that change something, which only one program at a time may do.
-    fn act(&self, out: Out<'_>, make: impl FnOnce(&Arc<Engine>) -> Result<Json>) -> Result<()> {
+    /// Do something here, or let the program do it that is open with this folder.
+    fn ask(&self, what: &str, body: &Json) -> Result<Json> {
         let engine = self.engine()?;
         if !engine.acts() {
-            return Err(Error::value(
-                "PopperPad is open with this folder. Do it on its page, or close it first",
-            ));
+            return counter::ask(&engine.store, what, body);
         }
-        show(out, &make(&engine)?, self.json)
+        let said = counter::perform(&LocalDesk::new(engine.clone(), false), what, body)?;
+        engine.tick()?;
+        Ok(said)
+    }
+
+    fn act(&self, out: Out<'_>, what: &str, body: &Json) -> Result<()> {
+        show(out, &self.ask(what, body)?, self.json)
     }
 
     fn show(&self, out: Out<'_>, make: impl FnOnce(&Arc<Engine>) -> Result<Json>) -> Result<()> {

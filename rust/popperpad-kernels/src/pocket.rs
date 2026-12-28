@@ -3,7 +3,11 @@
 //! For every play but the level field: `{"check": program, "find": program | null, "args": [...], "work": fuel,
 //! "search": fuel, "memory": cells, "size": units}`. The check is `main(answer, piece, *args)` and gives the score, or
 //! units for a sweep, or fails with a reason. The search, if the host wrote one, is `main(piece, *args)` and gives an
-//! answer. Every run counts its fuel exactly, so the host knows what a check costs before anybody plays.
+//! answer. `memory` is for the check: a search has [`SEARCH_MEMORY`]. Every run counts its fuel exactly, so the host knows
+//! what a check costs before anybody plays.
+//!
+//! Checks run in the program of everybody who reads a game, and a stranger wrote them. So the limits below are for the
+//! slowest programs we know how to write, which `popperpad-pocket/tests/worst.rs` measures.
 //!
 //! For a level field: `{"make": program, "check": program, "args": [...], "cases": n, "fuel": fuel, "work": fuel,
 //! "memory": cells, "starter": text}`. The answer is a program `main(case)`. After the lock, the draw gives one number
@@ -19,14 +23,19 @@ use popperpad_commons::value::{bad, Fields, MAX_INT};
 use popperpad_core::{object, Json, Result};
 use popperpad_pocket::{compile, run, Limits, Machine, Program, Value};
 
-/// Fuel for one run of a check or a case: half a second of a home computer.
-const MOST_WORK: u64 = 500_000_000;
-/// Fuel for all runs of one check of a level field together: about two seconds.
-const MOST_FIELD: u64 = 2_000_000_000;
+/// Cells of 16 bytes for one run of anything that is checked: half a megabyte, which fits into the fast memory next to a
+/// core. A program that jumps around in more has to wait for the slow memory, 60 to 200 nanoseconds for one step.
+const MOST_MEMORY: u64 = 1 << 15;
+/// The slowest step within [`MOST_MEMORY`], measured on a core with 2 GHz. Most programs need 1 to 3.
+const SLOWEST: u64 = 16;
+/// Fuel for one run of a check or a case: a third of a second for the slowest program, and 0.05 seconds for most.
+const MOST_WORK: u64 = 20_000_000;
+/// Fuel for all runs of one entry of a level field together: two seconds for the slowest programs.
+const MOST_FIELD: u64 = 120_000_000;
 /// A host's search may run for days. Its fuel only bounds the work, nothing is checked with it.
 const MOST_SEARCH: u64 = 1 << 50;
-/// Cells of 16 bytes for one run: 16 MiB, and up to three times that while a list grows.
-const MOST_MEMORY: u64 = 1 << 20;
+/// Cells for a search, which runs in a locked process of its own: 16 MiB, and up to three times that while a list grows.
+const SEARCH_MEMORY: u64 = 1 << 20;
 /// Cases of one draw. More make the luck of the draw smaller but the check slower.
 const MOST_CASES: u64 = 64;
 /// One mark. Sixty-four of them still fit into a number of the commons.
@@ -102,8 +111,11 @@ fn settings(params: &Json) -> Result<Settings> {
             "the program that makes cases",
         )?;
         takes(&field.check, 2 + field.args.len(), "the check")?;
-        if field.cases * (field.fuel + 2 * field.work) > MOST_FIELD {
-            return bad("all runs of one check together may use at most two billion steps");
+        if field.steps() > MOST_FIELD {
+            return bad(format!(
+                "all cases of one entry together may use at most {} steps: take fewer cases, or fewer steps for each",
+                crate::grouped(MOST_FIELD)
+            ));
         }
         return Ok(Settings::Field(field));
     }
@@ -155,6 +167,11 @@ impl Plain {
 }
 
 impl Field {
+    /// The most fuel one entry can use: each case is made, played and marked.
+    fn steps(&self) -> u64 {
+        self.cases * (self.fuel + 2 * self.work)
+    }
+
     /// The number behind each case: the draw, stepped once more for each.
     fn numbers(&self, seed: &Bytes) -> Vec<i64> {
         let mut at = *seed;
@@ -268,7 +285,7 @@ impl Family for Pocket {
                     return bad("the host wrote no search for this problem");
                 };
                 let args = with(vec![piece(shard)], &plain.args);
-                let machine = Machine::start(find, &args, plain.search, plain.memory)?;
+                let machine = Machine::start(find, &args, plain.search, SEARCH_MEMORY)?;
                 Ok(Box::new(Run {
                     machine,
                     plain,
@@ -312,12 +329,10 @@ impl Family for Pocket {
     }
 
     fn estimate(&self, params: &Json, _shard: Option<u64>) -> u64 {
-        // One unit of fuel is about a nanosecond.
         match settings(params) {
-            Ok(Settings::Plain(plain)) => 1 + plain.search / 1_000_000_000,
-            Ok(Settings::Field(field)) => {
-                1 + field.cases * (field.fuel + 2 * field.work) / 1_000_000_000
-            }
+            // Most searches take one or two nanoseconds for a step.
+            Ok(Settings::Plain(plain)) => 1 + plain.search / 700_000_000,
+            Ok(Settings::Field(field)) => 1 + field.steps() * SLOWEST / 1_000_000_000,
             Err(_) => 0,
         }
     }
@@ -369,7 +384,7 @@ impl Family for Pocket {
                 "Steps for one check",
                 1,
                 MOST_WORK,
-                "A step is about a nanosecond.",
+                "A step takes 1 to 3 nanoseconds, and up to 16 in the slowest programs.",
             ),
         ])
     }
@@ -522,13 +537,96 @@ mod tests {
             .is_err());
     }
 
+    fn admits(params: &Json, changes: &[(&str, u64)]) -> bool {
+        let Json::Object(mut params) = params.clone() else {
+            unreachable!()
+        };
+        for (key, value) in changes {
+            params.insert((*key).into(), Json::from(*value));
+        }
+        Pocket.admit(&Json::Object(params)).is_ok()
+    }
+
+    #[test]
+    fn everything_up_to_the_limits_is_admitted_and_nothing_beyond() {
+        let check = plain(4);
+        for (key, most) in [
+            ("work", MOST_WORK),
+            ("memory", MOST_MEMORY),
+            ("search", MOST_SEARCH),
+        ] {
+            assert!(admits(&check, &[(key, most)]), "{key}");
+            assert!(!admits(&check, &[(key, most + 1)]), "{key}");
+        }
+        let field = field_params();
+        let alone = |key, value| {
+            admits(
+                &field,
+                &[("fuel", 1), ("work", 1), ("cases", 1), (key, value)],
+            )
+        };
+        for (key, most) in [
+            ("fuel", MOST_WORK),
+            ("work", MOST_WORK),
+            ("memory", MOST_MEMORY),
+            ("cases", MOST_CASES),
+        ] {
+            assert!(alone(key, most), "{key}");
+            assert!(!alone(key, most + 1), "{key}");
+        }
+        // All cases of an entry together. Each makes a case and marks it, so `work` counts twice.
+        let all =
+            |cases, fuel, work| admits(&field, &[("cases", cases), ("fuel", fuel), ("work", work)]);
+        let each = MOST_FIELD / 8;
+        assert!(all(8, each - 2_000, 1_000));
+        assert!(!all(8, each - 1_999, 1_000));
+        assert!(all(8, 1_000, (each - 1_000) / 2));
+        assert!(!all(8, 1_002, (each - 1_000) / 2));
+        assert!(!all(MOST_CASES, MOST_WORK, MOST_WORK));
+    }
+
+    #[test]
+    fn a_search_has_more_memory_than_a_check() {
+        let many = "def main(piece, goal):\n    xs = [0] * 500000\n    return len(xs) // 250000\n";
+        let Json::Object(mut params) = plain(4) else {
+            unreachable!()
+        };
+        params.insert("find".into(), program(many).unwrap());
+        let mut search = Pocket.find(&Json::Object(params), None, 0, None).unwrap();
+        let last = search.step(1_000_000);
+        assert_eq!(last.best.unwrap().answer, Json::from(2_u64));
+        // The same as a check runs out of memory.
+        let many = "def main(answer, piece, goal):\n    xs = [0] * 32768\n    return 1\n";
+        let Json::Object(mut params) = plain(4) else {
+            unreachable!()
+        };
+        params.insert("check".into(), program(many).unwrap());
+        params.insert("work".into(), Json::from(MOST_WORK));
+        params.insert("memory".into(), Json::from(MOST_MEMORY));
+        let stopped = Pocket.check(&Json::Object(params), None, &Json::from(2_u64), None);
+        assert!(stopped.unwrap_err().message.contains("memory"));
+    }
+
+    #[test]
+    fn a_program_that_makes_many_short_lists_lives_within_the_limits() {
+        // Half a million short lists, which is far more than fits at once.
+        let source = "def main(answer, piece, goal):\n    kept = []\n    for i in range(100000):\n        pair = [i, [i, i + 1], [], [i]]\n        \
+                      if i % 1000 == 0: kept.append(pair)\n    return len(kept)\n";
+        let Json::Object(mut params) = plain(4) else {
+            unreachable!()
+        };
+        params.insert("check".into(), program(source).unwrap());
+        params.insert("work".into(), Json::from(MOST_WORK));
+        params.insert("memory".into(), Json::from(20_000_u64));
+        let score = Pocket.check(&Json::Object(params), None, &Json::from(2_u64), None);
+        assert_eq!(score.unwrap(), 100);
+    }
+
     #[test]
     fn settings_that_could_make_a_check_slow_are_refused() {
         let Json::Object(mut params) = field_params() else {
             unreachable!()
         };
-        params.insert("fuel".into(), Json::from(MOST_WORK));
-        assert!(Pocket.admit(&Json::Object(params.clone())).is_err());
         params.insert("fuel".into(), Json::from(1_000_u64));
         params.insert("cases".into(), Json::from(65_u64));
         assert!(Pocket.admit(&Json::Object(params)).is_err());

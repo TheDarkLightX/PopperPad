@@ -89,6 +89,32 @@ fn an_answer_whose_bytes_come_after_the_settlement() {
     assert_eq!(page.missing, [entry.id]);
 }
 
+/// Eve hands in twice. Nobody has the first answer. The second is on its way, and two witnesses have it, so the host
+/// waits for it however long that takes.
+#[test]
+fn an_answer_that_can_be_had_is_waited_for() {
+    let mut world = World::new();
+    let game = world.open("host", &three(sweep()));
+    let (entry, first) = eve_answers(&mut world, &game);
+    let name = Ref::parse(entry.body.get("answer").unwrap().as_str().unwrap()).unwrap();
+    world.blobs.remove(&name);
+    let seen = object! {"game" => game.id, "seen" => vec![first]};
+    world.say("wit3", "stamp", seen);
+    let shard = entry.body.get("shard").and_then(Json::as_u64).unwrap();
+    let better = object! {"shard" => shard, "score" => 2};
+    answer(&mut world, &game, 0, "eve", shard, &better);
+    world.stamp(&game, &["wit", "wit2"]);
+    let name = world.put(&better);
+    let raw = world.blobs.remove(&name).unwrap();
+    assert!(!settle(&mut world, &game, 0));
+    world.now += 1_000;
+    assert!(!settles(&mut world, &game, 0));
+    world.blobs.insert(name, raw);
+    assert!(settles(&mut world, &game, 0));
+    let got = world.read(&game);
+    assert!(got.faults.is_empty() && eve_is_paid(&world, &got));
+}
+
 #[test]
 fn a_line_that_only_a_dishonest_witness_was_given() {
     let mut world = World::new();
@@ -339,34 +365,38 @@ fn an_honest_player_is_counted_or_the_host_is_stopped() {
     assert!(got.halted && got.faults[0].lines.contains(&opened));
 }
 
-/// Work is dealt although nobody has heard from the witnesses. That is allowed, and costs the host only a mark.
+/// Work is dealt although most witnesses have not been heard, and in one case the third says there is a line that the
+/// host does not have. That is allowed, and costs the host only a mark.
 #[test]
 fn a_host_that_deals_while_witnesses_sleep_is_not_stopped() {
-    let mut world = World::new();
-    let game = world.open("host", &three(sweep()));
-    world.now = 1_990;
-    ask(&mut world, &game, 0, &[("ana", 1), ("eve", 1)]);
-    let hidden = world.person("eve").feed.pop().unwrap();
-    world.stamp(&game, &["host"]);
-    world.person("eve").feed.push(hidden.clone());
-    world.stamp(&game, &["wit", "wit2"]);
-    let slow = ["wit", "wit2"].map(|name| world.person(name).feed.pop().unwrap());
-    world.person("eve").feed.pop();
-    world.now = 2_004;
-    assert!(world.host(&game, "host").is_empty());
-    world.now = 2_005;
-    assert_eq!(world.host(&game, "host"), ["deal 0"]);
-    world.person("eve").feed.push(hidden);
-    for (name, line) in ["wit", "wit2"].into_iter().zip(slow) {
-        world.person(name).feed.push(line);
+    for awake in [&[][..], &["wit3"]] {
+        let mut world = World::new();
+        let game = world.open("host", &three(sweep()));
+        world.now = 1_990;
+        ask(&mut world, &game, 0, &[("ana", 1), ("eve", 1)]);
+        let hidden = world.person("eve").feed.pop().unwrap();
+        world.stamp(&game, &["host"]);
+        world.person("eve").feed.push(hidden.clone());
+        world.stamp(&game, awake);
+        world.stamp(&game, &["wit", "wit2"]);
+        let slow = ["wit", "wit2"].map(|name| world.person(name).feed.pop().unwrap());
+        world.person("eve").feed.pop();
+        world.now = 2_004;
+        assert!(world.host(&game, "host").is_empty());
+        world.now = 2_005;
+        assert_eq!(world.host(&game, "host"), ["deal 0"]);
+        world.person("eve").feed.push(hidden);
+        for (name, line) in ["wit", "wit2"].into_iter().zip(slow) {
+            world.person(name).feed.push(line);
+        }
+        let got = world.read(&game);
+        assert!(!got.halted);
+        assert_eq!(broke(&got), [Broke::Unheard]);
+        let First::Deal(page) = &got.rounds[0].first else {
+            unreachable!()
+        };
+        assert_eq!(page.asks.len(), 1);
     }
-    let got = world.read(&game);
-    assert!(!got.halted);
-    assert_eq!(broke(&got), [Broke::Unheard]);
-    let First::Deal(page) = &got.rounds[0].first else {
-        unreachable!()
-    };
-    assert_eq!(page.asks.len(), 1);
 }
 
 /// Ana opens under a lock that most witnesses saw in time. The host works with the third witness and quotes an honest

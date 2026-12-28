@@ -3,7 +3,9 @@
 pub mod app;
 pub mod say;
 pub mod barter;
+pub mod checks;
 pub mod clock;
+pub mod counter;
 pub mod crew;
 pub mod demo;
 pub mod desk;

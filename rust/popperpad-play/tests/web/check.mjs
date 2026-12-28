@@ -253,7 +253,11 @@ job("first minute: catch a mistake, say yes, see the first job", async (at) => {
     ],
   );
   const told = page.sent.map(([path]) => path);
-  assert.deepEqual(page.sent[told.indexOf("/api/games/fractions/join")]?.[1], { shards: 4 }, "it takes part in what was named");
+  assert.deepEqual(
+    page.sent[told.indexOf("/api/games/fractions/join")]?.[1],
+    { shards: 4 },
+    "it takes part in what was named",
+  );
   assert.ok(told.indexOf("/api/games/fractions/join") > told.lastIndexOf("/api/helper"), "and only after the yes");
   assert.match(await page.locator(".first-done").innerText(), /13 is the smallest number that fits/);
   assert.doesNotMatch(await page.locator(".first-done").innerText(), /Practice/);
@@ -621,7 +625,8 @@ job("the program box keeps the indent and lets Tab out", async (at) => {
   await box.pressSequentially("return 0");
   assert.equal(await box.inputValue(), "def place(parcel, vans, limit):\n    return 0");
   await box.press("Tab");
-  assert.equal(await page.evaluate(() => document.activeElement.innerText), "Practice run");
+  assert.equal(await page.evaluate(() => document.activeElement.tagName), "BUTTON", "Tab leaves the box");
+  await page.getByRole("button", { name: "Practice run" }).focus();
   await page.keyboard.press("Enter");
   await said(page, /vans, \d+\.\d\d% full/);
   assert.deepEqual(page.sent.at(-1)[0], "/api/games/vans/try");
@@ -741,10 +746,7 @@ job("two computers need a place to meet before there is a link", async (at) => {
   await near.getByLabel(/We're in the same place/).check();
   await near.getByRole("button", { name: "Open it and make a link" }).click();
   await near.getByLabel("Your link").waitFor();
-  assert.deepEqual(
-    near.sent.map(([path]) => path).slice(-2),
-    ["/api/people/meet", "/api/people/invite"],
-  );
+  assert.deepEqual(near.sent.map(([path]) => path).slice(-2), ["/api/people/meet", "/api/people/invite"]);
   await close(near);
   const page = await open(at, "alone", { hash: "swaps" });
   assert.equal(await page.getByRole("button", { name: "Make a link" }).count(), 0);
@@ -859,6 +861,73 @@ job("post a problem: the cost is on the page before anything is sent", async (at
   await page.getByLabel(/^Level Field/).check();
   await page.getByLabel("Units for the whole way").fill("0");
   await until(cost, "Nothing");
+  await close(page);
+});
+
+job("post a problem: start from a ready one, and send the settings without a field too", async (at) => {
+  const page = await open(at, "working");
+  const params = { size: 27, beat: 28, graph: "queens" };
+  await page.route("**/api/families", async (route) => {
+    const response = await route.fetch(),
+      known = await response.json();
+    const field = (key, label) => ({ key, label, kind: "int", min: 1, max: 99, help: null });
+    known.families.push({
+      ...known.families.find((family) => family.plays.includes("duel")),
+      name: "colouring",
+      title: "Colour a map with few colours",
+      plays: ["duel"],
+      example: { ...params, size: 7, graph: "lines" },
+      fields: [field("size", "Squares on a side"), field("beat", "Colours to beat")],
+    });
+    known.ready = [
+      {
+        title: "The 27 by 27 board",
+        about: "Are 27 colours enough?",
+        play: "duel",
+        family: "colouring",
+        params,
+        work: 86_400,
+        rounds: 14,
+        pot: 1000,
+        start: 0,
+        target: 1,
+      },
+    ];
+    await route.fulfill({ response, json: known });
+  });
+  await visit(page, "problems/new");
+  await page.getByRole("button", { name: "Start from this: The 27 by 27 board" }).click();
+  await until(() => page.getByLabel("Title").inputValue(), "The 27 by 27 board");
+  assert.equal(await page.locator(".ready-made").count(), 0, "the list makes room for the form");
+  assert.equal(await page.getByLabel("Squares on a side").inputValue(), "27");
+  await page.getByRole("button", { name: "Post it" }).click();
+  const posted = () => page.sent.filter(([to, body]) => to === "/api/games" && !body.look);
+  await until(() => posted().length, 1);
+  assert.deepEqual(posted()[0][1].draft.params, params, "the setting without a field went along");
+  await close(page);
+});
+
+job("a problem that is still on its way appears by itself", async (at) => {
+  const page = await open(at, "working", { hash: "problems" });
+  let asked = 0;
+  await page.route("**/api/games/vans", async (route) => {
+    asked += 1;
+    if (asked > 1) return route.continue();
+    const error = { code: "unknown", say: "We don't know this one yet.", do: null };
+    return route.fulfill({ status: 404, json: { error } });
+  });
+  await page.evaluate(() => (location.hash = "#/problems/vans"));
+  await said(page, "hasn't reached this computer yet");
+  assert.equal(await page.getByRole("link", { name: "All problems" }).count(), 1, "there is a way back");
+  await page.getByRole("textbox", { name: /program/i }).waitFor();
+  await close(page, { allow: /404/ });
+});
+
+job("the small language is explained beside the program", async (at) => {
+  const page = await open(at, "working", { width: 320, height: 700, hash: "problems/vans" });
+  await page.getByRole("button", { name: "What the language can do" }).click();
+  await said(page, "Everything else is as in Python.");
+  await sound(page, "the language card at 320");
   await close(page);
 });
 

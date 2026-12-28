@@ -79,7 +79,7 @@ impl Desk for LocalDesk {
             ["home"] => self.home(),
             ["games"] => self.game_list(),
             ["games", id] => self.game(&name_of(id)?, asked("all") == Some("1")),
-            ["families"] => Ok(post::families()),
+            ["families"] => Ok(post::families(self.engine.now(), &self.engine.me())),
             ["swaps"] => self.swaps(),
             ["people"] => self.people(),
             ["library"] => self.library(asked("query").unwrap_or_default()),
@@ -121,7 +121,7 @@ impl Desk for LocalDesk {
     }
 
     fn watched(&self, open: bool) {
-        self.engine.crew.page(open);
+        self.engine.page(open);
         self.engine.ring();
     }
 }

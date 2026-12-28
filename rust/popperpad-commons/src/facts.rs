@@ -1,6 +1,6 @@
 //! What a reader knows about one game, sorted by what the rules ask for.
 //!
-//! A line "arrived" when the host or a named witness stamped it in time. The game model in `models/commons_round`
+//! A line "arrived" when the host or a named witness stamped it in time. The game model in `rust/popperpad-models`
 //! shows why the witness is needed: a host alone could deny that an opened answer ever came.
 
 use crate::entry::{told_two_stories, Entry};

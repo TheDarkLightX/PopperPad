@@ -3,6 +3,7 @@
 //! The owner decides what to say yes to. From then on the engine does the work, answers for kept files, asks about its
 //! own, and closes circles that everybody agreed to.
 
+use crate::checks::{question, Slice, SLICE};
 use crate::engine::{lock, Engine};
 use popperpad_commons::credit::{
     self, duties, Circle, Duty, Give, Judge, Ledger, Memo, Offer, Order, State, Task, Trust,
@@ -15,12 +16,12 @@ use popperpad_commons::terms::Terms;
 use popperpad_commons::value::bad;
 use popperpad_commons::{object, Entry, Json, Result};
 use popperpad_kernels::{read_answer, MAX_ANSWER};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-/// Answers checked in one turn, so that a flood of them cannot stop everything else.
-const CHECKS: usize = 16;
+/// Answers of strangers that are fetched at a time.
+const FETCHED: usize = 16;
 /// Why the lines and files of somebody I swap with are kept. It gives them no say over what this computer does.
 const PARTNER: &str = "player";
 /// A search somebody asked for: (due, order, family, settings, shard).
@@ -31,6 +32,8 @@ pub struct Books {
     book: Option<Arc<Ledger>>,
     memo: Memo,
     stale: bool,
+    /// Whether answers still wait for their check. The next turn goes on with them.
+    unread: bool,
     /// Bytes that were asked for and not here. The book is read again when one of them arrives.
     lacking: BTreeSet<Ref>,
     /// Answers of strangers that are being fetched.
@@ -45,7 +48,7 @@ pub struct Books {
 
 struct Reader<'a> {
     engine: &'a Engine,
-    left: Cell<usize>,
+    slice: Slice<'a>,
     lacking: RefCell<BTreeSet<Ref>>,
 }
 
@@ -71,13 +74,21 @@ impl World for Reader<'_> {
 
 impl Judge for Reader<'_> {
     fn check(&self, order: &Order, answer: &[u8]) -> Option<Result<u64>> {
-        // What this version cannot check is nobody's mistake.
-        popperpad_kernels::get(&order.family)?
-            .admit(&order.params)
-            .ok()?;
-        let left = self.left.get().checked_sub(1)?;
-        self.left.set(left);
-        Some(judge(order, answer))
+        // Two strangers can settle between themselves whether an answer holds. Checking it here would let anybody make
+        // everybody's computer work.
+        if !self.engine.concerns(order) {
+            return None;
+        }
+        let question = question(&order.id, order.shard, answer, None);
+        let found = self
+            .slice
+            .check(question, answer, || judge(order, answer))?;
+        // What this version cannot check is nobody's mistake. Reading the settings again is only needed then.
+        let family = popperpad_kernels::get(&order.family)?;
+        if found.is_err() && family.admit(&order.params).is_err() {
+            return None;
+        }
+        Some(found)
     }
 }
 
@@ -162,12 +173,13 @@ impl Engine {
             .map(|(terms, view)| (*terms, &view.game));
         let reader = Reader {
             engine: self,
-            left: Cell::new(CHECKS),
+            slice: Slice::new(self, SLICE),
             lacking: RefCell::default(),
         };
         let book = Arc::new(credit::fold_feeds(feeds, games, &reader, &mut books.memo));
         // Whatever was left unchecked is looked at in the next turn.
-        books.stale = reader.left.get() == 0;
+        books.stale = false;
+        books.unread = reader.slice.unfinished();
         books.lacking = reader.lacking.into_inner();
         books.people = book
             .deals
@@ -218,12 +230,12 @@ impl Engine {
                 }
             }
         }
-        let skip = usize::try_from(now / 60).unwrap_or(0) * CHECKS % names.len().max(1);
+        let skip = usize::try_from(now / 60).unwrap_or(0) * FETCHED % names.len().max(1);
         let chosen: BTreeSet<Ref> = names
             .iter()
             .cycle()
             .skip(skip)
-            .take(CHECKS.min(names.len()))
+            .take(FETCHED.min(names.len()))
             .copied()
             .collect();
         let old = std::mem::replace(&mut lock(&self.books).wanted, chosen.clone());
@@ -257,6 +269,13 @@ impl Engine {
         lock(&self.books).released.clear();
         self.ring();
         Ok(())
+    }
+
+    /// Whether an order is about the owner or people they know, or is paid in their promises.
+    fn concerns(&self, order: &Order) -> bool {
+        let known = |who: &Key| *who == self.me() || self.is_contact(who);
+        let named = [Some(order.author), order.to, order.issuer];
+        named.iter().flatten().any(known)
     }
 
     #[must_use]
@@ -333,9 +352,12 @@ impl Engine {
         let arrived = |name: &Ref| self.store.has_blob(name).unwrap_or(false);
         {
             let mut books = lock(&self.books);
-            books.stale |= books.lacking.iter().any(arrived);
+            books.stale |= books.unread || books.lacking.iter().any(arrived);
         }
         let book = self.book();
+        if lock(&self.books).unread {
+            self.ring(); // go on at once
+        }
         self.fetch_answers(&book, now)?;
         self.clear_shelf(&book, now)?;
         // Trouble with one request stops no other.

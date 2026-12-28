@@ -24,6 +24,8 @@ struct Frame {
     base: usize,
     /// The place for the result.
     to: u8,
+    /// The caller has waited since the last sweep.
+    swept: bool,
 }
 
 /// A program that runs a little at a time.
@@ -115,8 +117,7 @@ impl Machine {
             let price = u64::from(code.owed[self.at]);
             if self.heap.due {
                 if let Some(live) = code.sweeps[self.at] {
-                    self.heap
-                        .sweep(&self.places[..self.base + usize::from(live)]);
+                    self.sweep(self.base + usize::from(live));
                 }
             }
             let exit = if price > all {
@@ -149,6 +150,20 @@ impl Machine {
         };
         self.over = true;
         Some(Err(self.stop(halt)))
+    }
+
+    /// Clears away the lists that none of the first `live` places leads to.
+    fn sweep(&mut self, live: usize) {
+        // Whoever waits below another waiting call has waited longer.
+        let waited = self.frames.partition_point(|frame| frame.swept);
+        let same = self
+            .frames
+            .get(waited)
+            .map_or(self.base, |frame| frame.base);
+        self.heap.sweep(&self.places[..live], same);
+        self.frames[waited..]
+            .iter_mut()
+            .for_each(|frame| frame.swept = true);
     }
 
     fn give(&mut self, cell: Cell) -> Done<Ran> {
@@ -519,6 +534,7 @@ impl Machine {
                         at: at + 1,
                         base: self.base,
                         to: a,
+                        swept: false,
                     });
                     self.base += usize::from(first);
                     if self.places.len() < self.base + WINDOW {

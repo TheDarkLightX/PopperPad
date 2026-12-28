@@ -1972,6 +1972,7 @@ legend {
 /* the editor */
 .editor {
   display: grid;
+  margin: 14px 0 16px;
   grid-template-columns: auto 1fr;
   background: var(--page);
   border: 1.5px solid var(--edge);
@@ -2945,6 +2946,10 @@ legend {
 }
 .ready-made > p {
   margin: 18px 0 30px;
+}
+/* With an answer open, the time stays beside the first line. */
+.sent li:has(.note) {
+  align-items: start;
 }
 @media print {
   .top,

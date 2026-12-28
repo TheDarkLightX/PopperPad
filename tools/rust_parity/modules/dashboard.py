@@ -29,10 +29,11 @@ def _record(schema: Any, ref: Any = None) -> list[Any]:
 SOUND = [["init"], _commit(*RECIPES, *HYPOTHESES), *([["put_blob", "00", "a/b"]] * 12)]
 DAMAGE = [["write", file_of(ref), "7b7d"] for ref in (*H, *R)]
 NAMED = {"schema": "popperpad/domain/v1", "domain_id": "d", "name": "n"}
+# Emoji are only among the random calls, because releases of ``rich`` differ about their width.
 # Names of schemas, as anybody can write them into a log and a store.
 SCHEMAS = (
     "x", "", " ", "a b", "  a  b  ", "a" * 200, "aaa " * 60, "[red]x[/]", "[/x]", ":smile:", "\x1b[2J", "a\tb\nc\r\x1c\x85d", "é", "漢字 漢字漢字漢字漢字漢字漢字漢字漢字漢字 漢字", "a漢b字" * 12, "e\u0301" * 40, "\u0301" * 5, "\u202e\u200d\ufeff\u00ad",
-    "\u2764\ufe0f\u2764\ufe0f " * 20, "\ufe0fa", "\u00a0a\u00a0", "https://example.org/a?b=c", "1 2.5 True None 'x'", "\U0001f600" * 30, "\ue000", "\u2028",
+    "\ufe0fa", "\u00a0a\u00a0", "https://example.org/a?b=c", "1 2.5 True None 'x'", "\U0001f600" * 30, "\ue000", "\u2028",
 )  # fmt: skip
 WIDTHS = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 17, 20, 24, 30, 37, 38, 39, 40, 41, 55, 59, 60, 61, 80, 200)
 

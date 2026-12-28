@@ -85,12 +85,18 @@ impl Family for Labs {
          clearly. The best rows are proved for lengths up to 66, and beyond that only the best found so far is known."
     }
 
+    fn fits(&self, play: Play, params: &Json) -> Result<()> {
+        let (beat, proved) = best(params)?;
+        crate::read::beatable(play, beat, proved, true)
+    }
+
     fn uses(&self) -> &'static [Use] {
         &[Use::Game(Play::Relay), Use::Game(Play::Duel), Use::Order]
     }
 
     fn admit(&self, params: &Json) -> Result<()> {
-        settings(params).map(|_| ())
+        let (beat, proved) = best(params)?;
+        crate::read::possible(beat, proved, true)
     }
 
     fn check(
@@ -374,6 +380,11 @@ impl Search for Walk {
             over: over(self),
         }
     }
+}
+
+fn best(params: &Json) -> Result<(u64, Option<u64>)> {
+    let (length, beat) = settings(params)?;
+    Ok((beat, lowest(length)))
 }
 
 /// The proved lowest energy, if it is known.

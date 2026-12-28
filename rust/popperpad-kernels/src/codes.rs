@@ -99,6 +99,18 @@ impl Settings {
         binomial(u64::from(self.n), u64::from(self.w))
     }
 
+    /// The most words, where that is proved: all words for distance 2, words without a common one for distance 2w,
+    /// and Andries Brouwer's table for distance 4 and weight 3.
+    fn proved(&self) -> Option<u64> {
+        let (n, d, w) = (u64::from(self.n), self.d, self.w);
+        match (d, w, n) {
+            (2, _, _) => Some(self.space()),
+            (d, w, n) if d == 2 * w => Some(n / u64::from(w)),
+            (4, 3, 6..=12) => Some([4, 7, 8, 12, 13, 17, 20][n as usize - 6]),
+            _ => None,
+        }
+    }
+
     /// Words that differ from one word in fewer than d places.
     fn neighbours(&self) -> u64 {
         let (n, w) = (u64::from(self.n), u64::from(self.w));
@@ -128,7 +140,13 @@ impl Family for Codes {
     }
 
     fn admit(&self, params: &Json) -> Result<()> {
-        settings(params).map(|_| ())
+        let s = settings(params)?;
+        crate::read::possible(s.beat, s.proved(), false)
+    }
+
+    fn fits(&self, play: Play, params: &Json) -> Result<()> {
+        let s = settings(params)?;
+        crate::read::beatable(play, s.beat, s.proved(), false)
     }
 
     fn check(

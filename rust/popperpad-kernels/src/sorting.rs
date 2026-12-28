@@ -45,6 +45,15 @@ fn network(wires: usize, beat: u64, answer: &Json) -> Result<Vec<(usize, usize)>
         .collect()
 }
 
+/// Proved for up to 12 wires.
+const PROVED_UP_TO: usize = 12;
+
+fn best(params: &Json) -> Result<(u64, Option<u64>)> {
+    let (wires, beat) = settings(params)?;
+    let proved = (wires <= PROVED_UP_TO).then(|| u64::from(FEWEST[wires - 2]));
+    Ok((beat, proved))
+}
+
 /// Whether the network sorts every row of zeros and ones.
 pub fn sorts(wires: usize, network: &[(usize, usize)]) -> bool {
     let words = (1_usize << wires).div_ceil(64);
@@ -85,12 +94,18 @@ impl Family for Sorting {
          the list used here does not show yet. Up to 12, this is practice."
     }
 
+    fn fits(&self, play: Play, params: &Json) -> Result<()> {
+        let (beat, proved) = best(params)?;
+        crate::read::beatable(play, beat, proved, true)
+    }
+
     fn uses(&self) -> &'static [Use] {
         &[Use::Game(Play::Relay), Use::Game(Play::Duel), Use::Order]
     }
 
     fn admit(&self, params: &Json) -> Result<()> {
-        settings(params).map(|_| ())
+        let (beat, proved) = best(params)?;
+        crate::read::possible(beat, proved, true)
     }
 
     fn check(

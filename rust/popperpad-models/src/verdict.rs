@@ -9,7 +9,7 @@ use popperpad_commons::{object, Json};
 use std::collections::BTreeMap;
 use std::ops::{BitAnd, BitOr, Not};
 
-/// Written by `zeno-fcis synth run` from `made/verdict.json`. Never edited.
+/// Written by `zeno-fcis synth run` from [`problem`], which `export` saves as `verdict.json`. Never edited.
 #[path = "../made/verdict.rs"]
 #[allow(clippy::all, clippy::pedantic)]
 pub mod found;

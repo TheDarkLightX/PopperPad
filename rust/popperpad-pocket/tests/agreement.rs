@@ -73,7 +73,7 @@ impl Trial<'_> {
 
     fn check(&mut self) {
         let fuel = [200, 3_000, 30_000, 300_000, 1_000_000][self.random.below(5)];
-        let memory = [50, 2_000, 150_000, 1_000_000][self.random.below(4)];
+        let memory = [50, 2_000, 20_000, 150_000, 1_000_000][self.random.below(5)];
         let first = self.compare(fuel, memory);
         self.seen.count(&first.outcome);
         // The exact fuel is enough for the same end, and one less is not. The same goes for memory.

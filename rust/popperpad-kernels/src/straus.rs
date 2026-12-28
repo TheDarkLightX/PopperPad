@@ -68,6 +68,12 @@ impl Settings {
         Ok(self.first + shard * self.size)
     }
 
+    /// Whether a number is a unit of work. Among the hard numbers only primes are: a composite n = a·p follows from a
+    /// smaller one, since 4/p = 1/x + 1/y + 1/z gives 4/n = 1/ax + 1/ay + 1/az.
+    fn counts(&self, n: u64) -> bool {
+        !self.hard || prime(n)
+    }
+
     fn number(&self, unit: u64) -> u64 {
         if self.hard {
             840 * (unit / 6) + HARD[(unit % 6) as usize]
@@ -75,6 +81,41 @@ impl Settings {
             unit
         }
     }
+}
+
+/// Deterministic Miller–Rabin: the first twelve primes as bases decide every number below 3.3·10^24 (Sorenson and
+/// Webster, Math. Comp. 86, 2017), and the numbers here are below 2^61.
+pub fn prime(n: u64) -> bool {
+    const BASES: [u64; 12] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37];
+    if n < 2 {
+        return false;
+    }
+    if let Some(base) = BASES.iter().find(|b| n % **b == 0) {
+        return n == *base;
+    }
+    let (mut odd, mut twos) = (n - 1, 0);
+    while odd % 2 == 0 {
+        odd /= 2;
+        twos += 1;
+    }
+    let times = |a: u64, b: u64| (u128::from(a) * u128::from(b) % u128::from(n)) as u64;
+    BASES.iter().all(|base| {
+        let (mut x, mut e, mut power) = (1, odd, *base);
+        while e > 0 {
+            if e & 1 == 1 {
+                x = times(x, power);
+            }
+            power = times(power, power);
+            e >>= 1;
+        }
+        if x == 1 || x == n - 1 {
+            return true;
+        }
+        (1..twos).any(|_| {
+            x = times(x, x);
+            x == n - 1
+        })
+    })
 }
 
 /// Whether a row gives three fractions for n. No product here leaves 128 bits: n and x are below 2^61.
@@ -213,14 +254,24 @@ impl Family for Straus {
     ) -> Result<u64> {
         let settings = settings(params)?;
         let (from, size) = (settings.from(shard)?, settings.size as usize);
+        let mut units = 0;
         for (unit, item) in (from..).zip(items(answer, size..=size)?) {
             let n = settings.number(unit);
+            if !settings.counts(n) {
+                if !item.is_null() {
+                    return bad(format!(
+                        "{n} follows from one of its factors, so its row is null"
+                    ));
+                }
+                continue;
+            }
             let [q, d, kind] = row::<3>(item)?;
             if !holds(n, [uint(q, MAX_INT)?, uint(d, MAX_INT)?, uint(kind, 1)?]) {
                 return bad(format!("the row for {n} does not give 4/{n}"));
             }
+            units += 1;
         }
-        Ok(settings.size)
+        Ok(units)
     }
 
     fn find(
@@ -248,6 +299,10 @@ impl Family for Straus {
         for (unit, item) in (from..).zip(items(answer, 0..=settings.size as usize)?.iter().take(10))
         {
             let n = settings.number(unit);
+            if item.is_null() {
+                lines.push(format!("{n} is not prime, so it follows from a factor"));
+                continue;
+            }
             let [q, d, kind] = row::<3>(item)?;
             let row = [uint(q, MAX_INT)?, uint(d, MAX_INT)?, uint(kind, 1)?];
             lines.push(if holds(n, row) {
@@ -333,7 +388,8 @@ struct Line {
     unit: u64,
     /// The last q tried for this unit, or 0.
     q: u64,
-    rows: Vec<Row>,
+    /// None for a number that is not a unit.
+    rows: Vec<Option<Row>>,
     stuck: bool,
 }
 
@@ -343,6 +399,13 @@ impl Search for Line {
         let mut spent = 0;
         while spent < work && (self.rows.len() as u64) < size && !self.stuck {
             let n = self.settings.number(self.unit);
+            if self.q == 0 && !self.settings.counts(n) {
+                // A test for primes costs about as much as a thousand plain steps.
+                spent += 1_000;
+                self.rows.push(None);
+                self.unit += 1;
+                continue;
+            }
             self.q += if self.q == 0 { 4 - n % 4 } else { 4 };
             // Looking up the small primes of one x costs a division each.
             spent += 200;
@@ -350,15 +413,20 @@ impl Search for Line {
                 // No row of this form for n. For a number above 1 that would be news.
                 self.stuck = true;
             } else if let Some(row) = look(n, self.q) {
-                self.rows.push(row);
+                self.rows.push(Some(row));
                 self.unit += 1;
                 self.q = 0;
             }
         }
         let done = self.rows.len() as u64;
         let best = (done == size).then(|| Found {
-            answer: Json::Array(self.rows.iter().map(|r| Json::from(r.to_vec())).collect()),
-            score: size,
+            answer: Json::Array(
+                self.rows
+                    .iter()
+                    .map(|r| r.map_or(Json::Null, |r| Json::from(r.to_vec())))
+                    .collect(),
+            ),
+            score: self.rows.iter().filter(|r| r.is_some()).count() as u64,
         });
         Progress {
             done,
@@ -424,7 +492,12 @@ mod tests {
     fn it_works_beyond_ten_to_the_eighteen() {
         let params = shard(MAX_INT - 100_000, 1_000, "hard");
         let found = finish(&Straus, &params, Some(3)).unwrap();
-        assert_eq!(found.score, 1_000);
+        // Only the primes count, about one in ten of these numbers.
+        assert!((50..250).contains(&found.score), "{}", found.score);
+        assert_eq!(
+            Straus.check(&params, Some(3), &found.answer, None).unwrap(),
+            found.score
+        );
         let last = settings(&params).unwrap().number(MAX_INT);
         assert!(last > 1_000_000_000_000_000_000 && u128::from(last).pow(2) < 1 << 122);
     }
@@ -438,6 +511,52 @@ mod tests {
             let first = 4 - n % 4;
             assert!((0..8).any(|i| look(n, first + 4 * i).is_some()), "{n}");
         }
+    }
+
+    #[test]
+    fn the_test_for_primes_agrees_with_dividing() {
+        for n in 0..20_000 {
+            let by_hand = n > 1 && (2..n).take_while(|d| d * d <= n).all(|d| n % d > 0);
+            assert_eq!(prime(n), by_hand, "{n}");
+        }
+        // Strong pseudoprimes to the first bases, and primes near the top.
+        for n in [
+            2_047,
+            3_215_031_751,
+            341_550_071_728_321,
+            3_825_123_056_546_413_051,
+        ] {
+            assert!(!prime(n), "{n}");
+        }
+        assert!(prime((1 << 61) - 1));
+        assert!(!prime((1 << 61) + 1));
+    }
+
+    #[test]
+    fn a_hard_number_that_is_not_prime_has_no_row_and_a_prime_needs_one() {
+        let params = shard(1, 200, "hard");
+        let found = finish(&Straus, &params, Some(0)).unwrap();
+        let Json::Array(rows) = &found.answer else {
+            unreachable!()
+        };
+        let s = settings(&params).unwrap();
+        let primes = (1..201).filter(|unit| prime(s.number(*unit))).count() as u64;
+        assert_eq!(found.score, primes);
+        let at = |want: bool| {
+            (1..201)
+                .position(|unit| prime(s.number(unit)) == want)
+                .unwrap()
+        };
+        let mut skipped = rows.clone();
+        skipped[at(true)] = Json::Null;
+        assert!(Straus
+            .check(&params, Some(0), &Json::Array(skipped), None)
+            .is_err());
+        let mut filled = rows.clone();
+        filled[at(false)] = rows[at(true)].clone();
+        assert!(Straus
+            .check(&params, Some(0), &Json::Array(filled), None)
+            .is_err());
     }
 
     #[test]

@@ -4,13 +4,16 @@
 
 use crate::node::{Node, Pace};
 use popperpad_commons::name::Key;
-use popperpad_commons::{object, Result};
+use popperpad_commons::{object, Json, Result};
 use popperpad_kernels::templates;
 use popperpad_net::{open_home, Store};
 use std::path::Path;
 
 /// A round of an hour takes a minute and a half.
 const SPEED: u32 = 40;
+/// Seconds of the pond between the lock and the opening of a game with sealed answers. When a program is drawn for them,
+/// the lock has half of this to reach the witnesses: three real seconds, also on a busy computer.
+const HEARD: u64 = 240;
 const WITNESSES: [&str; 3] = ["witness-1", "witness-2", "witness-3"];
 const HELPERS: [&str; 3] = ["helper-1", "helper-2", "helper-3"];
 
@@ -81,7 +84,9 @@ impl Pond {
         witnesses.sort_unstable();
         let mut games = Vec::new();
         for template in templates::club_night() {
-            games.push(host.host(template.body(host.now(), &witnesses)?)?.id);
+            let mut body = template.body_for(host.now(), &witnesses, &host.me())?;
+            linger(&mut body);
+            games.push(host.host(body)?.id);
         }
         for helper in &self.others[1 + WITNESSES.len()..] {
             helper.engine.crew.change(&helper.engine.store, |rules| {
@@ -98,6 +103,16 @@ impl Pond {
     pub fn close(self) {
         self.mine.stop();
         self.others.into_iter().for_each(Node::stop);
+    }
+}
+
+/// Give the witnesses of a game with sealed answers enough real time between the lock and the opening.
+fn linger(body: &mut Json) {
+    let sealed = body.get("play").and_then(Json::as_str) != Some("sweep");
+    if let Json::Object(fields) = body {
+        if let Some(Json::Object(clock)) = fields.get_mut("clock").filter(|_| sealed) {
+            clock.insert("ask".to_owned(), HEARD.into());
+        }
     }
 }
 

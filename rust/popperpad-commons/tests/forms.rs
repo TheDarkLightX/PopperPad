@@ -477,3 +477,40 @@ fn pages_are_accepted_only_as_their_exact_bytes() {
     assert!(page::read(&encode(&long).unwrap(), &Ref::of(&encode(&long).unwrap())).is_err());
     assert!(Key::parse(&"AB".repeat(32)).is_err() && Key::parse(&"a".repeat(63)).is_err());
 }
+
+/// A deal has one spelling: the shards of everybody as few rising ranges.
+#[test]
+fn dealt_shards_are_written_in_one_way_only() {
+    let mut world = World::new();
+    let game = world.open("host", &sweep());
+    sweep_round(&mut world, &game, 0, PLAIN, &[("ana", 4)]);
+    let good = world.first(&game, 0).json();
+    let read = |ranges: Vec<Vec<u64>>| {
+        let mut page = good.clone();
+        let row = vec![Json::from(world.people["ana"].id), ranges.into()];
+        set(&mut page, "dealt", vec![row]);
+        First::read(&page)
+    };
+    assert_eq!(read(vec![vec![0, 4]]), First::read(&good));
+    assert!(read(vec![vec![0, 2], vec![3, 2]]).is_ok());
+    for wrong in [
+        vec![vec![0, 2], vec![2, 2]],
+        vec![vec![0, 2], vec![1, 2]],
+        vec![vec![3, 1], vec![0, 1]],
+        vec![vec![0, 0]],
+        vec![vec![0, MAX_BUDGET + 1]],
+    ] {
+        assert!(read(wrong).is_err());
+    }
+}
+
+#[test]
+fn a_host_cannot_be_its_own_witness() {
+    let mut world = World::new();
+    let mut body = world.body(&relay());
+    let people = [world.id("wit"), world.id("host")];
+    set(&mut body, "witnesses", vec![people[0]]);
+    assert!(matches!(announce(&mut world, body.clone()), Some(Ok(_))));
+    set(&mut body, "witnesses", people.to_vec());
+    assert!(matches!(announce(&mut world, body), Some(Err(_))));
+}

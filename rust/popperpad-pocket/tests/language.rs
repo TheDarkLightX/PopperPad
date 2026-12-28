@@ -3,7 +3,7 @@
 use popperpad_core::json::{dumps, loads, Layout};
 use popperpad_core::Json;
 use popperpad_pocket::{
-    compile, run, Limits, Machine, Program, Ran, Stop, Value, MAX_PROGRAM, POLL,
+    compile, run, Limits, Machine, Program, Ran, Stop, Value, FREE_CELLS, MAX_PROGRAM, POLL,
 };
 
 fn read(text: &str) -> Value {
@@ -520,7 +520,8 @@ def main(n):
     if n: return xs[0] + len(range(9)) + (1 >> range(9)) + n ** 2 + n ** 2 + n ** 2
 ";
     let program = compile(source).unwrap();
-    for n in [100, 65_501, 65_508, 65_520, 65_530, 65_540] {
+    let free = FREE_CELLS as i64;
+    for n in [100, free - 35, free - 28, free - 16, free - 6, free + 4] {
         let end = |fuel| run(&program, &[Value::Int(n)], Limits::new(fuel, 1 << 20));
         let (call, first) = (5 + 2, 1 + (16 + 1) + 1 + (16 + n as u64));
         let second = 1 + 1 + 1 + (16 + 9) + 1 + 1 + (16 + 9) + 1;
@@ -643,7 +644,7 @@ def dust(x):
 #[test]
 fn a_sweep_happens_at_exactly_its_count() {
     // Each turn makes one cell of garbage, so the most cells in use are one more than the count that is waited for:
-    // twice the 4 cells that were kept, and 65,536.
+    // twice the 4 cells that were kept, and the free ones.
     let source = "def main(n):\n    xs = []\n    for i in range(n):\n        xs.append(i)\n        xs.pop()\n";
     let most = |n| {
         let ran = run(
@@ -654,8 +655,8 @@ fn a_sweep_happens_at_exactly_its_count() {
         ran.unwrap().memory
     };
     assert_eq!(most(100), 104);
-    assert_eq!(most(65_000), 65_004);
-    assert_eq!(most(300_000), 2 * 4 + 65_536 + 1);
+    assert_eq!(most(4_000), 4_004);
+    assert_eq!(most(300_000), 2 * 4 + FREE_CELLS + 1);
 }
 
 #[test]
@@ -966,5 +967,43 @@ fn the_manual_is_right() {
         ),
     ] {
         assert!(manual.contains(&text), "{text}");
+    }
+}
+
+#[test]
+fn a_sweep_below_waiting_calls_keeps_what_they_wait_with() {
+    // Each call waits with lists of its own while deeper ones make garbage, return, and call again.
+    let source = "
+def main(depth):
+    return down(depth, [7])
+
+def down(n, given):
+    if n == 0:
+        return dust(given)
+    mine = [n]
+    first = sum([n] + down(n - 1, mine))
+    second = sum([n] + down(n // 3, mine + given))
+    return [mine[0], given[0], first % 1000 + second % 1000, sum(dust(mine))]
+
+def dust(xs):
+    for i in range(6):
+        ys = [xs, i] * 900
+    return [ys[0][0], len(ys)]
+";
+    fn dust(first: i64) -> Vec<i64> {
+        vec![first, 1_800]
+    }
+    fn down(n: i64, given: i64) -> Vec<i64> {
+        if n == 0 {
+            return dust(given);
+        }
+        let first = n + down(n - 1, n).iter().sum::<i64>();
+        let second = n + down(n / 3, n).iter().sum::<i64>();
+        let sum = first % 1_000 + second % 1_000;
+        vec![n, given, sum, dust(n).iter().sum()]
+    }
+    for depth in [1, 5, 12] {
+        let expected = Value::from(down(depth, 7));
+        assert_eq!(eval(source, &format!("[{depth}]")), Ok(expected), "{depth}");
     }
 }

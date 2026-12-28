@@ -5,6 +5,7 @@ mod common;
 use common::games::*;
 use common::world::{Setup, World};
 use popperpad_commons::facts::Upto;
+use popperpad_commons::moves::MOST_TRIES;
 use popperpad_commons::pages::{Basis, Deal, First, Lock, Paid, Scored, Settle};
 use popperpad_commons::rounds::window;
 use popperpad_commons::seats::{MOST_NEW, MOST_ON_SEAT, MOST_SEATED};
@@ -228,4 +229,20 @@ fn a_crowd_of_guests_shares_one_seat() {
     assert_eq!(dealt(&world, ana), (1 + MOST_ON_SEAT, 3));
     let got = world.read(&game);
     assert!(got.faults.is_empty() && got.needs.is_empty());
+}
+
+#[test]
+fn one_key_is_confirmed_a_few_times_a_round() {
+    let mut world = World::new();
+    let game = world.open("host", &sweep());
+    world.now = window(&game, 0).start - 10;
+    for n in 0..100 {
+        let body = object! {"game" => game.id, "round" => 0, "units" => n + 1};
+        world.stranger(key(1), n, "ask", body);
+    }
+    // However often it is asked, and with some of them confirmed already.
+    for _ in 0..3 {
+        world.stamp(&game, &["wit"]);
+        assert_eq!(stamped(&world, "wit"), MOST_TRIES);
+    }
 }

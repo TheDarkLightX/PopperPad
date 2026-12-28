@@ -144,7 +144,7 @@ pub struct Limits<'a> {
     pub fuel: u64,
     /// In cells of 16 bytes: 4 for a list and 1 for each item, at most [`MAX_CELLS`]. The computer can need three times
     /// as much while a list grows. A program that makes many short-lived lists needs twice what it keeps, plus
-    /// [`FREE_CELLS`].
+    /// [`FREE_CELLS`]. Little memory also bounds the time: see [`price`].
     pub memory: u64,
     /// Asked about every [`POLL`] fuel, with the fuel used so far, whether to go on.
     pub poll: Option<&'a mut dyn FnMut(u64) -> bool>,

@@ -61,6 +61,8 @@ struct Inside {
     sensors: Sensors,
     jobs: BTreeMap<String, Running>,
     page_open: bool,
+    /// Whether there was something to start at the last turn.
+    more: bool,
     /// Searches that ended without a better answer: game -> the round they were for.
     fruitless: BTreeMap<Ref, u64>,
     /// Seconds of work before this start.
@@ -120,6 +122,7 @@ impl Crew {
             sensors: sensors(),
             jobs: BTreeMap::new(),
             page_open: false,
+            more: false,
             fruitless: BTreeMap::new(),
             seconds,
             closed: false,
@@ -133,6 +136,9 @@ impl Crew {
         let text = {
             let mut inside = lock(&self.0);
             edit(&mut inside.rules);
+            if !inside.rules.on || inside.rules.paused_until.is_some() {
+                inside.workers.pause(); // at once, and the next look decides what else to do
+            }
             encode(&inside.rules.json())?
         };
         store.set_setting(
@@ -143,7 +149,11 @@ impl Crew {
 
     /// The helper stops with the page unless its owner chose otherwise.
     pub fn page(&self, open: bool) {
-        lock(&self.0).page_open = open;
+        let mut inside = lock(&self.0);
+        inside.page_open = open;
+        if !open && !inside.rules.keep_going {
+            inside.workers.pause();
+        }
     }
 
     #[must_use]
@@ -173,54 +183,52 @@ impl Crew {
         inside.workers.close();
     }
 
-    /// One turn: decide whether the helper may run, take in what it found, and give it something to do.
+    /// Decide whether the helper may run now, and make it so. This has a thread of its own, because stopping must never
+    /// wait for anything else that this program does.
+    pub fn mind(&self, now: u64, online: bool) {
+        let mut inside = lock(&self.0);
+        if inside.closed {
+            return;
+        }
+        inside.sensors = sensors();
+        let situation = Situation {
+            now,
+            second_of_day: second_of_day(now),
+            page_open: inside.page_open,
+            has_job: inside.more || !inside.jobs.is_empty(),
+            online,
+        };
+        inside.state = decide(&inside.rules, &inside.sensors, &situation, &inside.state);
+        let (cores, share) = inside.rules.allowed(&inside.sensors);
+        inside.workers.share(share);
+        if inside.state.may_run {
+            inside.workers.resume();
+            inside.idle = None;
+        } else {
+            inside.workers.pause();
+        }
+        // A paused job keeps its memory. That is fine for a few minutes, unless somebody else needs it now.
+        let may_run = inside.state.may_run;
+        let idle = now.saturating_sub(*inside.idle.get_or_insert(now));
+        let long = !may_run && (idle >= LONGEST_PAUSE || !inside.rules.on);
+        if long || inside.state.hold == Some(Hold::Memory) {
+            inside.keep(0);
+        } else {
+            inside.keep(usize::try_from(cores).unwrap_or(1));
+        }
+    }
+
+    /// One turn: take in what the helper found, and give it something to do if it may run.
     pub fn turn(&self, engine: &Engine) -> Result<()> {
         let choices = self.choices(engine);
-        let now = engine.now();
-        let online = engine.online();
-        let (state, cores, share, notes) = {
-            let mut inside = lock(&self.0);
-            if inside.closed {
-                return Ok(());
-            }
-            inside.sensors = sensors();
-            let situation = Situation {
-                now,
-                second_of_day: second_of_day(now),
-                page_open: inside.page_open,
-                has_job: !choices.is_empty() || !inside.jobs.is_empty(),
-                online,
-            };
-            inside.state = decide(&inside.rules, &inside.sensors, &situation, &inside.state);
-            let state = inside.state.clone();
-            let (cores, share) = inside.rules.allowed(&inside.sensors);
-            let cores = usize::try_from(cores).unwrap_or(1);
-            inside.workers.share(share);
-            if state.may_run {
-                inside.workers.resume();
-                inside.idle = None;
-            } else {
-                inside.workers.pause();
-            }
-            // A paused job keeps its memory. That is fine for a few minutes, unless somebody else needs it now.
-            let idle = now.saturating_sub(*inside.idle.get_or_insert(now));
-            let long = !state.may_run && (idle >= LONGEST_PAUSE || !inside.rules.on);
-            if long || state.hold == Some(Hold::Memory) {
-                inside.keep(0);
-            } else {
-                inside.keep(cores);
-            }
-            let notes = inside.workers.poll();
-            (state, cores, share, notes)
-        };
+        lock(&self.0).more = !choices.is_empty();
+        self.mind(engine.now(), engine.online());
+        let notes = lock(&self.0).workers.poll();
         for note in notes {
             self.hear(engine, note)?;
         }
         self.drop_stale(engine)?;
-        if state.may_run {
-            self.fill(&choices, cores, share)?;
-        }
-        Ok(())
+        self.fill(&choices)
     }
 
     /// Give up jobs whose time is over. The best answer of a record search is kept as it is found.
@@ -242,8 +250,13 @@ impl Crew {
         Ok(())
     }
 
-    fn fill(&self, choices: &[Choice], cores: usize, share: u64) -> Result<()> {
+    fn fill(&self, choices: &[Choice]) -> Result<()> {
         let mut inside = lock(&self.0);
+        if inside.closed || !inside.state.may_run {
+            return Ok(());
+        }
+        let (cores, share) = inside.rules.allowed(&inside.sensors);
+        let cores = usize::try_from(cores).unwrap_or(1);
         for choice in choices {
             if inside.jobs.len() >= cores {
                 break;
@@ -486,9 +499,8 @@ impl Crew {
             return None;
         }
         let family = popperpad_kernels::admit(terms).ok()?;
-        let published =
-            best_answer(view).and_then(|(_, _, name)| read_answer(&engine.blob(&name)?).ok());
-        let start = engine.best(&terms.id).map(|best| best.answer).or(published);
+        let own = engine.best(&terms.id).map(|best| best.answer);
+        let start = own.or_else(|| published(engine, view));
         let id = format!("record {} {round}", terms.id);
         // Every computer searches from its own seed, so that many of them do not do the same work.
         let mine = engine
@@ -513,6 +525,12 @@ impl Crew {
             job,
         })
     }
+}
+
+/// The best answer that was opened so far. Everybody goes on from it.
+pub fn published(engine: &Engine, view: &View) -> Option<Json> {
+    let (_, _, name) = best_answer(view)?;
+    read_answer(&engine.blob(&name)?).ok()
 }
 
 fn job(id: &str, terms: &Terms, shard: Option<u64>, start: Option<Json>, seed: u64) -> Job {

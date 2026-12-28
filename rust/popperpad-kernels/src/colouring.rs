@@ -32,12 +32,24 @@ struct Graph {
     board: Option<usize>,
 }
 
+/// The number to beat, the points, and the side of a board, without building the lines of a board.
+fn header(params: &Json) -> Result<(u64, usize, Option<usize>)> {
+    if params.get("graph").and_then(Json::as_str) == Some("queens") {
+        let fields = Fields::of(params, &["graph", "size", "beat"], "board")?;
+        let n = fields.between("size", 1, MOST_BOARD)? as usize;
+        let beat = fields.between("beat", 1, (n * n) as u64)?;
+        return Ok((beat, n * n, Some(n)));
+    }
+    // A list of lines is short, so reading it whole costs little.
+    let graph = graph(params)?;
+    Ok((graph.beat, graph.near.len(), None))
+}
+
 fn graph(params: &Json) -> Result<Graph> {
     match params.get("graph").and_then(Json::as_str) {
         Some("queens") => {
-            let fields = Fields::of(params, &["graph", "size", "beat"], "board")?;
-            let n = fields.between("size", 1, MOST_BOARD)? as usize;
-            let beat = fields.between("beat", 1, (n * n) as u64)?;
+            let (beat, _, board) = header(params)?;
+            let n = board.expect("a board has a side");
             let attack = |a: usize, b: usize| {
                 let (r, c, s, d) = (a / n, a % n, b / n, b % n);
                 r == s || c == d || r.abs_diff(s) == c.abs_diff(d)
@@ -85,6 +97,12 @@ fn graph(params: &Json) -> Result<Graph> {
     }
 }
 
+fn best(params: &Json) -> Result<(u64, Option<u64>)> {
+    let (beat, _, board) = header(params)?;
+    let proved = board.and_then(|n| QUEENS.get(n - 1)).map(|f| u64::from(*f));
+    Ok((beat, proved))
+}
+
 fn colours(graph: &Graph, answer: &Json) -> Result<Vec<u32>> {
     let points = graph.near.len();
     let colours = numbers(answer, points..=points, points as u64 - 1)?;
@@ -112,12 +130,18 @@ impl Family for Colouring {
          27 nobody knows whether 27 colours are enough."
     }
 
+    fn fits(&self, play: Play, params: &Json) -> Result<()> {
+        let (beat, proved) = best(params)?;
+        crate::read::beatable(play, beat, proved, true)
+    }
+
     fn uses(&self) -> &'static [Use] {
         &[Use::Game(Play::Relay), Use::Game(Play::Duel), Use::Order]
     }
 
     fn admit(&self, params: &Json) -> Result<()> {
-        graph(params).map(|_| ())
+        let (beat, proved) = best(params)?;
+        crate::read::possible(beat, proved, true)
     }
 
     fn check(
@@ -195,7 +219,7 @@ impl Family for Colouring {
     }
 
     fn estimate(&self, params: &Json, _shard: Option<u64>) -> u64 {
-        graph(params).map_or(0, |graph| 1 + graph.near.len() as u64 / 50)
+        header(params).map_or(0, |(_, points, _)| 1 + points as u64 / 50)
     }
 
     fn piece(&self) -> &'static str {
@@ -207,19 +231,14 @@ impl Family for Colouring {
     }
 
     fn describe(&self, params: &Json, _shard: Option<u64>) -> String {
-        match (graph(params), params.get("size").and_then(Json::as_u64)) {
-            (Ok(graph), Some(n)) if graph.board.is_some() => {
-                format!(
-                    "Colouring the {n} by {n} queen board with fewer than {} colours",
-                    graph.beat
-                )
+        match header(params) {
+            Ok((beat, _, Some(n))) => {
+                format!("Colouring the {n} by {n} queen board with fewer than {beat} colours")
             }
-            (Ok(graph), _) => format!(
-                "Colouring {} points with fewer than {} colours",
-                graph.near.len(),
-                graph.beat
-            ),
-            _ => self.title().to_owned(),
+            Ok((beat, points, None)) => {
+                format!("Colouring {points} points with fewer than {beat} colours")
+            }
+            Err(_) => self.title().to_owned(),
         }
     }
 
@@ -228,9 +247,9 @@ impl Family for Colouring {
     }
 
     fn words(&self, params: &Json, score: u64) -> String {
-        graph(params).map_or_else(
+        header(params).map_or_else(
             |_| score.to_string(),
-            |g| format!("{} colours", g.beat.saturating_sub(score)),
+            |(beat, _, _)| format!("{} colours", beat.saturating_sub(score)),
         )
     }
 

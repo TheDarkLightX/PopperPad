@@ -3,6 +3,7 @@
 //!
 //! This file has its own `main`, because the helper starts this very program again as its child.
 
+use popperpad_commons::credit::State;
 use popperpad_commons::entry::{write, Draft};
 use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::pages::{First, Settle};
@@ -11,8 +12,11 @@ use popperpad_commons::terms::Terms;
 use popperpad_commons::{object, Json};
 use popperpad_kernels::Family;
 use popperpad_net::{open_home, Me};
+use popperpad_play::checks::SLICE;
 use popperpad_play::clock::Clock;
+use popperpad_play::counter;
 use popperpad_play::crew::{Crew, Purpose};
+use popperpad_play::desk::LocalDesk;
 use popperpad_play::engine::{Engine, View};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,7 +26,7 @@ use std::time::{Duration, Instant};
 /// Virtual seconds of one step. Every phase of the games below is several steps long.
 const STEP: u64 = 10;
 /// Real time after which waiting for the helpers is an error.
-const PATIENCE: Duration = Duration::from_secs(60);
+const PATIENCE: Duration = Duration::from_secs(300);
 
 struct Puddle {
     folder: tempfile::TempDir,
@@ -209,6 +213,7 @@ impl Puddle {
 struct Body {
     play: &'static str,
     family: &'static dyn Family,
+    params: Json,
     size: u64,
     count: u64,
     reward: Json,
@@ -224,7 +229,7 @@ impl Body {
         object! {
             "title" => "A game among friends", "about" => "", "play" => self.play,
             "task" => object! {
-                "family" => self.family.name(), "params" => self.family.example(), "size" => self.size, "count" => self.count,
+                "family" => self.family.name(), "params" => self.params, "size" => self.size, "count" => self.count,
             },
             "reward" => self.reward, "clock" => clock, "witnesses" => self.witnesses,
             "seats" => object! {"lobby" => 4_u64, "bar" => self.size, "honors" => Vec::<Key>::new()},
@@ -243,6 +248,7 @@ fn sweep(count: u64, budget: u64, rounds: u64, witnesses: Vec<Key>) -> Body {
     Body {
         play: "sweep",
         family,
+        params: family.example(),
         size: cut.size,
         count: cut.count.min(count),
         reward,
@@ -315,6 +321,7 @@ fn a_record_run_pays_the_best_answer() {
     let body = Body {
         play: "relay",
         family: family("golomb"),
+        params: family("golomb").example(),
         size: 1,
         count: 1,
         reward,
@@ -494,11 +501,132 @@ fn two_friends_swap_work() {
     assert_eq!(ben.book().owes(ben.me(), ana.me()), 0);
 }
 
+/// A command in a terminal finds PopperPad open, and lets it do what it was asked for.
+fn a_command_works_next_to_an_open_page() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let open = |clock: Clock| {
+        let store = Arc::new(open_home(&folder.path().join("home")).expect("a home"));
+        let crew = Crew::new(&store).expect("a crew");
+        Arc::new(Engine::new(store, clock, crew).expect("an engine"))
+    };
+    let page = open(Clock::real());
+    let desk = Arc::new(LocalDesk::new(page.clone(), false));
+    counter::open(&desk).expect("a counter");
+    let command = open(Clock::real());
+    assert!(!command.acts(), "only one of them writes");
+    let ask = |what: &str, body: Json| counter::ask(&command.store, what, &body);
+
+    let body = sweep(4, 4, 1, Vec::new()).json(page.now());
+    let said = ask("host", object! {"body" => body}).expect("a game");
+    let id = said.get("game").and_then(Json::as_str).expect("its name");
+    ask("join", object! {"game" => id, "patches" => 2_u64}).expect("joined");
+    assert_eq!(page.shards(&Ref::parse(id).expect("a name")), 2);
+    let shown = ask("show", object! {"game" => id}).expect("a page");
+    assert!(shown.get("terms").is_some());
+    let error = ask("dance", Json::Null).expect_err("nobody can");
+    assert!(error.message.contains("dance"), "{}", error.message);
+    // Nothing is left lying about, and nothing is done twice.
+    for kind in ["asked", "told"] {
+        assert!(page.store.privates(kind).expect("a store").is_empty());
+    }
+}
+
+/// A check that takes longer than the time for new checks in one turn, here and now.
+fn slow_check() -> Json {
+    let settings = |loops: u64| {
+        let check = "def main(answer, piece, loops):\n    for i in range(loops):\n        pass\n    assert answer == max(piece, 0), \"no\"\n    return 1\n";
+        let find = "def main(piece, loops):\n    return piece\n";
+        object! {
+            "check" => popperpad_kernels::program(check).expect("a program"),
+            "find" => popperpad_kernels::program(find).expect("a program"),
+            "args" => vec![loops], "work" => loops * 8 + 100, "search" => 1_000_u64, "memory" => 1_000_u64, "size" => 1_u64,
+        }
+    };
+    let time = |params: &Json| {
+        let began = Instant::now();
+        let units = family("pocket").check(params, None, &Json::from(0_u64), None);
+        assert_eq!(units.expect("a right answer"), 1);
+        began.elapsed()
+    };
+    let mut loops = 1_000;
+    while time(&settings(loops)) < SLICE + SLICE / 4 && loops < 2_000_000 {
+        loops += loops / 4;
+    }
+    settings(loops)
+}
+
+/// Checks that take long are spread over many turns, and those between strangers are not run at all.
+fn a_slow_check_holds_nobody_up() {
+    let params = slow_check();
+    let puddle = Puddle::of(&["ana", "eve", "mal"]);
+    let (ana, eve, mal) = (
+        &puddle.awake["ana"],
+        &puddle.awake["eve"],
+        &puddle.awake["mal"],
+    );
+    let ask = |from: &Engine| {
+        let body = object! {
+            "to" => Json::Null, "task" => object! {"family" => "pocket", "params" => params.clone(), "shard" => Json::Null},
+            "price" => 0_u64, "issuer" => Json::Null, "due" => from.now() + 3_600, "text" => "",
+        };
+        from.ask(body, &[]).expect("a request")
+    };
+    let answer = |from: &Engine, order: Ref, value: u64| {
+        let raw = popperpad_kernels::write_answer(&Json::from(value)).expect("an answer");
+        let body = object! {"order" => order, "answer" => Ref::of(&raw), "window" => Json::Null};
+        from.say("deliver", body, &[raw], &[]).expect("a line");
+    };
+    let (theirs, mine) = (ask(eve), ask(ana));
+    puddle.mix();
+    (0..4).for_each(|value| answer(mal, theirs, value));
+    (1..5).for_each(|value| answer(mal, mine, value));
+    answer(eve, mine, 0);
+    puddle.mix();
+    let mut turns = 0;
+    while ana.book().deals[&mine].state != State::Done {
+        ana.tick().expect("a turn");
+        puddle.mix();
+        turns += 1;
+        assert!(turns < 100, "the right answer is found");
+    }
+    assert!(turns >= 2, "one turn does not do it all");
+    ana.tick().expect("a turn");
+    let state = &ana.book().deals[&theirs].state;
+    assert_eq!(*state, State::Waiting, "what strangers do is not our work");
+}
+
+/// The same in a game: the host, the witnesses and the players need many turns to check a round, and nobody is blamed.
+fn a_game_with_slow_checks_goes_on() {
+    let puddle = Puddle::of(&["host", "wit1", "wit2", "wit3", "ana"]);
+    let body = Body {
+        play: "sweep",
+        family: family("pocket"),
+        params: slow_check(),
+        size: 1,
+        count: 4,
+        reward: object! {"unit" => "credits", "rate" => 1_u64, "budget" => 4_u64},
+        witnesses: puddle.keys(&WITNESSES),
+        rounds: 2,
+    };
+    let game = puddle.open("host", &WITNESSES, body.json(puddle.now()));
+    puddle.awake["ana"].join(&game, 4).expect("joined");
+    let names = ["host", "ana", "wit1", "wit2", "wit3"];
+    let paid = |puddle: &Puddle, name: &str| {
+        let known = puddle.awake[name].game(&game);
+        let view = known.and_then(|known| known.view.clone());
+        view.map_or(0, |view| view.game.owed.values().sum::<u64>())
+    };
+    puddle.until("a round that everybody has checked", |puddle| {
+        names.iter().all(|name| paid(puddle, name) == 4)
+    });
+    names.iter().for_each(|name| puddle.honest(name, &game));
+}
+
 fn main() {
     if popperpad_helper::child::is_child() {
         popperpad_helper::child::child_main();
     }
-    let tests: [(&str, fn()); 4] = [
+    let tests: [(&str, fn()); 7] = [
         (
             "a_frontier_is_shared_and_everybody_agrees",
             a_frontier_is_shared_and_everybody_agrees,
@@ -509,6 +637,15 @@ fn main() {
         ),
         ("a_flood_gains_nothing", a_flood_gains_nothing),
         ("two_friends_swap_work", two_friends_swap_work),
+        (
+            "a_command_works_next_to_an_open_page",
+            a_command_works_next_to_an_open_page,
+        ),
+        ("a_slow_check_holds_nobody_up", a_slow_check_holds_nobody_up),
+        (
+            "a_game_with_slow_checks_goes_on",
+            a_game_with_slow_checks_goes_on,
+        ),
     ];
     let wanted: Vec<String> = std::env::args()
         .skip(1)

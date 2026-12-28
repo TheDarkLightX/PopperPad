@@ -20,7 +20,7 @@ const SEAT_PATCHES: u64 = 2;
 const LOBBY: u64 = 4;
 
 #[must_use]
-pub fn families() -> Json {
+pub fn families(now: u64, me: &Key) -> Json {
     let rows: Vec<Json> = popperpad_kernels::all()
         .iter()
         .flat_map(|family| {
@@ -43,16 +43,16 @@ pub fn families() -> Json {
             }]
         })
         .collect();
-    object! {"families" => rows, "ready" => ready()}
+    object! {"families" => rows, "ready" => ready(now, me)}
 }
 
 /// Problems worth posting, to start from. The form cannot show the programs of a contest, so those are left out.
-fn ready() -> Vec<Json> {
+fn ready(now: u64, me: &Key) -> Vec<Json> {
     let shown = templates::all().into_iter().filter(|template| template.family != own::NAME);
     shown
         .filter_map(|template| {
-            // Any witness will do: only the clock is read from this.
-            let body = template.body(0, &[Key([0; 32])]).ok()?;
+            // Any witness will do: only the clock and the settings are read from this.
+            let body = template.body_for(now, &[Key([0; 32])], me).ok()?;
             let clock = body.get("clock")?;
             let pay = match template.pay {
                 Pay::Dealt { count, rate, budget } => object! {"count" => count, "rate" => rate, "budget" => budget},
@@ -60,7 +60,7 @@ fn ready() -> Vec<Json> {
             };
             let row = object! {
                 "title" => template.title, "about" => template.about, "play" => template.play.name(),
-                "family" => template.family, "params" => template.params.clone(),
+                "family" => template.family, "params" => body.get("task")?.get("params")?.clone(),
                 "work" => clock.get("work")?.clone(), "rounds" => clock.get("rounds")?.clone(),
             };
             Some(super::with(row, pay))

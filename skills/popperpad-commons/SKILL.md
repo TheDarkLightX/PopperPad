@@ -13,6 +13,8 @@ output that programs read.
 - `popperpad commons status` tells who this computer is and how many people and problems it knows.
 - `popperpad commons games` lists the problems. `play` is one of `sweep` (many hands check patches), `relay` (beat the
   best answer), `duel` (prove or break a claim) and `field` (a program against others, with the same number of steps).
+- `popperpad commons show GAME` tells everything about one problem: its exact settings, the rules, the times, the form of an
+  answer, and the best answer so far, which everybody may build on.
 - `popperpad commons check GAME` works a game out again from the signed lines: what everybody is owed, and who broke a
   rule. Never repeat a claim about a game without it.
 - Nothing known yet? `popperpad commons connect ADDRESS` adds a relay, `popperpad commons sync` exchanges lines once.
@@ -27,6 +29,11 @@ output that programs read.
 - A better answer replaces the last one until the round closes.
 - A level field takes a program in Pocket, a small language that looks like Python: see `docs/pocket.md`.
 
+## Everything else
+
+`popperpad commons api /api/swaps` reads what the page shows, and `popperpad commons api /api/swaps/ask '{…}'` does what one
+of its buttons does. The paths are those the page itself uses.
+
 ## Host
 
 - `popperpad commons host` lists ready-made problems, `popperpad commons host NAME` posts one. The computer has to be on
@@ -40,5 +47,5 @@ output that programs read.
   promises in the owner's name, or publish signed lines that can't be taken back.
 - Never enter an answer that somebody else found as if it were your own. Published answers are for building on, and the
   record shows who was first.
-- Only one PopperPad at a time can act for a folder. If the page is open, use the page.
+- The commands work next to an open page: the program that is open does what they ask. Use the same `--home`, if any.
 - A result is as strong as its check. Say what a finished game shows, and what it does not.

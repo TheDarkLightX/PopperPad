@@ -4,6 +4,7 @@
 //! the only part that writes game lines, which is why it can never contradict itself.
 
 use crate::barter::Books;
+use crate::checks::{question, Checks, Slice, SLICE};
 use crate::clock::Clock;
 use crate::crew::Crew;
 use crate::events::Events;
@@ -20,11 +21,10 @@ use popperpad_commons::{object, plan, Entry, Error, Json, Result};
 use popperpad_core::json::{dumps, loads, Layout};
 use popperpad_kernels::write_answer;
 use popperpad_net::Store;
-use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, TryLockError};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
 
@@ -37,8 +37,8 @@ const PARTS: u64 = 10;
 const MOST_STEPS: usize = 32;
 /// Seconds after which a computer that heard nothing counts as offline: a few exchanges in a row have failed.
 const RECENT: u64 = 180;
-/// Checks remembered so that no answer is checked twice. About 20 MB.
-const MOST_CHECKS: usize = 200_000;
+/// Seconds for which a game stays followed after its owner last looked at it. Dealt work is due within days.
+const LOOKED: u64 = 7 * 86_400;
 
 /// A game as this computer sees it.
 pub struct View {
@@ -69,6 +69,16 @@ pub struct Part {
     pub shards: u64,
     /// Keep time for this game although its host is a stranger.
     pub watch: bool,
+    /// When the owner last looked at it.
+    pub seen: u64,
+    /// Whether they ever took part. Work that was dealt before they left is still finished.
+    pub joined: bool,
+}
+
+impl Part {
+    const fn wanted(&self, now: u64) -> bool {
+        self.shards > 0 || self.watch || now < self.seen.saturating_add(LOOKED)
+    }
 }
 
 /// What `tick` alone uses.
@@ -80,6 +90,10 @@ struct Work {
     next: BTreeMap<Ref, u64>,
     lacking: BTreeSet<Ref>,
     known_players: BTreeSet<Key>,
+    /// Time left for new checks of the game at hand.
+    left: Duration,
+    /// Games in which some answers still wait for their check.
+    unread: BTreeSet<Ref>,
 }
 
 pub struct Engine {
@@ -92,10 +106,12 @@ pub struct Engine {
     parts: RwLock<BTreeMap<Ref, Part>>,
     contacts: RwLock<BTreeSet<Key>>,
     work: Mutex<Work>,
-    checks: Mutex<HashMap<Bytes, Option<u64>>>,
+    pub(crate) checks: Checks,
     pub(crate) books: Mutex<Books>,
     bell: (Mutex<u64>, Condvar),
     said: AtomicU64,
+    /// Whether the page is closed.
+    unseen: AtomicBool,
     /// Held as long as this engine may write. Two engines on one folder would contradict each other.
     claim: Option<File>,
     last_trouble: Mutex<Option<String>>,
@@ -111,7 +127,7 @@ impl World for Engine {
         self.store.blob(name).ok().flatten()
     }
 
-    /// The same question about the same answer has the same result for ever.
+    /// A check that somebody waits for, however long it takes.
     fn score(
         &self,
         terms: &Terms,
@@ -119,23 +135,12 @@ impl World for Engine {
         answer: &[u8],
         seed: Option<&Bytes>,
     ) -> Result<u64> {
-        let question = Sha256::new()
-            .chain_update(terms.id.0)
-            .chain_update(shard.map_or([0xff; 8], u64::to_be_bytes))
-            .chain_update(seed.unwrap_or(&[0; 32]))
-            .chain_update(answer)
-            .finalize()
-            .into();
-        if let Some(known) = lock(&self.checks).get(&question) {
-            return known.map_or_else(|| bad("this answer does not hold"), Ok);
+        let question = question(&terms.id, shard, answer, seed);
+        if let Some(known) = self.checks.known(&question) {
+            return known;
         }
-        let found = popperpad_kernels::score(terms, shard, answer, seed);
-        let mut checks = lock(&self.checks);
-        if checks.len() >= MOST_CHECKS {
-            checks.clear();
-        }
-        checks.insert(question, found.as_ref().ok().copied());
-        found
+        let run = || popperpad_kernels::score(terms, shard, answer, seed);
+        self.checks.run(&self.store, question, run).0
     }
 }
 
@@ -144,6 +149,7 @@ impl Engine {
     pub fn new(store: Arc<Store>, clock: Clock, crew: Crew) -> Result<Self> {
         let claim = claim(store.folder())?;
         let events = Events::load(&store)?;
+        let checks = Checks::load(&store)?;
         let parts = store
             .setting("parts")?
             .map_or_else(BTreeMap::new, |text| read_parts(&text));
@@ -156,10 +162,11 @@ impl Engine {
             parts: RwLock::new(parts),
             contacts: RwLock::default(),
             work: Mutex::default(),
-            checks: Mutex::default(),
+            checks,
             books: Mutex::default(),
             bell: (Mutex::new(1), Condvar::new()),
             said: AtomicU64::new(0),
+            unseen: AtomicBool::new(false),
             claim,
             last_trouble: Mutex::default(),
         })
@@ -222,11 +229,15 @@ impl Engine {
         }
         let text = {
             let mut parts = self.parts.write().unwrap_or_else(PoisonError::into_inner);
-            edit(parts.entry(*id).or_default());
+            let now = self.now();
+            let part = parts.entry(*id).or_default();
+            part.seen = now;
+            edit(part);
+            parts.retain(|_, part| part.wanted(now));
             let rows = parts.iter().map(|(id, part)| {
                 (
                     id.to_string(),
-                    object! {"shards" => part.shards, "watch" => part.watch},
+                    object! {"shards" => part.shards, "watch" => part.watch, "seen" => part.seen, "joined" => part.joined},
                 )
             });
             encode(&Json::Object(rows.collect()))?
@@ -240,7 +251,8 @@ impl Engine {
     /// Whether this computer has a part in a game or its owner asked to see it. Only such games are read in full.
     #[must_use]
     pub fn follows(&self, terms: &Terms) -> bool {
-        self.speaks(terms) || self.part(&terms.id).is_some()
+        let now = self.now();
+        self.speaks(terms) || self.part(&terms.id).is_some_and(|part| part.wanted(now))
     }
 
     /// Whether this computer keeps time for a game. Anybody can name it as a witness, so for a stranger it only does
@@ -248,14 +260,16 @@ impl Engine {
     #[must_use]
     pub fn speaks(&self, terms: &Terms) -> bool {
         let me = self.me();
-        let contact = |who: &Key| {
-            self.contacts
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .contains(who)
-        };
         let agreed = || self.part(&terms.id).is_some_and(|part| part.watch);
-        terms.host == me || (terms.witnesses.contains(&me) && (contact(&terms.host) || agreed()))
+        terms.host == me
+            || (terms.witnesses.contains(&me) && (self.is_contact(&terms.host) || agreed()))
+    }
+
+    /// Whether the owner knows somebody: they accepted an invitation or vouched for them.
+    #[must_use]
+    pub fn is_contact(&self, who: &Key) -> bool {
+        let contacts = self.contacts.read().unwrap_or_else(PoisonError::into_inner);
+        contacts.contains(who)
     }
 
     #[must_use]
@@ -275,7 +289,10 @@ impl Engine {
         let Some(known) = self.game(id) else {
             return bad("we do not know this problem yet");
         };
-        if !self.follows(&known.terms) {
+        let recent = self
+            .part(id)
+            .is_some_and(|part| self.now() < part.seen + LOOKED / 7);
+        if !recent {
             self.set_part(id, |_| ())?;
         }
         self.meet(&known.terms)?;
@@ -284,9 +301,19 @@ impl Engine {
         Ok(())
     }
 
+    /// Whether somebody looks at the page.
+    pub fn page(&self, open: bool) {
+        self.crew.page(open);
+        if self.unseen.swap(!open, Ordering::SeqCst) && open {
+            self.ring();
+        }
+    }
+
     /// Take part from the next round on. A game that is still on its way is joined when it arrives.
     pub fn join(&self, id: &Ref, shards: u64) -> Result<()> {
-        self.set_part(id, |part| part.shards = shards.max(1))?;
+        self.set_part(id, |part| {
+            (part.shards, part.joined) = (shards.max(1), true);
+        })?;
         if self.game(id).is_some() {
             self.follow(id)
         } else {
@@ -420,16 +447,32 @@ impl Engine {
         };
         let mut work = lock(&self.work);
         self.learn(&mut work)?;
-        for known in self.followed() {
+        let followed = self.followed();
+        work.unread
+            .retain(|id| followed.iter().any(|known| known.terms.id == *id));
+        let unseen = self.unseen.load(Ordering::SeqCst);
+        for known in followed {
+            // Checking the answers of a game that the owner only looked at can wait until they look again.
+            let part = self.part(&known.terms.id).unwrap_or_default();
+            if unseen && !part.joined && !self.speaks(&known.terms) {
+                if work.unread.remove(&known.terms.id) {
+                    work.stale.insert(known.terms.id);
+                }
+                continue;
+            }
             // A game that this version cannot check would look like a dishonest one.
             if popperpad_kernels::admit(&known.terms).is_ok() {
-                keep(self.run(&mut work, &known.terms));
+                keep(caught(|| self.run(&mut work, &known.terms)));
             }
         }
+        let unread = !work.unread.is_empty();
         drop(work);
         if self.acts() {
-            keep(self.barter());
-            keep(self.crew.turn(self));
+            keep(caught(|| self.barter()));
+            keep(caught(|| self.crew.turn(self)));
+        }
+        if unread {
+            self.ring(); // go on at once
         }
         done
     }
@@ -534,7 +577,14 @@ impl Engine {
         let lines = self.store.of_game(terms)?;
         let split = self.store.forked()?.into_iter().collect();
         let facts = gather(terms.clone(), lines.iter().map(AsRef::as_ref), &split);
-        let game = replay(&facts, self);
+        let slice = Slice::new(self, work.left);
+        let (game, partly) = slice.read(|world| replay(&facts, world));
+        work.left = slice.left();
+        if partly {
+            work.unread.insert(terms.id);
+        } else {
+            work.unread.remove(&terms.id);
+        }
         if !game.needs.is_empty()
             || game
                 .rounds
@@ -546,7 +596,9 @@ impl Engine {
         self.meet_players(work, &facts)?;
         let view = Arc::new(View { facts, game });
         let announced = known.as_ref().map_or(0, |known| known.announced);
-        self.events.compare(self, &view)?;
+        if !partly {
+            self.events.compare(self, &view)?;
+        }
         self.put(Known {
             terms: terms.clone(),
             announced,
@@ -575,6 +627,10 @@ impl Engine {
 
     fn run(&self, work: &mut Work, terms: &Terms) -> Result<()> {
         let mut last = String::new();
+        work.left = SLICE;
+        if work.unread.contains(&terms.id) {
+            work.stale.insert(terms.id);
+        }
         for _ in 0..MOST_STEPS {
             let now = self.now();
             if !work.stale.contains(&terms.id)
@@ -584,7 +640,7 @@ impl Engine {
             }
             let view = self.view(work, terms)?;
             let moves = if self.acts() {
-                self.due(&view, now)
+                self.due(work, &view, now)
             } else {
                 Vec::new()
             };
@@ -639,7 +695,7 @@ impl Engine {
 
     // --- what is due --------------------------------------------------------------------------------------------
 
-    fn due(&self, view: &View, now: u64) -> Vec<Due> {
+    fn due(&self, work: &mut Work, view: &View, now: u64) -> Vec<Due> {
         let (facts, me) = (&view.facts, self.me());
         let terms = &facts.terms;
         let mut out: Vec<Due> = Vec::new();
@@ -669,12 +725,12 @@ impl Engine {
         }
         out.extend(self.sealed(view, now));
         if terms.host == me {
-            out.extend(self.host_page(view, now));
+            out.extend(self.host_page(work, view, now));
         }
         out
     }
 
-    fn host_page(&self, view: &View, now: u64) -> Option<Due> {
+    fn host_page(&self, work: &mut Work, view: &View, now: u64) -> Option<Due> {
         let facts = &view.facts;
         let invited = invitations(facts, &view.game);
         let settlements = self.settlements(&facts.terms);
@@ -684,7 +740,15 @@ impl Engine {
             settlements: &settlements,
             patience: PATIENCE,
         };
-        let mut page = moves::host_move(facts, &view.game, &desk, self)?;
+        // A host must not write "missing" about an answer that it only has not checked yet, so it waits.
+        let slice = Slice::new(self, work.left);
+        let page = moves::host_move(facts, &view.game, &desk, &slice);
+        work.left = slice.left();
+        if slice.unfinished() {
+            work.unread.insert(facts.terms.id);
+            return None;
+        }
+        let mut page = page?;
         let blobs = page.page.take().into_iter().collect();
         Some((page, blobs, Vec::new()))
     }
@@ -808,6 +872,13 @@ fn claim(folder: &Path) -> Result<Option<File>> {
     }
 }
 
+/// Work that ends in an error instead of ending the engine, should some stranger's line make it fail in a way nobody
+/// thought of.
+fn caught(work: impl FnOnce() -> Result<()>) -> Result<()> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+        .unwrap_or_else(|_| bad("something went wrong inside PopperPad, and it goes on without it"))
+}
+
 fn read_parts(text: &str) -> BTreeMap<Ref, Part> {
     let saved = loads(text).ok();
     let rows = saved
@@ -819,6 +890,8 @@ fn read_parts(text: &str) -> BTreeMap<Ref, Part> {
         let part = Part {
             shards: part.get("shards")?.as_u64()?,
             watch: part.get("watch")?.as_bool()?,
+            seen: part.get("seen")?.as_u64()?,
+            joined: part.get("joined")?.as_bool()?,
         };
         Some((Ref::parse(id).ok()?, part))
     })

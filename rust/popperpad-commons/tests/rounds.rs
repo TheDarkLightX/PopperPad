@@ -9,7 +9,7 @@ use popperpad_commons::entry::{self, follows, told_two_stories, Draft};
 use popperpad_commons::pages::{First, Settle, Void};
 use popperpad_commons::replay::{replay, Broke, Game, Need};
 use popperpad_commons::rounds::{commitment, gather, window, Step};
-use popperpad_commons::terms::Clock;
+use popperpad_commons::terms::{Clock, Terms};
 use popperpad_commons::{object, plan, Json, Key, Ref};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -232,6 +232,72 @@ fn a_host_who_ignores_a_sealed_answer_it_stamped_is_caught() {
     assert_eq!(broke(&world.read(&game)), [Broke::LeftOut]);
 }
 
+/// The host counts a request, a result, a sealed answer or an opened one that nobody has confirmed.
+#[test]
+fn a_host_who_counts_an_unconfirmed_line_is_caught() {
+    let wrong = [
+        (sweep(), "ask", Broke::WrongStart),
+        (sweep(), "result", Broke::WrongSettlement),
+        (relay(), "seal", Broke::WrongStart),
+        (relay(), "open", Broke::WrongSettlement),
+    ];
+    for (setup, kind, what) in wrong {
+        let mut world = World::new();
+        let game = world.open("host", &setup);
+        if game.dealt() {
+            sweep_round(&mut world, &game, 0, PLAIN, &[("ana", 1), ("ben", 1)]);
+            finish(&mut world, &game, 0);
+        } else {
+            relay_round(&mut world, &game, 0, PLAIN, &[("ana", 5), ("ben", 6)]);
+        }
+        assert!(world.read(&game).faults.is_empty());
+        let line = world.people["ben"]
+            .feed
+            .iter()
+            .find(|line| line.kind == kind);
+        let line = Json::from(line.unwrap().id);
+        for name in ["host", "wit"] {
+            // As if they had never confirmed it.
+            world.person(name).feed.retain(|entry| {
+                let seen = entry.body.get("seen").and_then(Json::as_array);
+                !seen.is_some_and(|seen| seen.contains(&line))
+            });
+        }
+        assert_eq!(broke(&world.read(&game)), [what], "{kind}");
+    }
+}
+
+/// Without witnesses only the date of a page tells whether the host waited for everybody.
+#[test]
+fn a_page_before_its_time_is_caught() {
+    for kind in ["deal", "settle"] {
+        let mut world = World::new();
+        let witnesses = Vec::new();
+        let game = world.open(
+            "host",
+            &Setup {
+                witnesses,
+                ..sweep()
+            },
+        );
+        let alone = Cast {
+            witnesses: &["host"],
+            ..PLAIN
+        };
+        sweep_round(&mut world, &game, 0, alone, &[("ana", 2)]);
+        finish(&mut world, &game, 0);
+        let got = world.read(&game);
+        assert!(got.faults.is_empty() && !got.owed.is_empty());
+        let host = &mut world.person("host").feed;
+        let at = host.iter().position(|line| line.kind == kind).unwrap();
+        let body = host.split_off(at)[0].body.clone();
+        let span = window(&game, 0);
+        world.now = if kind == "deal" { span.close } else { span.due } - 1;
+        world.say("host", kind, body);
+        assert_eq!(broke(&world.read(&game)), [Broke::OutOfOrder]);
+    }
+}
+
 /// One witness could be dishonest and say nothing about a line it has. So the host waits for most of them, and nobody
 /// accepts a page that rests on fewer.
 #[test]
@@ -256,14 +322,15 @@ fn a_page_rests_on_most_of_the_witnesses() {
         world.check_in(&game, &["wit2"]);
         assert_eq!(world.host(&game, "host"), [format!("{kind} 0")]);
         assert!(world.read(&game).faults.is_empty());
-        let mut short = world.clone();
+        let honest = world.person("host").feed.clone();
         let second = Json::from(world.id("wit2"));
-        lie(&mut short, kind, |page| {
+        lie(&mut world, kind, |page| {
             let mut rows = page.get("upto").and_then(Json::as_array).unwrap().to_vec();
             rows.retain(|row| row.as_array().unwrap()[0] != second);
             set(page, "upto", rows);
         });
-        assert_eq!(broke(&short.read(&game)), [Broke::TooSoon]);
+        assert_eq!(broke(&world.read(&game)), [Broke::TooSoon]);
+        world.person("host").feed = honest;
         if kind == "lock" {
             world.stamp(&game, &THREE);
             world.now = span.drop;
@@ -402,15 +469,6 @@ fn a_silent_drawer_is_struck_and_the_round_goes_on() {
 /// With one value of three, a dishonest witness could be the only one who had a say. So nobody opens an answer.
 #[test]
 fn a_draw_with_too_few_values_costs_nobody_anything() {
-    let mut world = World::new();
-    let game = world.open(
-        "host",
-        &Setup {
-            witnesses: THREE.to_vec(),
-            ..field()
-        },
-    );
-    world.pledge(&game, &THREE);
     for (silent, safe) in [(&["wit"][..], true), (&["wit", "wit2"][..], false)] {
         let mut world = World::new();
         let game = world.open(
@@ -915,6 +973,137 @@ fn lines_are_accepted_only_as_their_exact_bytes() {
     .is_err());
 }
 
+/// Ana seals an answer, and the host has just published the lock.
+fn locked(world: &mut World, game: &Terms, witnesses: &[&str]) -> Sealed {
+    let span = window(game, 0);
+    world.now = span.start;
+    let sealed = seal(world, game, 0, &[("ana", 8)]);
+    world.stamp(game, witnesses);
+    world.now = span.close;
+    world.check_in(game, witnesses);
+    assert_eq!(world.host(game, "host"), ["lock 0"]);
+    sealed
+}
+
+/// The host shows a lock only when the time for draws is nearly over, so nobody could confirm a value in time. The lock
+/// comes too late then, and no witness is struck for it.
+#[test]
+fn a_lock_shown_too_late_for_the_draw_strikes_nobody() {
+    let mut world = World::new();
+    let witnesses = THREE.to_vec();
+    let game = world.open(
+        "host",
+        &Setup {
+            witnesses,
+            ..field()
+        },
+    );
+    world.pledge(&game, &THREE);
+    let span = window(&game, 0);
+    locked(&mut world, &game, &THREE);
+    for now in [span.drop - 1, span.drop] {
+        world.now = now;
+        world.stamp(&game, &THREE);
+        world.drop(&game, &THREE);
+    }
+    world.now = span.due;
+    world.check_in(&game, &THREE);
+    assert_eq!(world.host(&game, "host"), ["settle 0"]);
+    let got = world.read(&game);
+    let page = scored(&got, 0);
+    assert_eq!((page.void, page.struck.len()), (Some(Void::Lock), 0));
+    assert_eq!(broke(&got), [Broke::LateLock]);
+}
+
+/// The host has to count what most witnesses confirmed, so they confirm an answer only when they have it in full.
+#[test]
+fn nobody_confirms_an_answer_without_its_bytes() {
+    let mut world = World::new();
+    let game = world.open("host", &relay());
+    let sealed = locked(&mut world, &game, &["wit"]);
+    world.stamp(&game, &["wit"]);
+    world.now = window(&game, 0).drop;
+    open_all(&mut world, &game, 0, &sealed);
+    let (answer, lines) = (sealed["ana"].1, world.people["wit"].feed.len());
+    let raw = world.blobs.remove(&answer).unwrap();
+    world.stamp(&game, &["wit"]);
+    assert_eq!(world.people["wit"].feed.len(), lines);
+    world.blobs.insert(answer, raw);
+    world.stamp(&game, &["wit"]);
+    assert_eq!(world.people["wit"].feed.len(), lines + 1);
+}
+
+/// The first witness showed its value and the second confirmed it, but the second is slow. The third says it never saw
+/// one. The first cannot speak for itself, so the host waits, or it would strike an honest witness.
+#[test]
+fn a_host_strikes_nobody_before_others_have_spoken() {
+    let mut world = World::new();
+    let witnesses = THREE.to_vec();
+    let game = world.open(
+        "host",
+        &Setup {
+            witnesses,
+            ..field()
+        },
+    );
+    world.pledge(&game, &THREE);
+    let sealed = locked(&mut world, &game, &THREE);
+    world.stamp(&game, &THREE);
+    let heard = world.people["wit2"].feed.len();
+    world.drop(&game, &THREE);
+    world.stamp(&game, &["wit2"]);
+    world.now = window(&game, 0).drop;
+    open_all(&mut world, &game, 0, &sealed);
+    world.stamp(&game, &["wit2"]);
+    let slow = world.person("wit2").feed.split_off(heard);
+    world.stamp(&game, &["wit", "host"]);
+    world.now = window(&game, 0).due;
+    world.check_in(&game, &["wit", "wit3"]);
+    assert!(world.host(&game, "host").is_empty());
+    world.person("wit2").feed.extend(slow);
+    world.check_in(&game, &["wit2"]);
+    assert_eq!(world.host(&game, "host"), ["settle 0"]);
+    let got = world.read(&game);
+    let wit = world.id("wit");
+    assert!(scored(&got, 0).drops.iter().any(|(who, _)| *who == wit));
+    assert!(!got.halted && !got.history.struck.contains(&wit));
+}
+
+/// A witness waits until the answers are open, then adds a value with an old date and confirms it itself.
+#[test]
+fn a_value_that_nobody_else_saw_in_time_does_not_count() {
+    let mut world = World::new();
+    let witnesses = THREE.to_vec();
+    let game = world.open(
+        "host",
+        &Setup {
+            witnesses,
+            ..field()
+        },
+    );
+    world.pledge(&game, &THREE);
+    let two = ["wit", "wit2"];
+    let sealed = locked(&mut world, &game, &THREE);
+    world.stamp(&game, &THREE);
+    world.drop(&game, &two);
+    world.stamp(&game, &two);
+    world.now = window(&game, 0).drop;
+    open_all(&mut world, &game, 0, &sealed);
+    world.stamp(&game, &two);
+    world.now = window(&game, 0).drop - 1;
+    world.drop(&game, &["wit3"]);
+    let late = world.people["wit3"].last().id;
+    let seen = object! {"game" => game.id, "seen" => vec![late]};
+    world.say("wit3", "stamp", seen);
+    world.now = window(&game, 0).due;
+    world.check_in(&game, &THREE);
+    assert_eq!(world.host(&game, "host"), ["settle 0"]);
+    let got = world.read(&game);
+    assert_eq!(scored(&got, 0).drops.len(), 2);
+    assert_eq!(got.history.struck, BTreeSet::from([world.id("wit3")]));
+    assert_eq!(broke(&got), [Broke::NoDraw]);
+}
+
 // --- waiting -------------------------------------------------------------------------------------------------------
 
 /// There is work for one a round. A rival comes with a new key every time, as a guest on the seat it earned last. New
@@ -933,10 +1122,12 @@ fn a_fresh_name_does_not_jump_the_queue() {
         ..sweep()
     };
     let game = world.open("host", &setup);
-    let (mut served, mut seat): (Vec<bool>, Option<String>) = (Vec::new(), None);
+    let mut served: Vec<String> = Vec::new();
     for n in 0..40 {
         let rival = format!("rival{n}");
-        if let Some(seat) = &seat {
+        // Work of the last round is not checked yet, so it gives no seat.
+        let mut checked = served.iter().rev().skip(1);
+        if let Some(seat) = checked.find(|who| *who != "ana") {
             vouch(&mut world, &rival, seat);
             vouch(&mut world, seat, &rival);
             let pair = (world.id(&rival), world.id(seat));
@@ -944,27 +1135,16 @@ fn a_fresh_name_does_not_jump_the_queue() {
         }
         let wanted = [("ana", 1), (rival.as_str(), 1)];
         let dealt = sweep_round(&mut world, &game, n, PLAIN, &wanted);
-        let who = dealt.keys().next().expect("work for somebody").clone();
-        served.push(who == "ana");
-        // The result of the round before this one is due by now, so its seat counts from the next round on.
+        served.extend(dealt.into_keys());
         world.now = window(&game, n).start + 60;
         world.check_in(&game, &["wit"]);
         world.host(&game, "host");
-        if who != "ana" {
-            seat = Some(who);
-        }
     }
     assert!(world.read(&game).faults.is_empty());
-    let turns: Vec<usize> = (0..40).filter(|n| served[*n]).collect();
-    let longest = turns
-        .windows(2)
-        .map(|pair| pair[1] - pair[0])
-        .max()
-        .unwrap();
-    assert!(
-        turns[0] <= 2 && longest <= 3 && turns.len() >= 13,
-        "{turns:?}"
-    );
+    let turns: Vec<usize> = (0..40).filter(|n| served[*n] == "ana").collect();
+    let longest = turns.windows(2).map(|pair| pair[1] - pair[0]).max();
+    let fair = turns[0] <= 2 && longest <= Some(3) && turns.len() >= 13;
+    assert!(fair, "{turns:?}");
 }
 
 /// One witness saw the lock, one is asleep, and the third says it did not see it. Nobody can tell whether most of them
@@ -985,12 +1165,7 @@ fn an_unclear_lock_is_tried_again_unless_somebody_has_opened() {
                 world.pledge(&game, &THREE);
             }
             let (span, two) = (window(&game, 0), ["wit", "wit3"]);
-            world.now = span.start;
-            let sealed = seal(&mut world, &game, 0, &[("ana", 8)]);
-            world.stamp(&game, &THREE);
-            world.now = span.close;
-            world.check_in(&game, &THREE);
-            world.host(&game, "host");
+            let sealed = locked(&mut world, &game, &THREE);
             world.stamp(&game, &["wit"]);
             world.now = span.shown;
             world.drop(&game, &two);

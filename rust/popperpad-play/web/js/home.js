@@ -227,6 +227,7 @@ const LOOKS = {
   checked: "check",
   paid: "swaps",
   record: "up",
+  program: "up",
   broke: "find",
   joined: "you",
   owed: "swaps",
@@ -332,7 +333,7 @@ function firstDone() {
         ]
       : app.busy.has("begin")
         ? ["Your computer is on.", "It looks for something to check."]
-        : ["Your computer is on.", later ?? "Nobody has posted a job it can take yet. The puzzles need nobody else."];
+        : ["Your computer is on.", later ?? none()];
   return h(
     "div",
     { class: "note first-done", role: "status" },
@@ -374,9 +375,15 @@ function idling(it) {
     next = mine.find((game) => game.play === "sweep" && game.next_round)?.next_round;
   if (next) return `You're in ${many(mine.length, "problem")}. New patches are handed out ${soon(next)}.`;
   if (mine.length) return `You're in ${many(mine.length, "problem")}. There is nothing to work on this minute.`;
-  if (it.why) return reason(it.why);
-  return "Your computer takes jobs from the problems you join. You're in none yet.";
+  if (it.why && !gentle(it.limits, it)) return reason(it.why); // how gently it helps stands beside the switch
+  return none();
 }
+
+/** Nothing joined. That is only a dead end when there is nothing to join. */
+const none = () =>
+  get("/api/games").value?.games.some((game) => open(game) && !game.host.me)
+    ? ["Your computer takes jobs from the problems you join. You're in none right now. ", link("Pick one", "problems")]
+    : "There is no job it can take right now. The puzzles need nobody else.";
 
 /** After a restore or a copy, nothing is written in the owner's name until it is certain what was written before. */
 function unsure(say, waits) {
@@ -418,6 +425,7 @@ const PRAISE = {
   broke: "You caught a mistake nobody else had.",
   find: "You settled it.",
   record: "You moved the record.",
+  program: "Yours was the best program.",
 };
 const badly = (text) =>
   /broke a rule/.test(text)
@@ -465,7 +473,7 @@ function panel() {
           { class: "row" },
           good.ref &&
             link(
-              "See the case",
+              { record: "See the answer", program: "See the program" }[good.kind] ?? "See the case",
               good.ref.startsWith("claim:") ? `library/${good.ref.slice(6)}` : `problems/${good.ref}`,
               { kind: "btn plain light" },
             ),

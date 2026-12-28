@@ -29,6 +29,7 @@ function onItsWay(ref) {
     "div",
     { class: "coming" },
     h("p", {}, "This one hasn't reached this computer yet. We keep looking, so you can leave this page open."),
+    h("p", { class: "muted" }, "If it doesn't come, the link may be wrong, or nobody who has it is here right now."),
   );
 }
 
@@ -65,7 +66,7 @@ function whole(it, part) {
       "div",
       { class: "wide" },
       it.faults?.map(fault),
-      !["done", "stopped"].includes(it.state) && keepTime(it),
+      !over(it) && keepTime(it),
       it.waiting &&
         h(
           "p",
@@ -253,9 +254,10 @@ function sides(map, it) {
 /* ---- taking part ---- */
 
 const open = (it) => ["open", "closing"].includes(it.state);
+const over = (it) => ["done", "stopped"].includes(it.state);
 
 function take(it) {
-  if (it.state === "done" || it.state === "stopped") {
+  if (over(it)) {
     return section(
       "Take part",
       {},
@@ -561,6 +563,13 @@ function editor(it) {
     "Your program",
     { side: h("span", { class: "muted" }, `${num(it.map?.budget ?? 0)} steps for everyone`) },
     h(
+      "p",
+      { class: "hint", id: "program-hint" },
+      "The language looks like Python. It can count and compare. It has no files, no clock and no internet. ",
+      words.button,
+    ),
+    words.body,
+    h(
       "div",
       { class: "editor" },
       h(
@@ -582,13 +591,6 @@ function editor(it) {
         onkeydown: keys,
       }),
     ),
-    h(
-      "p",
-      { class: "hint", id: "program-hint" },
-      "The language looks like Python. It can count and compare. It has no files, no clock and no internet. ",
-      words.button,
-    ),
-    words.body,
     h(
       "div",
       { class: "row" },
@@ -613,7 +615,10 @@ function editor(it) {
     ),
     result(f),
     waiting(it),
-    quiet(["A practice run uses cases made up here, not the ones that count. ", sending(it)]),
+    quiet([
+      "A practice run uses cases made up here, not the ones that count. ",
+      over(it) ? "This one is finished, so nothing is sent any more." : sending(it),
+    ]),
   );
 }
 

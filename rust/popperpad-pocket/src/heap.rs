@@ -13,8 +13,9 @@ use std::cmp::Ordering;
 
 /// What a list takes beside its items: its length, its place and what the allocator adds.
 pub const LIST_CELLS: u64 = 4;
-/// A megabyte. Sweeping more often would cost more than it saves.
-pub const FREE_CELLS: u64 = 1 << 16;
+/// 64 kilobytes, so that new lists stay in the fast part of the computer's memory, and so that a program with a small
+/// limit gets its garbage back. Sweeping more often would cost more than it saves.
+pub const FREE_CELLS: u64 = 1 << 12;
 /// Four gigabytes, whatever a caller allows: more than anybody gives to the program of a stranger.
 pub const MAX_CELLS: u64 = 1 << 28;
 /// Lists inside each other, where they are compared, sorted, read or given back. Every walk fits on a small stack.
@@ -86,6 +87,8 @@ pub struct Heap {
     /// The places in `lists` that are in use.
     held: Vec<u32>,
     marks: Vec<bool>,
+    /// The lists that the places of the program led to at the last sweep, each with the first place that held it.
+    roots: Vec<(usize, u32)>,
     free: Vec<u32>,
     pub used: u64,
     peak: u64,
@@ -109,6 +112,7 @@ impl Heap {
             lists: Vec::new(),
             held: Vec::new(),
             marks: Vec::new(),
+            roots: Vec::new(),
             free: Vec::new(),
             used: 0,
             peak: 0,
@@ -179,24 +183,29 @@ impl Heap {
         Ok(self.place(items))
     }
 
-    /// Clears away every list that nothing leads to from `roots`.
-    pub fn sweep(&mut self, roots: &[Cell]) {
+    /// Clears away every list that no place leads to. The first `same` places hold what they held at the last sweep, so
+    /// that a sweep below a thousand unfinished calls does not have to look at all of them again.
+    pub fn sweep(&mut self, places: &[Cell], same: usize) {
         /// Rooms up to this size stay for the next list, which saves the way to the allocator.
         const KEEP: usize = 16;
-        let mut way: Vec<u32> = Vec::new();
+        /// The smallest room a list gets when something is added to it.
+        const LEAST: usize = 4;
         let marks = &mut self.marks;
-        let mut mark = |cells: &[Cell], way: &mut Vec<u32>| {
-            for cell in cells {
-                if let Cell::List(at) = *cell {
-                    if !std::mem::replace(&mut marks[at as usize], true) {
-                        way.push(at);
-                    }
-                }
-            }
+        let mut found = |cell: &Cell| match *cell {
+            Cell::List(at) if !std::mem::replace(&mut marks[at as usize], true) => Some(at),
+            _ => None,
         };
-        mark(roots, &mut way);
+        let known = self.roots.partition_point(|(place, _)| *place < same);
+        self.roots.truncate(known);
+        self.roots.iter().for_each(|(_, at)| {
+            found(&Cell::List(*at));
+        });
+        let new = places.iter().enumerate().skip(same);
+        let new = new.filter_map(|(place, cell)| found(cell).map(|at| (place, at)));
+        self.roots.extend(new);
+        let mut way: Vec<u32> = self.roots.iter().map(|(_, at)| *at).collect();
         while let Some(at) = way.pop() {
-            mark(&self.lists[at as usize], &mut way);
+            way.extend(self.lists[at as usize].iter().filter_map(&mut found));
         }
         self.peak = self.peak();
         let mut used = 0;
@@ -205,7 +214,7 @@ impl Heap {
             if std::mem::take(&mut self.marks[*at as usize]) {
                 used += LIST_CELLS + list.len() as u64;
                 // Room that was given up counts no longer, so it has to go.
-                if list.capacity() > 2 * list.len() + KEEP {
+                if list.capacity() > 2 * list.len() + LEAST {
                     list.shrink_to(list.len());
                 }
                 return true;
@@ -903,11 +912,18 @@ pub fn rest(a: i64, b: i64) -> i64 {
     }
 }
 
+/// Only shifts and differences: a division takes some computers ten times as long as others.
 fn gcd(mut a: u64, mut b: u64) -> u64 {
-    while b != 0 {
-        (a, b) = (b, a % b);
+    if a == 0 || b == 0 {
+        return a | b;
     }
-    a
+    let twos = (a | b).trailing_zeros();
+    a >>= a.trailing_zeros();
+    while b != 0 {
+        b >>= b.trailing_zeros();
+        (a, b) = (a.min(b), a.abs_diff(b));
+    }
+    a << twos
 }
 
 /// `a * b % m` for `m` above 0. The result is from 0 to `m - 1`.

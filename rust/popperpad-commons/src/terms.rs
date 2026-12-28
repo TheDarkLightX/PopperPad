@@ -176,7 +176,7 @@ pub fn read(entry: &Entry) -> Result<Terms> {
         return bad("a host cannot be its own witness");
     }
     if play != Play::Sweep && witnesses.is_empty() {
-        // models/commons_round: without one, a host could deny that an opened answer ever arrived.
+        // Shown by rust/popperpad-models: without one, a host could deny that an opened answer ever arrived.
         return bad("a game with sealed answers needs at least one witness");
     }
     let seats = Fields::of(body.at("seats"), &["lobby", "bar", "honors"], "seat rule")?;

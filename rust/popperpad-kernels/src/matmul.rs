@@ -66,6 +66,21 @@ fn shape(params: &Json) -> Result<Shape> {
     Ok(Shape { n, m, p, two, beat })
 }
 
+/// The fewest products, where that is proved for what this check accepts: Winograd (1971) for 2 by 2, Tomar (2026)
+/// for 3 by 3 mod 2 and so with whole numbers, and n·m·p when one side is 1. The order of the sides does not matter.
+fn best(params: &Json) -> Result<(u64, Option<u64>)> {
+    let s = shape(params)?;
+    let mut sides = [s.n, s.m, s.p];
+    sides.sort_unstable();
+    let proved = match sides {
+        [1, ..] => Some(s.standard() as u64),
+        [2, 2, 2] => Some(7),
+        [3, 3, 3] => Some(23),
+        _ => None,
+    };
+    Ok((s.beat as u64, proved))
+}
+
 /// One factor of a product: numbers for the places of one matrix.
 type Vector = [i8; LONG];
 type Term = [Vector; 3];
@@ -156,12 +171,18 @@ impl Family for Matmul {
          the one people can use."
     }
 
+    fn fits(&self, play: Play, params: &Json) -> Result<()> {
+        let (beat, proved) = best(params)?;
+        crate::read::beatable(play, beat, proved, true)
+    }
+
     fn uses(&self) -> &'static [Use] {
         &[Use::Game(Play::Relay), Use::Game(Play::Duel), Use::Order]
     }
 
     fn admit(&self, params: &Json) -> Result<()> {
-        shape(params).map(|_| ())
+        let (beat, proved) = best(params)?;
+        crate::read::possible(beat, proved, true)
     }
 
     fn check(

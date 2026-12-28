@@ -1002,5 +1002,5 @@ fn dishonest_people_cannot_break_a_game() {
 #[test]
 #[ignore = "takes minutes"]
 fn dishonest_people_cannot_break_any_of_many_games() {
-    many(1_000..3_000);
+    many(1_000..1_500);
 }

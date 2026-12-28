@@ -29,15 +29,18 @@ pub struct Record {
 const DAY: &str = "2026-12-28";
 const OEIS_GOLOMB: &str = "https://oeis.org/A003022";
 const LABS: &str = "https://arxiv.org/abs/1512.02475";
+const LABS_2025: &str = "https://arxiv.org/abs/2504.00987";
 const FMM: &str = "https://fmm.univ-lille.fr/";
+const F2_RANK: &str = "https://arxiv.org/abs/2610.11823";
 const CAN: &str = "https://arxiv.org/abs/2510.17596";
+const CAN_2: &str = "https://arxiv.org/abs/1901.03594";
 const NIST: &str = "https://math.nist.gov/coveringarrays/ipof/";
 const COLBOURN_23: &str = "https://www.data2intelligence.de/ColbournTables/t2v3.html";
 const COLBOURN_32: &str = "https://www.data2intelligence.de/ColbournTables/t3v2.html";
 const COLBOURN_33: &str = "https://www.data2intelligence.de/ColbournTables/t3v3.html";
 const BROUWER: &str = "https://aeb.win.tue.nl/codes/Andw.html";
 const STRAUS: &str = "https://arxiv.org/abs/2509.00128";
-const ETP: &str = "https://arxiv.org/abs/2512.07087";
+const ETP: &str = "https://teorth.github.io/equational_theories/blueprint/677-chapter.html";
 const QUEENS: &str = "https://oeis.org/A088202";
 const SORTING: &str = "https://bertdobbelaere.github.io/sorting_networks.html";
 
@@ -86,9 +89,9 @@ const GOLOMB: [Record; 27] = rows!(
     ]
 );
 
-/// Tables 1 and 2 are proved by exhaustive search. Table 3 gives the best rows with a mirror symmetry found up to 2016,
-/// believed but not proved to be the best of all rows for these lengths.
-const LABS_ROWS: [Record; 12] = rows!(
+/// Tables 1 and 2 are proved by exhaustive search. Table 3 gives the best rows with a mirror symmetry found up to 2016.
+/// For several lengths better rows without that symmetry were found in 2025, see [`LABS_NEW`].
+const LABS_ROWS: [Record; 10] = rows!(
     "labs",
     "energy",
     LABS,
@@ -103,8 +106,25 @@ const LABS_ROWS: [Record; 12] = rows!(
         ("length 83", best(377)),
         ("length 91", best(477)),
         ("length 101", best(578)),
-        ("length 107", best(677)),
-        ("length 119", best(835)),
+    ]
+);
+
+/// Table II of Zhang, Shen, Kumar and Pistoia (2025): new best rows from a search on graphics processors.
+const LABS_NEW: [Record; 10] = rows!(
+    "labs",
+    "energy",
+    LABS_2025,
+    [
+        ("length 92", best(490)),
+        ("length 98", best(529)),
+        ("length 99", best(553)),
+        ("length 104", best(600)),
+        ("length 106", best(645)),
+        ("length 107", best(645)),
+        ("length 109", best(658)),
+        ("length 113", best(736)),
+        ("length 119", best(787)),
+        ("length 120", best(824)),
     ]
 );
 
@@ -119,7 +139,7 @@ const FMM_ROWS: [Record; 14] = rows!(
         ("2×3 by 3×3", best(15)),
         ("2×3 by 3×4", best(20)),
         (
-            "3×3 by 3×3",
+            "3×3 by 3×3, with fractions",
             Known::Best {
                 value: 23,
                 bound: Some(19)
@@ -138,6 +158,14 @@ const FMM_ROWS: [Record; 14] = rows!(
     ]
 );
 
+/// Laderman's 23 is the fewest mod 2, and so with whole numbers too: an integer way read mod 2 keeps its products.
+const F2_ROWS: [Record; 1] = rows!(
+    "matmul",
+    "multiplications",
+    F2_RANK,
+    [("3×3 by 3×3, mod 2 or with whole numbers", Known::Proved(23)),]
+);
+
 const CAN_ROWS: [Record; 5] = rows!(
     "covering-array",
     "tests",
@@ -148,6 +176,18 @@ const CAN_ROWS: [Record; 5] = rows!(
         ("3 of 19 switches", Known::Proved(18)),
         ("3 of 20 switches", Known::Proved(18)),
         ("4 of 18 switches", Known::Proved(36)),
+    ]
+);
+
+/// A computer search showed that no list of 14 serves 11 settings, and a list of 15 for 20 settings is known.
+const CAN_2_ROWS: [Record; 3] = rows!(
+    "covering-array",
+    "tests",
+    CAN_2,
+    [
+        ("2 of 10 settings with 3 positions", Known::Proved(14)),
+        ("2 of 11 settings with 3 positions", Known::Proved(15)),
+        ("2 of 20 settings with 3 positions", Known::Proved(15)),
     ]
 );
 
@@ -168,36 +208,50 @@ const NIST_ROWS: [Record; 6] = rows!(
 );
 
 /// Charles Colbourn's tables of the shortest lists known, as they stood in November 2024, kept by Ulrike Grömping.
-const COLBOURN_1: [Record; 3] = rows!(
-    "covering-array",
-    "tests",
-    COLBOURN_23,
-    [
-        ("2 of 10 settings with 3 positions", best(14)),
-        ("2 of 20 settings with 3 positions", best(15)),
-        ("2 of 29 settings with 3 positions", best(17)),
-    ]
-);
-const COLBOURN_2: [Record; 3] = rows!(
-    "covering-array",
-    "tests",
-    COLBOURN_32,
-    [
-        ("3 of 12 switches", best(15)),
-        ("3 of 16 switches", best(17)),
-        ("3 of 23 switches", best(20)),
-    ]
-);
-const COLBOURN_3: [Record; 3] = rows!(
-    "covering-array",
-    "tests",
-    COLBOURN_33,
-    [
-        ("3 of 6 settings with 3 positions", best(33)),
-        ("3 of 8 settings with 3 positions", best(42)),
-        ("3 of 14 settings with 3 positions", best(45)),
-    ]
-);
+const COLBOURN: [Record; 7] = [
+    rows!(
+        "covering-array",
+        "tests",
+        COLBOURN_23,
+        [("2 of 29 settings with 3 positions", best(17))]
+    )[0],
+    rows!(
+        "covering-array",
+        "tests",
+        COLBOURN_32,
+        [("3 of 12 switches", best(15))]
+    )[0],
+    rows!(
+        "covering-array",
+        "tests",
+        COLBOURN_32,
+        [("3 of 16 switches", best(17))]
+    )[0],
+    rows!(
+        "covering-array",
+        "tests",
+        COLBOURN_32,
+        [("3 of 23 switches", best(20))]
+    )[0],
+    rows!(
+        "covering-array",
+        "tests",
+        COLBOURN_33,
+        [("3 of 6 settings with 3 positions", best(33))]
+    )[0],
+    rows!(
+        "covering-array",
+        "tests",
+        COLBOURN_33,
+        [("3 of 8 settings with 3 positions", best(42))]
+    )[0],
+    rows!(
+        "covering-array",
+        "tests",
+        COLBOURN_33,
+        [("3 of 14 settings with 3 positions", best(45))]
+    )[0],
+];
 
 const CODES: [Record; 8] = rows!(
     "constant-weight-code",
@@ -234,7 +288,8 @@ const QUEEN_ROWS: [Record; 5] = rows!(
     ]
 );
 
-/// Proved up to 12 wires, the best known above.
+/// Proved up to 12 wires, the best known above. For 13 and 16, a proof that 45 and 60 are the fewest was reported in
+/// 2026. The list read here does not show it yet.
 const SORTING_ROWS: [Record; 6] = rows!(
     "sorting-network",
     "comparators",
@@ -278,9 +333,12 @@ const OPEN: [Record; 2] = [
     },
     Record {
         family: "magma",
-        case: "does law 677 force law 255 on finite sets?",
-        known: Known::Open,
-        counts: "a table that shows it does not",
+        case: "law 677 does not force law 255 on finite sets, settled in December 2026",
+        known: Known::Best {
+            value: 377,
+            bound: None,
+        },
+        counts: "elements of the table that shows it",
         source: ETP,
         read: DAY,
     },
@@ -291,12 +349,13 @@ pub fn all() -> impl Iterator<Item = &'static Record> {
     GOLOMB
         .iter()
         .chain(&LABS_ROWS)
+        .chain(&LABS_NEW)
         .chain(&FMM_ROWS)
+        .chain(&F2_ROWS)
         .chain(&CAN_ROWS)
+        .chain(&CAN_2_ROWS)
         .chain(&NIST_ROWS)
-        .chain(&COLBOURN_1)
-        .chain(&COLBOURN_2)
-        .chain(&COLBOURN_3)
+        .chain(&COLBOURN)
         .chain(&CODES)
         .chain(&QUEEN_ROWS)
         .chain(&SORTING_ROWS)

@@ -86,16 +86,35 @@ An operation pays before it works. A comparison of lists stops at the first diff
 but pays for the shorter list. The exact rules are in
 `rust/popperpad-pocket/src/price.rs`.
 
-A step takes 1 to 3 nanoseconds in most programs. A program that jumps around in a very
-large list can need 50, because the computer has to wait for its memory. So give a
-stranger's program little memory if you want to know how long it takes at most.
+A step takes 1 to 3 nanoseconds in most programs, on a computer with 2 GHz. The slowest
+programs we know jump from one short list to the next, all over the memory, so that the
+computer waits at every step. How long it waits depends on how much memory they have:
+
+| Cells | Nanoseconds for the slowest step we know |
+| --- | --- |
+| 32,768 | 13 to 16 |
+| 1,048,576 | 60 to 200 |
+
+## What a check may use
+
+Everybody who reads a game runs its checks, so the rules keep them short even if
+somebody writes them to be slow:
+
+- A check, a program that makes cases and a contest entry get at most 32,768 cells and
+  20 million steps for each run. That is 0.05 seconds for most programs, and a third of a
+  second for the slowest we know.
+- In a contest, all cases of one entry together get at most 120 million steps: cases
+  times the steps for playing plus twice the steps for marking, because making a case may
+  take as many. That is two seconds for the slowest programs we know.
+- A search is not run by readers but by whoever wants to help, in a locked process that
+  can be stopped at any time. It may have 1,048,576 cells and take days.
 
 ## Memory
 
 Memory is counted in cells: 4 for a list and 1 for each item. Lists that nothing uses
 any more are cleared away, at the start of a turn of a loop or of a call, once the count
-is more than twice what was in use the last time plus 65,536. So a program that makes
-many short-lived lists needs a limit of twice what it keeps, plus 70,000 cells. A cell
+is more than twice what was in use the last time plus 4,096. So a program that makes
+many short-lived lists needs a limit of twice what it keeps, plus 5,000 cells. A cell
 takes 16 bytes.
 
 ## Other limits
