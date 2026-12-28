@@ -1,0 +1,24 @@
+[package]
+name = "popperpad-net"
+description = "Keys, the local store and the exchange of signed lines between computers"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.89"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+popperpad-core = { path = "../popperpad-core" }
+popperpad-commons = { path = "../popperpad-commons" }
+ed25519-dalek = { version = "3", default-features = false, features = ["fast"] }
+getrandom = "0.4"
+hex = "0.4"
+rusqlite = { version = "0.44", features = ["bundled"] }
+rustix = { version = "1", features = ["fs", "process"] }
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
