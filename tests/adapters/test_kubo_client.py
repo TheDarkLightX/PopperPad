@@ -294,7 +294,10 @@ def test_an_archive_that_stops_early_is_an_error(node, tmp_path):
 
 @pytest.fixture
 def slow_node():
-    """Sends ``first``, and then ``again`` every hundredth of a second until the client hangs up."""
+    """Sends ``first``, and then ``again`` 20 times a second until the client hangs up.
+
+    Newer versions of Python give up by themselves after 100 interim replies, so the time limit has to come first.
+    """
 
     listener = socket.create_server(("127.0.0.1", 0))
     replies = [b"", b""]
@@ -306,7 +309,7 @@ def slow_node():
             connection.sendall(replies[0])
             while True:
                 connection.sendall(replies[1])
-                time.sleep(0.01)
+                time.sleep(0.05)
 
     thread = threading.Thread(target=serve)
     thread.start()
