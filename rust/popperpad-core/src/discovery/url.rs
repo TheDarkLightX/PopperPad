@@ -2,6 +2,7 @@
 
 use crate::error::{Error, Result};
 use crate::pyrepr::repr_str;
+use std::fmt::{Display, Formatter};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 /// Python's `urlsplit(url)`.
@@ -164,6 +165,126 @@ fn check_normalized(netloc: &str) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+/// Python's `urlunsplit`, for `http`, `https` and `ftp`.
+impl Display for SplitUrl {
+    fn fmt(&self, out: &mut Formatter<'_>) -> std::fmt::Result {
+        let has_host = !self.netloc.is_empty();
+        if !self.scheme.is_empty() {
+            write!(out, "{}:", self.scheme)?;
+        }
+        if has_host || (!self.scheme.is_empty() && !self.path.starts_with("//")) {
+            let is_apart = self.path.is_empty() || self.path.starts_with('/');
+            write!(out, "//{}{}", self.netloc, if is_apart { "" } else { "/" })?;
+        }
+        out.write_str(&self.path)?;
+        if !self.query.is_empty() {
+            write!(out, "?{}", self.query)?;
+        }
+        if !self.fragment.is_empty() {
+            write!(out, "#{}", self.fragment)?;
+        }
+        Ok(())
+    }
+}
+
+/// Python's `urljoin(base, url)`, for a base with one of the schemes `http`, `https` and `ftp`.
+pub fn urljoin(base: &str, url: &str) -> Result<String> {
+    if url.is_empty() {
+        return Ok(base.to_owned());
+    }
+    let (base, mut parts) = (SplitUrl::new(base)?, SplitUrl::new(url)?);
+    if !parts.scheme.is_empty() && parts.scheme != base.scheme {
+        return Ok(url.to_owned());
+    }
+    parts.scheme = base.scheme;
+    if !parts.netloc.is_empty() {
+        return Ok(parts.to_string());
+    }
+    parts.netloc = base.netloc;
+    if parts.path.is_empty() {
+        parts.path = base.path;
+        if parts.query.is_empty() {
+            parts.query = base.query;
+        }
+        return Ok(parts.to_string());
+    }
+    // Parameters may follow the last part of a path. They are no part of it.
+    let (path, parameters) = split_parameters(&parts.path);
+    let (from, _) = split_parameters(&base.path);
+    let path = if path.is_empty() && !parameters.is_empty() {
+        // Python takes the path as given for the last part of a path with nothing in it.
+        joined_path(from, "")
+    } else {
+        joined_path(from, path)
+    };
+    parts.path = if parameters.is_empty() {
+        path
+    } else {
+        format!("{path};{parameters}")
+    };
+    Ok(parts.to_string())
+}
+
+fn split_parameters(path: &str) -> (&str, &str) {
+    let last = path.rfind('/').unwrap_or(0);
+    let found = path[last..].find(';').map(|at| last + at);
+    found.map_or((path, ""), |at| (&path[..at], &path[at + 1..]))
+}
+
+fn joined_path(base: &str, path: &str) -> String {
+    let mut segments: Vec<&str> = Vec::new();
+    if path.starts_with('/') {
+        segments.extend(path.split('/'));
+    } else {
+        // What stands after the last slash of the base is no folder.
+        segments.extend(base.rsplit_once('/').map_or("", |(folder, _)| folder).split('/'));
+        let first = segments.first().copied();
+        segments.extend(path.split('/'));
+        let last = segments.last().copied();
+        let inner = segments.len().saturating_sub(1);
+        let inner = segments[1.min(inner)..inner].iter().copied();
+        let inner = inner.filter(|segment| !segment.is_empty());
+        segments = first.into_iter().chain(inner).chain(last).collect();
+    }
+    let mut resolved = Vec::new();
+    for segment in &segments {
+        match *segment {
+            ".." => _ = resolved.pop(),
+            "." => {}
+            segment => resolved.push(segment),
+        }
+    }
+    if matches!(segments.last(), Some(&("." | ".."))) {
+        resolved.push("");
+    }
+    let path = resolved.join("/");
+    if path.is_empty() { "/".to_owned() } else { path }
+}
+
+/// The bytes of a text in which `%` and two digits stand for one.
+#[must_use]
+pub fn unquoted_bytes(text: &str) -> Vec<u8> {
+    let digit = |byte: Option<&u8>| byte.and_then(|byte| char::from(*byte).to_digit(16));
+    let (text, mut bytes, mut at) = (text.as_bytes(), Vec::new(), 0);
+    while let Some(byte) = text.get(at) {
+        let digits = (digit(text.get(at + 1)), digit(text.get(at + 2)));
+        if let (b'%', (Some(high), Some(low))) = (byte, digits) {
+            bytes.extend(u8::try_from(high << 4 | low));
+            at += 3;
+        } else {
+            bytes.push(*byte);
+            at += 1;
+        }
+    }
+    bytes
+}
+
+/// Python's `unquote(text)`.
+#[must_use]
+pub fn unquote(text: &str) -> String {
+    String::from_utf8_lossy(&unquoted_bytes(text)).into_owned()
 }
 
 /// Python's `quote(text, safe="")`.

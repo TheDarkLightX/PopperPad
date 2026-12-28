@@ -24,7 +24,7 @@ const PLACES = [
 
 /** Every page: its place in the menu, its name for the window title, what draws it, and what it shows from the server. */
 const PAGES = {
-  home: { place: "home", name: "Home", draw: home, uses: ["/api/games"] },
+  home: { place: "home", name: "Home", draw: home, uses: ["/api/games", "/api/people"] },
   start: { place: "home", name: "Before your computer helps", draw: first, uses: [] },
   problems: {
     place: "problems",

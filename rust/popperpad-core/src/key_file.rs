@@ -29,17 +29,21 @@ pub enum KeyProblem {
 /// The file for a private key.
 #[must_use]
 pub fn write_private_key(seed: &[u8; 32]) -> String {
-    let der = [&BEFORE_SEED[..], seed].concat();
-    // Three bytes are four digits, and the length of the DER is a multiple of three.
-    let digits: String = der.chunks(3).flat_map(base64_digits).collect();
+    let digits = base64(&[&BEFORE_SEED[..], seed].concat());
     format!("-----BEGIN PRIVATE KEY-----\n{digits}\n-----END PRIVATE KEY-----\n")
 }
 
-fn base64_digits(bytes: &[u8]) -> [char; 4] {
-    let bits = bytes
-        .iter()
-        .fold(0, |bits, byte| bits << 8 | usize::from(*byte));
-    [18, 12, 6, 0].map(|shift| char::from(ALPHABET[bits >> shift & 0x3f]))
+/// The usual base64, in which three bytes are four digits. Signs fill up what is missing at the end.
+#[must_use]
+pub fn base64(data: &[u8]) -> String {
+    let digits = data.chunks(3).flat_map(|bytes| {
+        let bits = [16, 8, 0].iter().zip(bytes);
+        let bits = bits.fold(0, |bits, (shift, byte)| bits | usize::from(*byte) << shift);
+        let digits = [18, 12, 6, 0].map(|shift| char::from(ALPHABET[bits >> shift & 0x3f]));
+        let filled = std::iter::repeat_n('=', 3 - bytes.len());
+        digits.into_iter().take(bytes.len() + 1).chain(filled)
+    });
+    digits.collect()
 }
 
 /// The first private key in a file, of which every block must be sound.

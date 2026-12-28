@@ -311,6 +311,12 @@ impl Engine {
 
     // --- the bell -----------------------------------------------------------------------------------------------
 
+    /// Exchange with others now instead of at the usual time.
+    pub fn hurry(&self) {
+        self.said.fetch_add(1, Ordering::SeqCst);
+        self.ring();
+    }
+
     /// Something changed: wake the loop and every page that listens.
     pub fn ring(&self) {
         *lock(&self.bell.0) += 1;

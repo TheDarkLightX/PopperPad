@@ -31,11 +31,7 @@ pub struct Server {
 impl Server {
     /// The host as a URL and the header `Host` write it.
     fn shown(&self) -> String {
-        let host = if self.host.contains(':') {
-            format!("[{}]", self.host)
-        } else {
-            self.host.clone()
-        };
+        let host = bracketed(&self.host);
         let usual = if self.is_https { 443 } else { 80 };
         if self.port == usual {
             host
@@ -43,6 +39,23 @@ impl Server {
             format!("{host}:{}", self.port)
         }
     }
+}
+
+/// The host as it stands before a port. An IPv6 address has colons of its own.
+fn bracketed(host: &str) -> String {
+    if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    }
+}
+
+/// A server that passes on what we send.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proxy {
+    pub server: Server,
+    /// The header that says who we are, if the proxy wants to know.
+    pub authorization: Option<String>,
 }
 
 /// How long everything may take.
@@ -210,25 +223,30 @@ pub type Parts<'a> = &'a mut dyn Iterator<Item = Result<Vec<u8>>>;
 
 impl Connection {
     pub fn open(server: &Server, limits: Limits) -> Result<Self> {
-        Self::through(server, None, limits)
+        Self::over(connect_tcp(&server.host, server.port, limits)?, server)
     }
 
-    /// The same, through a proxy that passes on what it cannot read.
-    pub fn through(server: &Server, proxy: Option<&Server>, limits: Limits) -> Result<Self> {
-        let first = proxy.unwrap_or(server);
-        let mut socket = connect_tcp(&first.host, first.port, limits)?;
-        if proxy.is_some() {
-            let host = format!("{}:{}", server.host, server.port);
-            let ask = format!("CONNECT {host} HTTP/1.0\r\n\r\n");
-            let sent = socket.write_all(ask.as_bytes());
-            sent.map_err(|error| os_error_without_path(&error))?;
-            let mut reply = BufReader::with_capacity(1, &mut socket);
-            let (status, _) = read_head(&mut reply)?;
-            if status != 200 {
-                let problem = format!("Tunnel connection failed: {status}");
-                return Err(Error::new("OSError", problem));
-            }
+    /// An encrypted connection through a proxy, which cannot read what it passes on.
+    pub fn through(server: &Server, proxy: &Proxy, limits: Limits) -> Result<Self> {
+        let mut socket = connect_tcp(&proxy.server.host, proxy.server.port, limits)?;
+        let host = format!("{}:{}", bracketed(&server.host), server.port);
+        let mut ask = format!("CONNECT {host} HTTP/1.1\r\n");
+        if let Some(authorization) = &proxy.authorization {
+            ask.push_str(&format!("Proxy-Authorization: {authorization}\r\n"));
         }
+        ask.push_str(&format!("Host: {host}\r\n\r\n"));
+        let sent = socket.write_all(ask.as_bytes());
+        sent.map_err(|error| os_error_without_path(&error))?;
+        // One byte at a time, so that what comes after the reply is left for the encrypted connection.
+        let (status, _) = read_head(&mut BufReader::with_capacity(1, &mut socket))?;
+        if status != 200 {
+            let problem = format!("Tunnel connection failed: {status}");
+            return Err(Error::new("OSError", problem));
+        }
+        Self::over(socket, server)
+    }
+
+    fn over(socket: Socket, server: &Server) -> Result<Self> {
         Ok(Self {
             stream: if server.is_https {
                 encrypted(socket, &server.host)?
@@ -237,6 +255,15 @@ impl Connection {
             },
             host: server.shown(),
         })
+    }
+
+    /// The same connection for a request to another host, which a proxy passes on.
+    #[must_use]
+    pub fn for_host(self, host: &str) -> Self {
+        Self {
+            host: host.to_owned(),
+            ..self
+        }
     }
 
     /// Send a request and read the start of the reply. `target` and the headers must be in a form that HTTP allows.

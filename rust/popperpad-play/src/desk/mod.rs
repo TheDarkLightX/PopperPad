@@ -3,6 +3,7 @@
 mod games;
 mod home;
 mod library;
+mod meet;
 mod own;
 mod people;
 mod post;
@@ -16,6 +17,7 @@ use crate::say::{Desk, Refuse};
 use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::value::MAX_INT;
 use popperpad_commons::{object, Error, Json};
+use popperpad_net::relay::Relay;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -24,6 +26,8 @@ pub type Answer = Result<Json, Refuse>;
 pub struct LocalDesk {
     pub engine: Arc<Engine>,
     puzzles: Mutex<puzzles::Table>,
+    /// This computer as a meeting place, while it is one.
+    relay: Mutex<Option<Relay>>,
     /// Said on every page of a practice pond, so that nobody takes its birds for people.
     pub practice: bool,
 }
@@ -103,6 +107,8 @@ impl Desk for LocalDesk {
             ["you", "restore"] => self.restore(body),
             ["people", "invite"] => self.invite(),
             ["people", "accept"] => self.accept(body),
+            ["people", "relay"] => self.relay(body),
+            ["people", "meet"] => self.meet_here(body),
             ["people", id, "vouch"] => self.vouch(&person_of(id)?),
             _ => Err(unknown()),
         }
@@ -148,7 +154,7 @@ fn number_of(body: &Json, name: &str) -> Result<u64, Refuse> {
 impl LocalDesk {
     #[must_use]
     pub fn new(engine: Arc<Engine>, practice: bool) -> Self {
-        Self { engine, puzzles: Mutex::default(), practice }
+        Self { engine, puzzles: Mutex::default(), relay: Mutex::default(), practice }
     }
 
     fn table(&self) -> std::sync::MutexGuard<'_, puzzles::Table> {

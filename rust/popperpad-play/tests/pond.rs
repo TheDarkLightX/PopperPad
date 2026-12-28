@@ -6,8 +6,10 @@ use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::pages::{First, Settle};
 use popperpad_commons::rounds::{round_at, window};
 use popperpad_commons::{object, Json};
+use popperpad_play::desk::LocalDesk;
 use popperpad_play::engine::{Engine, View};
 use popperpad_play::node::{Node, Pace};
+use popperpad_play::say::Desk;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -279,15 +281,56 @@ fn two_friends_swap_work() {
     assert_eq!(ben.book().owes(ana.me(), ben.me()), 0);
 }
 
+/// Two people who know nothing but the page: one opens a meeting place and sends a link, the other pastes it.
+fn two_people_meet_from_the_page() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let start = |name: &str| Node::start(&folder.path().join(name), Pace::fast(SPEED, 0), None).expect("a node");
+    let (ana, ben) = (start("ana"), start("ben"));
+    let (hers, his) = (LocalDesk::new(ana.engine.clone(), false), LocalDesk::new(ben.engine.clone(), false));
+    let post = |desk: &LocalDesk, path: &str, body: Json| desk.post(path, &body).map_err(|refuse| refuse.say);
+
+    let refused = post(&hers, "/api/people/invite", Json::Null).expect_err("there is no place to meet yet");
+    assert!(refused.ends_with('.'), "a sentence: {refused}");
+    let opened = post(&hers, "/api/people/meet", object! {"on" => true});
+    if opened.as_ref().is_err_and(|say| say.contains("isn't on a network")) {
+        println!("this computer has no network, so meeting on one was not tried");
+        return;
+    }
+    let opened = opened.expect("a meeting place");
+    let here = opened.get("meeting").and_then(|meeting| meeting.get("here")).and_then(Json::as_str).expect("an address");
+    assert!(here.starts_with("http://"), "{here}");
+    let link = post(&hers, "/api/people/invite", Json::Null).expect("a link");
+    let link = link.get("link").and_then(Json::as_str).expect("a link").to_owned();
+
+    let look = post(&his, "/api/people/accept", object! {"link" => link.as_str(), "look" => true}).expect("a look");
+    assert_eq!(look.get("joined"), Some(&Json::Bool(false)));
+    assert_eq!(look.get("who").and_then(|who| who.get("id")), Some(&ana.engine.me().into()));
+    assert!(ben.engine.store.vouches(&ben.engine.me()).expect("a store").is_empty(), "looking joins nobody");
+    post(&his, "/api/people/accept", object! {"link" => link.as_str()}).expect("accepted");
+
+    let began = Instant::now();
+    let knows = |desk: &LocalDesk| {
+        let people = desk.get("/api/people", &[]).map_err(|refuse| refuse.say).expect("an answer");
+        people.get("people").and_then(Json::as_array).unwrap_or_default().iter().any(|row| row.get("friend") == Some(&Json::Bool(true)))
+    };
+    while !(knows(&hers) && knows(&his)) {
+        assert!(began.elapsed() < PATIENCE, "they never got to know each other");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let closed = post(&hers, "/api/people/meet", object! {"on" => false}).expect("closed");
+    assert_eq!(closed.get("meeting").and_then(|meeting| meeting.get("here")), Some(&Json::Null));
+}
+
 fn main() {
     if popperpad_helper::child::is_child() {
         popperpad_helper::child::child_main();
     }
-    let tests: [(&str, fn()); 4] = [
+    let tests: [(&str, fn()); 5] = [
         ("a_frontier_is_shared_and_everybody_agrees", a_frontier_is_shared_and_everybody_agrees),
         ("a_record_run_pays_the_best_answer", a_record_run_pays_the_best_answer),
         ("a_flood_gains_nothing", a_flood_gains_nothing),
         ("two_friends_swap_work", two_friends_swap_work),
+        ("two_people_meet_from_the_page", two_people_meet_from_the_page),
     ];
     let wanted: Vec<String> = std::env::args().skip(1).filter(|word| !word.starts_with('-')).collect();
     let chosen = tests.into_iter().filter(|(name, _)| wanted.is_empty() || wanted.iter().any(|word| name.contains(word.as_str())));

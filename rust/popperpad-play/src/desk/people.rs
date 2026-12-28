@@ -46,7 +46,7 @@ impl LocalDesk {
                 super::with(self.person(&head.feed), more)
             })
             .collect();
-        Ok(object! {"people" => rows})
+        Ok(object! {"people" => rows, "meeting" => self.meeting()?})
     }
 
     pub(super) fn vouch(&self, who: &Key) -> Answer {

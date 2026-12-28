@@ -11,6 +11,7 @@ pub mod importer;
 mod market;
 mod objects;
 
+use crate::fetch::{fetch, Page};
 use crate::pad::Pad;
 use crate::rich::Screen;
 use crate::{clock, files, tui};
@@ -34,6 +35,8 @@ pub struct Shell<'a> {
     pub clock: Rc<dyn Fn() -> String>,
     /// Where the output is shown.
     pub screen: Screen,
+    /// Fetches a web page: its status and its bytes.
+    pub fetch: &'a dyn Fn(&Page) -> Result<(u16, Vec<u8>)>,
 }
 
 /// Append-only falsification-first knowledge ledger for LLM/agent swarms
@@ -157,6 +160,7 @@ pub fn run_program(work: impl FnOnce(&mut Shell) -> Result<u8>) -> ExitCode {
         errors: &mut io::stderr(),
         clock: Rc::new(clock::utc_now),
         screen: screen(),
+        fetch: &|page| fetch(page, &|name| std::env::var(name).ok()),
     };
     match work(&mut shell) {
         Ok(code) => code.into(),

@@ -1,17 +1,163 @@
 // Inviting somebody, and saying yes to an invitation.
 import { h } from "./dom.js";
-import { act, app, post, refresh, repaint, say, toast } from "./app.js";
+import { act, app, get, post, refresh, repaint, say, toast } from "./app.js";
 import { who } from "./art.js";
-import { button, copy, field } from "./ui.js";
-import { when } from "./words.js";
+import { button, copy, field, fold } from "./ui.js";
+import { ago, when } from "./words.js";
+
+const places = () => get("/api/people").value?.meeting;
+const plain = (address) => address.replace(/^http:\/\//, "");
+
+const change = (path, body) => async () => {
+  const got = await post(`/api/people/${path}`, body);
+  await refresh("/api/people");
+  return got;
+};
+
+/** Two computers need a place where both leave and pick up their lines. Without one there is no link to make. */
+function whereToMeet(f, make) {
+  const open = (work) => () =>
+    act("invite", async () => {
+      f.wrong = null;
+      try {
+        await work();
+        f.homeless = false;
+        await make();
+      } catch (error) {
+        f.wrong = error.message;
+      }
+    });
+  const side = (name, label) =>
+    h(
+      "button",
+      {
+        type: "button",
+        "aria-pressed": f.where === name ? "true" : "false",
+        onclick: () => {
+          f.where = name;
+          f.wrong = null;
+          repaint();
+        },
+      },
+      label,
+    );
+  return [
+    h("p", {}, "First, your computers need a place to meet. Which is it?"),
+    h(
+      "div",
+      { class: "filter two", role: "group", "aria-label": "Where to meet" },
+      side("here", "We're in the same place"),
+      side("there", "Somebody gave me an address"),
+    ),
+    f.where === "here" && [
+      h(
+        "p",
+        {},
+        "Then this computer can be the meeting place. Others on this network can reach PopperPad here, through one port and nothing else. Its address becomes part of your public record. It is open while PopperPad runs, also next time, and you can close it.",
+      ),
+      h(
+        "div",
+        { class: "row" },
+        button("Open it and make a link", open(change("meet", { on: true })), { kind: "main", busy: "invite" }),
+      ),
+    ],
+    f.where === "there" && [
+      field(
+        "The address",
+        h("input", {
+          type: "text",
+          id: "place",
+          spellcheck: "false",
+          autocapitalize: "off",
+          autocomplete: "off",
+          placeholder: "lake.example:4747",
+          value: f.place ?? "",
+          oninput: (event) => {
+            f.place = event.target.value;
+          },
+        }),
+        { id: "place", hint: "Anybody can run a meeting place. It passes lines on, and nobody has to trust it." },
+      ),
+      h(
+        "div",
+        { class: "row" },
+        button(
+          "Save it and make a link",
+          () => {
+            if (f.place?.trim()) return open(change("relay", { address: f.place.trim() }))();
+            f.wrong = "Write the address first.";
+            repaint();
+          },
+          { kind: "main", busy: "invite" },
+        ),
+      ),
+    ],
+    f.wrong && h("p", { class: "wrong", role: "alert" }, f.wrong),
+  ];
+}
+
+/** Every place this computer meets others at, with a way to close or leave each. */
+export function meetingPlaces() {
+  const it = places();
+  if (!it || (!it.here && !it.relays.length)) return null;
+  const say = (key, path, body) => () => act(key, async () => toast((await change(path, body)()).say));
+  const more = fold("places", "Meeting places", () =>
+    h(
+      "ul",
+      { class: "plain-list places" },
+      it.here &&
+        h(
+          "li",
+          { key: "here" },
+          h("span", {}, "This computer, at ", h("code", {}, plain(it.here))),
+          button("Close it", say("meet", "meet", { on: false }), { kind: "link", busy: "meet" }),
+        ),
+      it.relays
+        .filter((row) => row.address !== it.here)
+        .map((row) =>
+          h(
+            "li",
+            { key: row.address },
+            h(
+              "span",
+              {},
+              h("code", {}, plain(row.address)),
+              h(
+                "span",
+                { class: "muted" },
+                row.fails > 0
+                  ? ` doesn't answer${row.seen ? `. Last met ${ago(row.seen)}` : " yet"}`
+                  : row.seen
+                    ? ` last met ${ago(row.seen)}`
+                    : " not tried yet",
+              ),
+            ),
+            button("Take it off", say("drop " + row.address, "relay", { drop: row.address }), {
+              kind: "link",
+              busy: "drop " + row.address,
+              name: `Take ${plain(row.address)} off`,
+            }),
+          ),
+        ),
+    ),
+  );
+  return h("div", {}, more.button, more.body);
+}
 
 export function invite() {
-  const f = (app.forms.invite ??= {});
-  const make = () =>
-    act("invite", async () => {
+  const f = (app.forms.invite ??= {}),
+    it = places();
+  const make = async () => {
+    try {
       Object.assign(f, await post("/api/people/invite", {}));
       say("Your invitation is ready.");
-    });
+    } catch (error) {
+      if (error.code === "gone" || error.status === 401) throw error;
+      const known = await refresh("/api/people").then(places);
+      if (known?.here || known?.relays.length) throw error;
+      f.homeless = true; // the last meeting place went away while this page was open
+    }
+  };
   const take = async () => {
     if (await copy(f.link)) {
       toast("Copied. Send it however you like.");
@@ -22,6 +168,7 @@ export function invite() {
     box?.select();
     toast("Press Ctrl+C or Cmd+C to copy it.");
   };
+  const homeless = f.homeless || (it && !it.here && !it.relays.length);
   return h(
     "div",
     { class: "note" },
@@ -31,9 +178,8 @@ export function invite() {
       {},
       "One link, for one person. Send it however you like. Nothing is taken from your contacts, and nobody is paid for inviting.",
     ),
-    !f.link
-      ? h("div", { class: "row" }, button("Make a link", make, { kind: "main", busy: "invite" }))
-      : [
+    f.link
+      ? [
           field(
             "Your link",
             h("input", {
@@ -49,9 +195,17 @@ export function invite() {
             "div",
             { class: "row" },
             button("Copy it", take, { kind: "main" }),
-            f.until && h("span", { class: "muted" }, `Good until ${when(f.until)}.`),
+            button("Another link", () => act("invite", make), { kind: "bare", busy: "invite" }),
           ),
-        ],
+          f.until && h("p", { class: "muted" }, `It works once, until ${when(f.until)}.`),
+        ]
+      : homeless
+        ? whereToMeet(f, make)
+        : h(
+            "div",
+            { class: "row" },
+            button("Make a link", () => act("invite", make), { kind: "main", busy: "invite" }),
+          ),
   );
 }
 

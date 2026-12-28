@@ -6,7 +6,7 @@ import { button, empty, field, fold, number, quiet, ready, section, view, wave }
 import { circleDrawing, rope } from "./charts.js";
 import { picture } from "./picture.js";
 import { example, familyFields, readParams } from "./family.js";
-import { accept, invite } from "./people.js";
+import { accept, invite, meetingPlaces } from "./people.js";
 import { answerFrom, formOf } from "./answers.js";
 import { ago, many, num, now, size, when } from "./words.js";
 
@@ -59,6 +59,7 @@ function whole(told) {
         "Swaps need one other person. A friend, a classmate, a colleague. One link connects the two of you.",
       ),
       h("div", { class: "twin", id: "invite" }, invite(), accept()),
+      meetingPlaces(),
       promises(null),
     ];
   }
@@ -86,7 +87,7 @@ function whole(told) {
           promises(it.people.find((p) => p.owes_me)),
         ),
       ),
-      h("div", {}, section("Bring somebody", { id: "invite" }, invite(), accept())),
+      h("div", {}, section("Bring somebody", { id: "invite" }, invite(), accept(), meetingPlaces())),
     ),
     wave(),
     h(

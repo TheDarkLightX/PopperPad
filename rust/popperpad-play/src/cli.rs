@@ -161,6 +161,9 @@ pub fn play(options: &Play, out: Out<'_>) -> Result<()> {
         node.engine.clone()
     };
     let desk = Arc::new(LocalDesk::new(engine, options.demo));
+    if let Err(error) = desk.resume_meeting() {
+        line(out, &format!("The meeting place could not be opened: {error}"))?;
+    }
     let app = App::start(desk, &home, options.port)?;
     if options.no_browser {
         line(out, &format!("Open {} and type this code: {}", app.url(), app.code()))?;

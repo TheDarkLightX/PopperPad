@@ -10,6 +10,7 @@ pub mod cli;
 pub mod clock;
 pub mod doctor;
 pub mod engine;
+pub mod fetch;
 pub mod files;
 pub mod http;
 pub mod keys;

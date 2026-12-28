@@ -37,8 +37,11 @@ const FREE_MESSAGES: u64 = 16;
 const PIPE: usize = 512 << 10;
 /// What one look at a pipe reads before it goes on to the next job: one message of any size.
 const LOOK: usize = MAX_SAID + 4;
-/// A killed process is gone in milliseconds, unless every core is busy with something more important.
+/// A killed process is gone in milliseconds, unless every core is busy.
 const PATIENCE: Duration = Duration::from_secs(1);
+/// If it takes longer than this, every core is busy. Not at once, because a system does it only ten times a second and
+/// the next job needs one of those.
+const SLOW: Duration = Duration::from_millis(20);
 /// Longer than a child needs to lock itself in, and short enough for a page that waits for the answer.
 const GLANCE: Duration = Duration::from_millis(200);
 
@@ -446,6 +449,7 @@ struct Running {
     used: Duration,
     /// Killed, for this reason if it is known.
     ending: Option<Option<End>>,
+    killed: Instant,
     /// It got back the priority to end quickly.
     hurried: bool,
 }
@@ -483,6 +487,7 @@ impl Running {
             messages: 0,
             used: Duration::ZERO,
             ending: None,
+            killed: Instant::now(),
             hurried: false,
         })
     }
@@ -498,13 +503,18 @@ impl Running {
     /// After this it does not take another step of its search, however long the rest of its end takes.
     fn kill(&mut self) {
         self.signal(Signal::KILL);
+        self.killed = Instant::now();
     }
 
     /// How a killed child ended, once it is gone.
     fn gone(&mut self) -> Option<End> {
-        self.hurried = self.hurried || hurry(self.child.id());
         match self.child.try_wait() {
-            Ok(None) => None,
+            Ok(None) => {
+                if !self.hurried && self.killed.elapsed() > SLOW {
+                    self.hurried = hurry(self.child.id());
+                }
+                None
+            }
             Ok(Some(status)) => Some(cause(status)),
             // Somebody else has waited for it, so nobody knows any more.
             Err(_) => Some(End::Broke),

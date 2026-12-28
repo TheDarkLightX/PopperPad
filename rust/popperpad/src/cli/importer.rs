@@ -100,6 +100,7 @@ fn import_export(import: &Import, shell: &mut Shell) -> Result<(Vec<Json>, Strin
         errors: shell.errors,
         clock: Rc::clone(&shell.clock),
         screen: shell.screen,
+        fetch: shell.fetch,
     };
     let code = super::run(arguments, &mut inner)?;
     require(code == 0, "PopperPad rejected the import")?;
@@ -213,6 +214,7 @@ mod tests {
             errors: &mut errors,
             clock: Rc::new(clock),
             screen: Screen::new(|_| None, false, None),
+            fetch: &|_| panic!("nothing asks for a page"),
         };
         let code = run(import.expect("arguments"), &mut shell).expect("a receipt");
         let shown = loads_utf8(&output).expect("JSON");
