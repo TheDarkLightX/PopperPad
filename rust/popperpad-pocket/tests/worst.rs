@@ -140,22 +140,22 @@ fn programs() -> Vec<(String, String)> {
         "gcd",
         format!(
             "    a = 7540113804746346429\n    b = 4660046610375530309\n    while True: x = {}\n",
-            vec!["gcd(a, b)"; 12].join(" ^ ")
+            ["gcd(a, b)"; 12].join(" ^ ")
         ),
     );
-    add("gcd of any", format!("    a = 7540113804746346429\n    b = 4660046610375530309\n    while True:\n        a = mix(a)\n        x = {}\n", vec!["gcd(a, b)"; 12].join(" ^ ")));
+    add("gcd of any", format!("    a = 7540113804746346429\n    b = 4660046610375530309\n    while True:\n        a = mix(a)\n        x = {}\n", ["gcd(a, b)"; 12].join(" ^ ")));
     add(
         "division",
         format!(
             "    a = 7540113804746346429\n    b = 3\n    while True: x = {}\n",
-            vec!["a // b"; 40].join(" ^ ")
+            ["a // b"; 40].join(" ^ ")
         ),
     );
     add(
         "rest",
         format!(
             "    a = 7540113804746346429\n    b = 4660046610375\n    while True: x = {}\n",
-            vec!["a % b"; 40].join(" ^ ")
+            ["a % b"; 40].join(" ^ ")
         ),
     );
     add("mulmod", format!("    a = 7540113804746346429\n    b = 4660046610375530309\n    m = 9223372036854775783\n    while True: a = {}\n", (0..40).fold("a".to_owned(), |x, _| format!("mulmod({x}, b, m)"))));
@@ -164,14 +164,14 @@ fn programs() -> Vec<(String, String)> {
         "power",
         format!(
             "    a = 3\n    b = 39\n    while True: x = {}\n",
-            vec!["a ** b"; 40].join(" ^ ")
+            ["a ** b"; 40].join(" ^ ")
         ),
     );
     add(
         "isqrt",
         format!(
             "    a = 7540113804746346429\n    while True: x = {}\n",
-            vec!["isqrt(a)"; 40].join(" ^ ")
+            ["isqrt(a)"; 40].join(" ^ ")
         ),
     );
     // Ways that nobody can foresee.

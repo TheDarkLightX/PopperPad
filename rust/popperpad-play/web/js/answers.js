@@ -1,5 +1,6 @@
 // How a person writes down an answer for each kind of problem. A kind that is not listed takes plain numbers.
 
+const ROW = { hint: "The whole row, with 1 for plus and -1 for minus. Like: 1, 1, 1, -1, 1" };
 const FORMS = {
   golomb: { hint: "The marks from left to right, beginning with 0. Like: 0, 1, 4, 9" },
   "covering-array": {
@@ -8,7 +9,11 @@ const FORMS = {
   "covering-library": {
     hint: "One test on each line: the position of every setting, counted from 0. Like: 0, 1, 2, 0",
   },
-  labs: { hint: "The whole row, with 1 for plus and -1 for minus. Like: 1, 1, 1, -1, 1" },
+  labs: ROW,
+  "labs-starts": ROW,
+  colouring: { hint: "The colour of every point in order, counted from 0. Like: 0, 1, 0, 2" },
+  "sorting-network": { hint: "The pairs that are compared, in order, one pair on each line. Like: 0, 1" },
+  proof: { hint: "Metamath source with a proof for each goal.", source: true },
   "constant-weight-code": {
     hint: "One word on each line: the places of its ones, counted from 0. Like: 0, 3, 5",
   },
@@ -51,8 +56,15 @@ export function readAnswer(text) {
   return lines.length === 1 ? lines[0] : lines;
 }
 
+/** The body of a request that hands in what was typed. Source text goes as it is, and the server reads it. */
+export function sent(family, text, proof = false) {
+  if (!formOf(family).source) return { answer: answerFrom(family, text, proof) };
+  if (!text.trim()) throw new Error("Paste the source first.");
+  return { source: text.replace(/\r\n?/g, "\n") };
+}
+
 /** The answer as the check wants it. */
-export function answerFrom(family, text, proof = false) {
+function answerFrom(family, text, proof = false) {
   if (proof) {
     if (!text.trim()) throw new Error("Paste the proof first.");
     return { proof: text.trim() + "\n" };

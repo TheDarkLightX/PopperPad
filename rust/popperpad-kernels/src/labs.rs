@@ -4,6 +4,7 @@
 //! L − 1, where `C_k = Σ_i s_i·s_(i+k)`. Lower is better, and the score is how far below `beat` it is. The merit factor
 //! people quote is L²/(2E): ranking on E is the same ranking without fractions.
 
+use crate::quiet::{Free, Mirror, Tabu};
 use crate::read::{fewer, items, no_shard};
 use crate::rng::Rng;
 use crate::{field, Family, Found, Progress, Search, Use};
@@ -33,7 +34,7 @@ fn settings(params: &Json) -> Result<(usize, u64)> {
     Ok((length as usize, beat))
 }
 
-fn row(length: usize, answer: &Json) -> Result<Vec<i8>> {
+pub fn row(length: usize, answer: &Json) -> Result<Vec<i8>> {
     items(answer, length..=length)?
         .iter()
         .map(
@@ -57,6 +58,21 @@ pub fn energy(row: &[i8]) -> u64 {
             (c * c) as u64
         })
         .sum()
+}
+
+/// The echo at each shift, as the page draws bars.
+pub fn drawn(row: &[i8]) -> Json {
+    let echoes: Vec<i64> = (1..row.len())
+        .map(|k| {
+            row.iter()
+                .zip(&row[k..])
+                .map(|(a, b)| i64::from(a * b))
+                .sum()
+        })
+        .take(120)
+        .collect();
+    let note = format!("Echo at each shift. The energy is {}.", energy(row));
+    object! {"kind" => "bars", "bars" => echoes, "note" => note}
 }
 
 /// The row written as the lengths of its runs, the way the tables print it: 5221111 is +++++−−++−+−+.
@@ -127,24 +143,13 @@ impl Family for Labs {
             }
             None => None,
         };
-        Ok(Box::new(Walk::new(length, beat, start, seed)))
+        Ok(Box::new(Hunt::new(length, beat, start, seed)))
     }
 
     fn picture(&self, params: &Json, _shard: Option<u64>, answer: &Json) -> Result<Json> {
         let (length, _) = settings(params)?;
         let row = row(length, answer)?;
-        // The echo at each shift, as the page draws bars.
-        let echoes: Vec<i64> = (1..length)
-            .map(|k| {
-                row.iter()
-                    .zip(&row[k..])
-                    .map(|(a, b)| i64::from(a * b))
-                    .sum()
-            })
-            .take(120)
-            .collect();
-        let note = format!("Echo at each shift. The energy is {}.", energy(&row));
-        Ok(object! {"kind" => "bars", "bars" => echoes, "note" => note})
+        Ok(drawn(&row))
     }
 
     fn example(&self) -> Json {
@@ -206,180 +211,85 @@ impl Family for Labs {
     }
 }
 
-/// A self-avoiding walk (Borko Bošković, Franc Brglez and Janez Brest, 2017): from a random row, always flip the
-/// sign that gives the lowest energy among rows not seen in this walk, and start afresh after a fixed number of steps.
-///
-/// Flipping sign j changes each C_k by `−2·s_j·(s_(j−k) + s_(j+k))`, so trying one flip costs L steps and trying all
-/// of them L². Rows seen are remembered by a hash that a flip updates with one exclusive or.
-struct Walk {
+/// Tabu search with fresh starts, see [`crate::quiet`]. For an odd length half of the work goes to rows with a mirror
+/// symmetry, where many of the best rows known are, and the other half to all rows, since not every best row has it.
+struct Hunt {
     length: usize,
     beat: u64,
     rng: Rng,
-    row: Vec<i8>,
-    c: Vec<i64>,
-    energy: u64,
-    hash: u64,
-    keys: Vec<u64>,
-    seen: Seen,
-    steps: u64,
-    best: Option<(u64, Vec<i8>)>,
+    any: Tabu<Free>,
+    mirrored: Option<Tabu<Mirror>>,
+    /// Work done on all rows less the work done on mirrored ones.
+    ahead: i64,
     done: u64,
 }
 
-impl Walk {
+impl Hunt {
     fn new(length: usize, beat: u64, start: Option<Vec<i8>>, seed: u64) -> Self {
-        let mut rng = Rng::new(seed);
-        let keys = (0..length).map(|_| rng.word()).collect();
-        let mut walk = Self {
+        let mut hunt = Self {
             length,
             beat,
-            rng,
-            row: Vec::new(),
-            c: Vec::new(),
-            energy: 0,
-            hash: 0,
-            keys,
-            seen: Seen::new(walk_length(length)),
-            steps: 0,
-            best: None,
+            rng: Rng::new(seed),
+            any: Tabu::new(Free::new(length, 0)),
+            mirrored: (length % 2 == 1).then(|| Tabu::new(Mirror::new(length))),
+            ahead: 0,
             done: 0,
         };
-        match start {
-            Some(row) => walk.begin(row),
-            None => walk.restart(),
+        if let Some(row) = start {
+            hunt.any.begin(&row, &mut hunt.rng);
         }
-        walk
+        hunt
     }
 
-    fn restart(&mut self) {
-        let row = (0..self.length)
-            .map(|_| if self.rng.below(2) == 0 { 1 } else { -1 })
-            .collect();
-        self.begin(row);
+    /// The best row so far that is no worse than the one to beat.
+    fn best(&self) -> Option<&(u64, Vec<i8>)> {
+        let mirrored = self.mirrored.as_ref().and_then(|tabu| tabu.best.as_ref());
+        [self.any.best.as_ref(), mirrored]
+            .into_iter()
+            .flatten()
+            .min_by_key(|(energy, _)| *energy)
+            .filter(|(energy, _)| *energy <= self.beat)
     }
 
-    fn begin(&mut self, row: Vec<i8>) {
-        self.c = (0..self.length)
-            .map(|k| {
-                if k == 0 {
-                    0
-                } else {
-                    row.iter()
-                        .zip(&row[k..])
-                        .map(|(a, b)| i64::from(a * b))
-                        .sum()
-                }
-            })
-            .collect();
-        self.energy = self.c.iter().map(|c| (c * c) as u64).sum();
-        self.hash = row
-            .iter()
-            .zip(&self.keys)
-            .filter(|(s, _)| **s < 0)
-            .fold(0, |h, (_, k)| h ^ k);
-        self.row = row;
-        self.seen.clear();
-        self.seen.insert(self.hash);
-        self.steps = 0;
-        self.keep();
-    }
-
-    fn keep(&mut self) {
-        if self.energy <= self.beat && self.best.as_ref().is_none_or(|(e, _)| self.energy < *e) {
-            self.best = Some((self.energy, self.row.clone()));
-        }
-    }
-
-    /// The energy after flipping sign j.
-    fn after(&self, j: usize) -> u64 {
-        let (s, row, l) = (i64::from(self.row[j]), &self.row, self.length);
-        let mut sum = 0;
-        for k in 1..l {
-            let mut d = 0;
-            if j >= k {
-                d += i64::from(row[j - k]);
+    fn go(&mut self) -> u64 {
+        match &mut self.mirrored {
+            Some(tabu) if self.ahead > 0 => {
+                let work = tabu.go_on(&[], &mut self.rng);
+                self.ahead -= work as i64;
+                work
             }
-            if j + k < l {
-                d += i64::from(row[j + k]);
-            }
-            let c = self.c[k] - 2 * s * d;
-            sum += (c * c) as u64;
-        }
-        sum
-    }
-
-    fn flip(&mut self, j: usize) {
-        let (s, l) = (i64::from(self.row[j]), self.length);
-        for k in 1..l {
-            let mut d = 0;
-            if j >= k {
-                d += i64::from(self.row[j - k]);
-            }
-            if j + k < l {
-                d += i64::from(self.row[j + k]);
-            }
-            self.c[k] -= 2 * s * d;
-        }
-        self.row[j] = -self.row[j];
-        self.energy = self.c.iter().map(|c| (c * c) as u64).sum();
-        self.hash ^= self.keys[j];
-    }
-
-    /// One step of the walk. Returns the work done.
-    fn walk(&mut self) -> u64 {
-        let mut choice: Option<(u64, u64, usize)> = None;
-        for j in 0..self.length {
-            if self.seen.contains(self.hash ^ self.keys[j]) {
-                continue;
-            }
-            let (energy, luck) = (self.after(j), self.rng.word());
-            if choice.is_none_or(|(e, l, _)| (energy, luck) < (e, l)) {
-                choice = Some((energy, luck, j));
+            _ => {
+                let work = self.any.go_on(&[], &mut self.rng);
+                self.ahead += work as i64;
+                work
             }
         }
-        let work = (self.length * self.length) as u64;
-        match choice {
-            Some((_, _, j)) if self.steps < walk_length(self.length) => {
-                self.flip(j);
-                self.seen.insert(self.hash);
-                self.steps += 1;
-                self.keep();
-            }
-            _ => self.restart(),
-        }
-        work
     }
 }
 
-/// Steps of one walk before a fresh start: about 8 L², which Bošković and others found to work well, but at most a
-/// million, so that the rows seen take at most 16 MiB.
-fn walk_length(length: usize) -> u64 {
-    (8 * length * length).clamp(1_000, 1_000_000) as u64
-}
-
-impl Search for Walk {
+impl Search for Hunt {
     fn step(&mut self, work: u64) -> Progress {
+        let lowest = lowest(self.length);
+        let over = |hunt: &Self| hunt.best().is_some_and(|(e, _)| Some(*e) == lowest);
         let mut spent = 0;
-        let over = |walk: &Self| {
-            walk.best
-                .as_ref()
-                .is_some_and(|(e, _)| Some(*e) == lowest(walk.length))
-        };
         while spent < work && !over(self) {
-            spent += self.walk();
+            spent += self.go();
         }
         self.done += spent;
-        let best = self.best.as_ref().map(|(energy, row)| Found {
-            answer: Json::Array(row.iter().map(|s| Json::from(i64::from(*s))).collect()),
-            score: self.beat - energy,
-        });
         Progress {
             done: self.done,
             total: 0,
-            best,
+            best: self.best().map(|(energy, row)| Found {
+                answer: written(row),
+                score: self.beat - energy,
+            }),
             over: over(self),
         }
     }
+}
+
+pub fn written(row: &[i8]) -> Json {
+    Json::Array(row.iter().map(|s| Json::from(i64::from(*s))).collect())
 }
 
 fn best(params: &Json) -> Result<(u64, Option<u64>)> {
@@ -388,50 +298,8 @@ fn best(params: &Json) -> Result<(u64, Option<u64>)> {
 }
 
 /// The proved lowest energy, if it is known.
-fn lowest(length: usize) -> Option<u64> {
+pub fn lowest(length: usize) -> Option<u64> {
     LOWEST.get(length.checked_sub(3)?).map(|e| u64::from(*e))
-}
-
-/// Hashes of rows seen in one walk, in a table that is cleared at every fresh start.
-struct Seen {
-    slots: Vec<u64>,
-    mask: usize,
-}
-
-impl Seen {
-    fn new(most: u64) -> Self {
-        // Twice the most entries, so that the table is never more than half full.
-        let size = (2 * most + 2).next_power_of_two() as usize;
-        Self {
-            slots: vec![0; size],
-            mask: size - 1,
-        }
-    }
-
-    fn clear(&mut self) {
-        self.slots.fill(0);
-    }
-
-    fn place(&self, hash: u64) -> (usize, u64) {
-        // 0 marks an empty slot, so 0 itself is stored as 1. Two rows that differ only there are rare enough to ignore:
-        // a walk then avoids one more row than it should.
-        let hash = hash.max(1);
-        let mut at = (hash.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 20) as usize & self.mask;
-        while self.slots[at] != 0 && self.slots[at] != hash {
-            at = (at + 1) & self.mask;
-        }
-        (at, hash)
-    }
-
-    fn contains(&self, hash: u64) -> bool {
-        let (at, hash) = self.place(hash);
-        self.slots[at] == hash
-    }
-
-    fn insert(&mut self, hash: u64) {
-        let (at, hash) = self.place(hash);
-        self.slots[at] = hash;
-    }
 }
 
 #[cfg(test)]
@@ -454,7 +322,7 @@ mod tests {
             assert_eq!(row.len(), length);
             assert_eq!(super::energy(&row), energy);
             assert_eq!(lowest(length), Some(energy));
-            let answer = Json::Array(row.iter().map(|s| Json::from(i64::from(*s))).collect());
+            let answer = written(&row);
             assert_eq!(
                 Labs.check(&params(length as u64, energy + 5), None, &answer, None)
                     .unwrap(),
@@ -481,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn the_walk_finds_the_proved_best_for_short_rows() {
+    fn the_search_finds_the_proved_best_for_short_rows() {
         for length in [13_u64, 21, 27] {
             let lowest = lowest(length as usize).unwrap();
             let mut walk = Labs

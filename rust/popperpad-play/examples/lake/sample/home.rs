@@ -384,7 +384,7 @@ impl Scene {
         object! {
             "me" => self.me(), "experience" => experience, "record" => record, "finds" => finds,
             "weeks" => (0..26).map(week).collect::<Vec<_>>(), "computers" => computers,
-            "limits" => self.limits.clone(), "about" => about,
+            "limits" => self.limits.clone(), "about" => about, "strict" => self.strict,
         }
     }
 
@@ -408,6 +408,10 @@ impl Scene {
                 "words",
                 400,
             )),
+            ["strict"] => {
+                self.strict = body.get("on").is_some_and(Json::is_truthy);
+                Ok(object! {"ok" => true, "strict" => self.strict})
+            }
             ["sure"] => {
                 self.state = "working";
                 Ok(done("All right. PopperPad goes on from here."))

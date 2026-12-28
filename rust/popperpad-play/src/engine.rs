@@ -44,6 +44,8 @@ const LOOKED: u64 = 7 * 86_400;
 pub struct View {
     pub facts: Facts,
     pub game: Game,
+    /// Some answers still wait for their check, so this is not the whole story.
+    pub partly: bool,
 }
 
 pub struct Known {
@@ -71,13 +73,14 @@ pub struct Part {
     pub watch: bool,
     /// When the owner last looked at it.
     pub seen: u64,
-    /// Whether they ever took part. Work that was dealt before they left is still finished.
-    pub joined: bool,
+    /// Until when something of theirs may be on its way: work that was dealt, or a sealed answer that has to be opened.
+    /// Zero if they never took part.
+    pub until: u64,
 }
 
 impl Part {
     const fn wanted(&self, now: u64) -> bool {
-        self.shards > 0 || self.watch || now < self.seen.saturating_add(LOOKED)
+        self.shards > 0 || self.watch || now < self.until || now < self.seen.saturating_add(LOOKED)
     }
 }
 
@@ -148,6 +151,15 @@ impl Engine {
     /// The only engine that acts for this folder, or one that just reads if another program has it open.
     pub fn new(store: Arc<Store>, clock: Clock, crew: Crew) -> Result<Self> {
         let claim = claim(store.folder())?;
+        Self::with(store, clock, crew, claim)
+    }
+
+    /// An engine that writes nothing, for a look at what is there.
+    pub fn reader(store: Arc<Store>, clock: Clock, crew: Crew) -> Result<Self> {
+        Self::with(store, clock, crew, None)
+    }
+
+    fn with(store: Arc<Store>, clock: Clock, crew: Crew, claim: Option<File>) -> Result<Self> {
         let events = Events::load(&store)?;
         let checks = Checks::load(&store)?;
         let parts = store
@@ -224,9 +236,6 @@ impl Engine {
     }
 
     fn set_part(&self, id: &Ref, edit: impl FnOnce(&mut Part)) -> Result<()> {
-        if !self.acts() {
-            return Ok(()); // the engine that acts keeps this list, and would not see a change
-        }
         let text = {
             let mut parts = self.parts.write().unwrap_or_else(PoisonError::into_inner);
             let now = self.now();
@@ -237,11 +246,14 @@ impl Engine {
             let rows = parts.iter().map(|(id, part)| {
                 (
                     id.to_string(),
-                    object! {"shards" => part.shards, "watch" => part.watch, "seen" => part.seen, "joined" => part.joined},
+                    object! {"shards" => part.shards, "watch" => part.watch, "seen" => part.seen, "until" => part.until},
                 )
             });
             encode(&Json::Object(rows.collect()))?
         };
+        if !self.acts() {
+            return Ok(()); // the engine that acts keeps this list on the disk
+        }
         self.store.set_setting(
             "parts",
             Some(&String::from_utf8(text).expect("JSON is text")),
@@ -311,8 +323,9 @@ impl Engine {
 
     /// Take part from the next round on. A game that is still on its way is joined when it arrives.
     pub fn join(&self, id: &Ref, shards: u64) -> Result<()> {
+        let until = self.ends(id);
         self.set_part(id, |part| {
-            (part.shards, part.joined) = (shards.max(1), true);
+            (part.shards, part.until) = (shards.max(1), until);
         })?;
         if self.game(id).is_some() {
             self.follow(id)
@@ -323,9 +336,27 @@ impl Engine {
 
     /// Work that was dealt already still counts, so it is finished.
     pub fn leave(&self, id: &Ref) -> Result<()> {
-        self.set_part(id, |part| part.shards = 0)?;
+        let now = self.now();
+        let next = self.game(id).map_or(now, |known| {
+            let rounds = known.terms.clock.rounds;
+            window(
+                &known.terms,
+                (plan_round(&known.terms, now) + 1).min(rounds - 1),
+            )
+            .due
+        });
+        self.set_part(id, |part| {
+            (part.shards, part.until) = (0, part.until.min(next));
+        })?;
         self.ring();
         Ok(())
+    }
+
+    /// When the last answers of a game are due.
+    fn ends(&self, id: &Ref) -> u64 {
+        self.game(id).map_or(0, |known| {
+            window(&known.terms, known.terms.clock.rounds - 1).due
+        })
     }
 
     /// Agree to keep time for a stranger's game, or stop doing so.
@@ -369,7 +400,9 @@ impl Engine {
 
     /// Keep an answer to be sealed shortly before the round closes. Until then a better one can replace it.
     pub fn offer(&self, id: &Ref, best: &Best) -> Result<bool> {
-        if let Some(old) = self.best(id) {
+        // Two practice draws are different tests, so their scores say nothing about each other. The latest program counts.
+        let drawn = self.game(id).is_some_and(|known| known.terms.drawn());
+        if let Some(old) = self.best(id).filter(|_| !drawn) {
             if old.score > best.score || (old.by_hand && !best.by_hand && old.score == best.score) {
                 return Ok(false);
             }
@@ -380,6 +413,11 @@ impl Engine {
             &format!("best:{id}"),
             Some(&dumps(&value, Layout::Canonical)?),
         )?;
+        if best.by_hand {
+            // It has to be opened after the round, however long ago the owner looked at the game by then.
+            let until = self.ends(id);
+            self.set_part(id, |part| part.until = until)?;
+        }
         lock(&self.work).next.remove(id);
         self.ring();
         Ok(true)
@@ -454,7 +492,8 @@ impl Engine {
         for known in followed {
             // Checking the answers of a game that the owner only looked at can wait until they look again.
             let part = self.part(&known.terms.id).unwrap_or_default();
-            if unseen && !part.joined && !self.speaks(&known.terms) {
+            let idle = part.shards == 0 && !part.watch && self.now() >= part.until;
+            if unseen && idle && !self.speaks(&known.terms) {
                 if work.unread.remove(&known.terms.id) {
                     work.stale.insert(known.terms.id);
                 }
@@ -462,7 +501,11 @@ impl Engine {
             }
             // A game that this version cannot check would look like a dishonest one.
             if popperpad_kernels::admit(&known.terms).is_ok() {
-                keep(caught(|| self.run(&mut work, &known.terms)));
+                let done = caught(|| self.run(&mut work, &known.terms));
+                if done.is_err() {
+                    work.stale.insert(known.terms.id); // what was not read is read again
+                }
+                keep(done);
             }
         }
         let unread = !work.unread.is_empty();
@@ -494,11 +537,12 @@ impl Engine {
             if fresh.is_empty() {
                 break;
             }
-            work.row = row;
             let followed = self.followed();
             for entry in &fresh {
                 self.touch(work, entry, &followed)?;
             }
+            // Only now, so that a turn that fails half way looks at the same lines again.
+            work.row = row;
         }
         let here: Vec<Ref> = work
             .lacking
@@ -594,7 +638,11 @@ impl Engine {
             work.lacking.insert(terms.id);
         }
         self.meet_players(work, &facts)?;
-        let view = Arc::new(View { facts, game });
+        let view = Arc::new(View {
+            facts,
+            game,
+            partly,
+        });
         let announced = known.as_ref().map_or(0, |known| known.announced);
         if !partly {
             self.events.compare(self, &view)?;
@@ -841,6 +889,10 @@ impl Engine {
         if count > 0 && !soon && now < last + (span.close - span.start) / PARTS {
             return None;
         }
+        // The rules take a limited number of seals from everybody. The last one is kept for the best answer of all.
+        if count + 1 >= moves::MOST_TRIES && now < seal_from(terms, round) {
+            return None;
+        }
         Some((step, Vec::new(), vec![("sealed", commit, raw)]))
     }
 
@@ -857,6 +909,11 @@ impl Engine {
 }
 
 /// The right to write for the person of this folder. `None` if another program has it.
+/// Whether a program that acts for this folder is running.
+pub fn is_open(folder: &Path) -> Result<bool> {
+    Ok(claim(folder)?.is_none())
+}
+
 fn claim(folder: &Path) -> Result<Option<File>> {
     let failed =
         |error: std::io::Error| Error::new("OSError", format!("the folder of PopperPad: {error}"));
@@ -891,7 +948,7 @@ fn read_parts(text: &str) -> BTreeMap<Ref, Part> {
             shards: part.get("shards")?.as_u64()?,
             watch: part.get("watch")?.as_bool()?,
             seen: part.get("seen")?.as_u64()?,
-            joined: part.get("joined")?.as_bool()?,
+            until: part.get("until")?.as_u64()?,
         };
         Some((Ref::parse(id).ok()?, part))
     })

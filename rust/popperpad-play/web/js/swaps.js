@@ -7,7 +7,7 @@ import { circleDrawing, rope } from "./charts.js";
 import { picture } from "./picture.js";
 import { example, familyFields, readParams } from "./family.js";
 import { accept, invite, meetingPlaces } from "./people.js";
-import { answerFrom, formOf } from "./answers.js";
+import { formOf, sent } from "./answers.js";
 import { ago, many, num, now, size, when } from "./words.js";
 
 const MINE = {
@@ -337,9 +337,8 @@ function asked(order) {
       who(order.from),
       `. By ${when(order.due)}. `,
       order.price ? `You'd get ${order.pay_text}.` : "For thanks.",
-      order.price > (room(order) ?? Infinity) &&
-        " That is more of their promises than you accept so far, so you'd be going first.",
     ),
+    above(order) && warning(order),
     order.keep &&
       h(
         "p",
@@ -350,12 +349,10 @@ function asked(order) {
       "div",
       { class: "row" },
       order.keep
-        ? button(
-            "Yes, keep it",
-            () =>
-              send("answer", "answer", { order: order.ref, auto: true }, "It's coming. You'll find it on the shelf."),
-            { kind: "main", busy: "answer" },
-          )
+        ? button("Yes, keep it", () => take(order, f, { auto: true }, "It's coming. You'll find it on the shelf."), {
+            kind: "main",
+            busy: "answer",
+          })
         : more.button,
       order.to_me &&
         button(
@@ -364,45 +361,109 @@ function asked(order) {
           { kind: "bare", busy: "refuse" },
         ),
     ),
+    goFirst(order, f),
     !order.keep && more.body,
   );
 }
 
-/** How many more of their promises I would accept. Unknown for people I have nothing to do with yet. */
-const room = (order) => get("/api/swaps").value?.people?.find((p) => p.id === order.from.id)?.room;
+/** Whether it pays more than still fits. The server says how much that is, for whose promises they are and for who asks. */
+const above = (order) => order.price * (order.keep?.times ?? 1) > (order.room ?? known(order) ?? 0);
+/** Some servers only say how much fits for each person. For a stranger that is nothing. */
+const known = (order) => get("/api/swaps").value?.people?.find((p) => p.id === order.from.id)?.room;
+
+function warning(order) {
+  const issuer = order.issuer ?? order.from,
+    theirs = issuer.id === order.from.id;
+  return h(
+    "p",
+    {},
+    "This pays with ",
+    issuer.me ? "your own promises" : ["promises of ", who(issuer)],
+    ", and it is more ",
+    theirs && "of them ",
+    "than you accept so far. You'd be going first: ",
+    // With somebody else's promises the one who asks can also take the payment back.
+    theirs ? "if they never pay back, your work was a present." : "if it is never paid, your work was a present.",
+  );
+}
+
+/**
+ * Hand over an answer, or let this computer find one. The server refuses what would be a gift, unless its owner has
+ * said yes to going first, and the page then asks for exactly that.
+ */
+const take = (order, f, body, told) =>
+  act("answer", async () => {
+    f.wrong = null;
+    const doubt = (why) => {
+      f.asks = { say: why, body, told };
+      repaint();
+      requestAnimationFrame(() => document.getElementById("first-" + order.ref)?.focus());
+    };
+    if (order.room == null && above(order) && !body.first) {
+      doubt("You accept fewer of their promises so far than this pays.");
+      return;
+    }
+    try {
+      const got = await post("/api/swaps/answer", { order: order.ref, ...body }, 120);
+      f.asks = null;
+      toast(got.say ?? told);
+      await refresh("/api/swaps");
+    } catch (error) {
+      if (error.code === "first") {
+        doubt(error.message);
+      } else if (error.code === "wrong") {
+        f.asks = null;
+        f.wrong = error.message; // what the check says about it belongs next to the answer
+      } else throw error;
+    }
+  });
+
+/** The second question, on its own, after the first click. */
+function goFirst(order, f) {
+  if (!f.asks) return null;
+  const { say: why, body, told } = f.asks;
+  return h(
+    "div",
+    { class: "go-first", role: "group", "aria-labelledby": "first-" + order.ref },
+    h("h4", { id: "first-" + order.ref, tabindex: -1 }, "Go first?"),
+    h("p", {}, why),
+    h(
+      "div",
+      { class: "row" },
+      button("Go first", () => take(order, f, { ...body, first: true }, told), { kind: "plain", busy: "answer" }),
+      button(
+        "Not now",
+        () => {
+          f.asks = null;
+          repaint();
+        },
+        { kind: "plain" },
+      ),
+    ),
+  );
+}
 
 function reply(order, f) {
   const mine = () => {
     try {
-      f.value = answerFrom(order.family, f.text);
+      f.value = sent(order.family, f.text);
       f.wrong = null;
     } catch (error) {
       f.wrong = error.message;
       repaint();
       return;
     }
-    // What the check says about it belongs next to the answer.
-    void act("answer", async () => {
-      try {
-        const got = await post("/api/swaps/answer", { order: order.ref, answer: f.value }, 120);
-        toast(got.say);
-        await refresh("/api/swaps");
-      } catch (error) {
-        if (error.code !== "wrong") throw error;
-        f.wrong = error.message;
-      }
-    });
+    void take(order, f, f.value);
   };
   return [
     app.home.helper.can_run &&
       h(
         "div",
         { class: "row" },
-        button(
-          "Let my computer do it",
-          () => send("answer", "answer", { order: order.ref, auto: true }, "Your computer is on it."),
-          { kind: "plain", busy: "answer" },
-        ),
+        button("Let my computer do it", () => take(order, f, { auto: true }, "Your computer is on it."), {
+          kind: "plain",
+          busy: "answer",
+        }),
         h("span", { class: "muted" }, "Within your limits."),
       ),
     field(
@@ -416,6 +477,7 @@ function reply(order, f) {
         value: f.text,
         oninput: (event) => {
           f.text = event.target.value;
+          f.asks = null; // the question was about the answer before
         },
       }),
       { id: "reply-" + order.ref, hint: formOf(order.family).hint },

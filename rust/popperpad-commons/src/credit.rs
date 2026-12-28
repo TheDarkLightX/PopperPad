@@ -15,8 +15,8 @@
 //!
 //! What no rule here can do is make somebody pay. A person can stop writing, or name an answer and never send its
 //! bytes. The promises set aside for such an order stay set aside, because nobody else can tell who is at fault. And
-//! whoever tells two stories loses every reader's trust, but what they promised after that point is gone as well. So
-//! hold no more of anybody's promises than [`Ledger::line`] says.
+//! whoever tells two stories loses every reader's trust, but what they paid after that point is gone as well. So say
+//! yes only to requests that fit [`Ledger::room_for`].
 
 use crate::entry::{follows, told_two_stories, Entry};
 use crate::name::{bytes32, Key, Ref};
@@ -65,6 +65,8 @@ pub struct Feed {
     pub at: u64,
     /// Nothing can follow any more, because the key broke its own chain.
     pub ended: bool,
+    /// What it signed from that point on. It pays nobody, but it shows for what others worked.
+    pub cut: Vec<Arc<Entry>>,
     pub proof: Option<[Arc<Entry>; 2]>,
 }
 
@@ -126,7 +128,7 @@ fn unbroken(mut rows: Vec<Arc<Entry>>) -> Feed {
     };
     // What both stories share ends before the first number that is told twice.
     let split = out.proof.as_ref().map(|[first, _]| first.seq);
-    for line in rows {
+    for line in &rows {
         let next = out.lines.len() as u64;
         if Some(next) == split {
             out.ended = true;
@@ -135,14 +137,17 @@ fn unbroken(mut rows: Vec<Arc<Entry>>) -> Feed {
             break;
         }
         let last = out.lines.last();
-        if !follows(last.map(|last| &**last), &line) {
+        if !follows(last.map(|last| &**last), line) {
             // Signed with a date before the one it follows.
-            out.proof = last.map(|last| [last.clone(), line]);
+            out.proof = last.map(|last| [last.clone(), line.clone()]);
             out.ended = true;
             break;
         }
         out.at = line.at;
-        out.lines.push(line);
+        out.lines.push(line.clone());
+    }
+    if out.ended {
+        out.cut = rows.split_off(out.lines.len());
     }
     out
 }
@@ -517,11 +522,27 @@ pub struct Deal {
     pub windows: BTreeMap<u64, State>,
     /// Kept file: windows that count because the owner did not ask.
     pub silent: u64,
+    /// Kept file: windows without a question that do not count, because the keeper had failed the question before.
+    pub void: u64,
     /// The promises it pays with are known to be there, or were while it was open.
     pub covered: bool,
 }
 
 impl Deal {
+    fn new(order: Order) -> Self {
+        Self {
+            covered: order.spends().is_none(),
+            order: order.into(),
+            state: State::Open,
+            helps: Vec::new(),
+            wrong: Vec::new(),
+            asked: BTreeMap::new(),
+            windows: BTreeMap::new(),
+            silent: 0,
+            void: 0,
+        }
+    }
+
     fn windows_that(&self, came_to: impl Fn(State) -> bool) -> u64 {
         self.windows
             .values()
@@ -546,8 +567,15 @@ impl Deal {
         if over(self.state) {
             self.order.times()
         } else {
-            self.windows_that(over)
+            self.void + self.windows_that(over)
         }
+    }
+
+    /// (what the work that was done costs, what the rest will cost)
+    fn price(&self) -> (u128, u128) {
+        let times = |n: u64| u128::from(self.order.price) * u128::from(n);
+        let (paid, lost) = (self.paid(), self.lost());
+        (times(paid), times(self.order.times() - paid - lost))
     }
 }
 
@@ -648,6 +676,10 @@ pub struct Ledger {
     /// (reader, other person) -> latest word
     pub trusts: BTreeMap<(Key, Key), Trust>,
     pub faults: Vec<Fault>,
+    /// Requests that were answered although their authors have since told two stories. Nobody pays for them any more.
+    pub cut: BTreeMap<Ref, Deal>,
+    /// Whom requests were made to -> the requests, also those above.
+    jobs: BTreeMap<Key, Vec<Ref>>,
     pots: BTreeMap<Pair, Pot>,
     /// (for whom, by whom) -> price of checked work
     worked: BTreeMap<(Key, Key), u128>,
@@ -655,6 +687,24 @@ pub struct Ledger {
     covered: BTreeSet<(Ref, Key)>,
     issued: BTreeMap<Key, u128>,
     redeemed: BTreeMap<Key, u128>,
+}
+
+/// How much of my work hangs on one person's word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stake {
+    /// Units of work they owe me. Presents are in here too.
+    pub owes: u64,
+    /// Work of mine for which I would have nothing if they broke their word now.
+    pub at_risk: u64,
+    /// The most that should be.
+    pub line: u64,
+}
+
+impl Stake {
+    #[must_use]
+    pub fn room(&self) -> u64 {
+        self.line.saturating_sub(self.at_risk)
+    }
 }
 
 /// Every number that leaves this module fits into JSON. Only a feed full of absurd amounts comes near the limit.
@@ -743,10 +793,8 @@ impl Ledger {
         self.worked.get(&(me, person)).map_or(0, |sum| small(*sum))
     }
 
-    /// How many of this person's promises I should be willing to hold.
-    ///
-    /// A share of what they have already done for me, so what I can lose is at most that share of what I got, however
-    /// many keys they use. Somebody who never worked for me starts at zero and goes first.
+    /// The most of my work that should ever hang on this person's word: a share of what they have already done for me.
+    /// Somebody who never worked for me starts at zero and goes first.
     #[must_use]
     pub fn line(&self, me: Key, person: Key) -> u64 {
         let mine = self.trusts.get(&(me, person));
@@ -756,13 +804,70 @@ impl Ledger {
         ))
     }
 
-    /// How much of that line is left, counting work I have been offered and not finished.
+    /// What hangs on this person's word, for those open requests to me that `open` picks.
+    ///
+    /// As the one who made the promises: those I hold, and all work whose payment is not there, because it never was or
+    /// because somebody told two stories later. That work stays counted, or a crowd of new keys could pay with the same
+    /// promises again and again. As the one who pays with promises of others: the same for their requests, because a
+    /// second story takes a payment back.
+    #[must_use]
+    pub fn stake(&self, me: Key, person: Key, open: impl Fn(&Deal) -> bool) -> Stake {
+        let mut at_risk = u128::from(self.owes(person, me));
+        let mut paid_by: BTreeMap<Key, u128> = BTreeMap::new();
+        for id in self.jobs.get(&me).into_iter().flatten() {
+            let live = self.deals.get(id);
+            let deal = live.unwrap_or_else(|| &self.cut[id]);
+            let Some(issuer) = deal.order.issuer.filter(|issuer| *issuer != me) else {
+                continue;
+            };
+            if issuer != person && deal.order.author != person {
+                continue;
+            }
+            let (done, rest) = deal.price();
+            if !deal.covered {
+                at_risk += done;
+            } else if issuer != person {
+                *paid_by.entry(issuer).or_default() += done;
+            }
+            // Nobody goes on with a request that is cut off.
+            let going = matches!(deal.state, State::Waiting | State::Running) || open(deal);
+            if live.is_some() && rest > 0 && going {
+                at_risk += rest;
+            }
+        }
+        // What I have passed on already was worth its work, whoever paid it.
+        for (issuer, paid) in paid_by {
+            at_risk += paid.min(self.owes(issuer, me).into());
+        }
+        Stake {
+            owes: self.owes(person, me),
+            at_risk: small(at_risk),
+            line: self.line(me, person),
+        }
+    }
+
+    /// How much more may hang on this person's word, if I say yes to everything that is open.
     #[must_use]
     pub fn room(&self, me: Key, person: Key) -> u64 {
-        let used = u128::from(self.owes(person, me)) + u128::from(self.coming(person, me));
-        u128::from(self.line(me, person))
-            .checked_sub(used)
-            .map_or(0, small)
+        self.stake(me, person, |deal| deal.covered).room()
+    }
+
+    /// How much one request to me may cost, beside those I have `taken`. Whoever says yes only to what fits has never
+    /// worked for more than a tenth of what others did for them without getting anything back, however many keys the
+    /// others use.
+    ///
+    /// Both have to be good for it: whoever made the promises, and whoever pays with them.
+    #[must_use]
+    pub fn room_for(&self, me: Key, order: &Order, taken: impl Fn(&Ref) -> bool) -> u64 {
+        let Some(issuer) = order.issuer.filter(|issuer| *issuer != me) else {
+            return MAX_INT; // for thanks, or to keep a promise of my own
+        };
+        if self.line(me, issuer).min(self.line(me, order.author)) == 0 {
+            return 0; // strangers can send many requests, so they get a quick answer
+        }
+        let beside = |deal: &Deal| deal.order.id != order.id && taken(&deal.order.id);
+        let room = |person| self.stake(me, person, beside).room();
+        room(issuer).min(room(order.author))
     }
 
     /// Everybody said yes and holds what they give up. Only then should the closer say done: a yes that comes too early
@@ -846,8 +951,25 @@ pub fn fold_feeds<'a>(
         judge,
         memo,
     };
+    let tries = |id| later.tries.get(id).map_or(&[][..], Vec::as_slice);
     for (id, deal) in &mut book.deals {
-        desk.settle(deal, later.tries.get(id).map_or(&[], Vec::as_slice));
+        desk.settle(deal, tries(id));
+    }
+    for line in feeds.values().flat_map(|feed| &feed.cut) {
+        if tries(&line.id).is_empty() {
+            continue;
+        }
+        if let Ok(order) = Order::read(line) {
+            let mut deal = Deal::new(order);
+            deal.covered = false;
+            desk.settle(&mut deal, tries(&line.id));
+            book.cut.insert(line.id, deal);
+        }
+    }
+    for (id, deal) in book.deals.iter().chain(&book.cut) {
+        if let Some(to) = deal.order.to {
+            book.jobs.entry(to).or_default().push(*id);
+        }
     }
     book.feeds = feeds;
     book.rings(later.says);
@@ -883,17 +1005,7 @@ impl Ledger {
         match swap {
             Swap::Order(order) => {
                 later.spends.push((who, id));
-                let deal = Deal {
-                    covered: order.spends().is_none(),
-                    order: order.into(),
-                    state: State::Open,
-                    helps: Vec::new(),
-                    wrong: Vec::new(),
-                    asked: BTreeMap::new(),
-                    windows: BTreeMap::new(),
-                    silent: 0,
-                };
-                self.deals.insert(id, deal);
+                self.deals.insert(id, Deal::new(*order));
             }
             Swap::Give(give) => {
                 later.spends.push((who, id));
@@ -1032,9 +1144,19 @@ impl Desk<'_> {
                 .note(deal);
             deal.windows.insert(window, state);
         }
-        // A question for a window that is over would already be in the owner's feed.
+        // A question for a window that is over would already be in the owner's feed. Windows without one count from the
+        // first time the file was shown until a question fails, and again from the next one that is answered.
         let over = keep.ended(order.due, self.feeds[&order.author].at);
-        deal.silent = over - deal.asked.range(..over).count() as u64;
+        let (mut from, mut last) = (0, State::Done);
+        let asked = deal.windows.range(..over);
+        for (window, state) in asked.map(|(n, state)| (*n, *state)).chain([(over, last)]) {
+            match last {
+                State::Done => deal.silent += window - from,
+                State::Missed | State::Refused => deal.void += window - from,
+                _ => {} // not decided yet
+            }
+            (from, last) = (window + 1, state);
+        }
         if deal.paid() + deal.lost() < keep.times {
             deal.state = State::Running;
         }
@@ -1243,6 +1365,8 @@ impl Ledger {
             let (Some(to), Some(issuer)) = (order.to, order.issuer) else {
                 continue;
             };
+            // Work that was done stays done, whatever became of the payment.
+            *self.worked.entry((order.author, to)).or_default() += deal.price().0;
             if issuer == order.author {
                 let paid = order.price * deal.paid();
                 let open = order.total() - paid - order.price * deal.lost();
@@ -1252,7 +1376,6 @@ impl Ledger {
         for (issuer, to, paid, open, id) in made {
             self.pots.entry((to, issuer)).or_default().coming += u128::from(open);
             self.issue(issuer, to, paid, Why::Work, id);
-            *self.worked.entry((issuer, to)).or_default() += u128::from(paid);
         }
         let gifts: Vec<_> = self
             .gives
@@ -1372,9 +1495,6 @@ impl Ledger {
         pot.gone += u128::from(gone);
         if gone == 0 {
             return;
-        }
-        if out.way == Way::Work {
-            *self.worked.entry((holder, out.to)).or_default() += u128::from(gone);
         }
         let (leaves, comes) = match out.way {
             Way::Work => (Why::ToWork, Why::FromWork),

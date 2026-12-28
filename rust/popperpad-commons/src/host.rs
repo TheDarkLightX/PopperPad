@@ -312,13 +312,17 @@ fn pick<'a, T>(
         if here(&said.what) {
             return Ok(said);
         }
-        if facts.host_had(line, due, reach) || facts.may_be_wanted(line, due, reach) {
-            out = Bytes::Wait;
-        } else if !matches!(out, Bytes::Wait) {
-            out = Bytes::Missing(*line);
+        if wanted(facts, line, due, reach) {
+            return Err(Bytes::Wait);
         }
+        out = Bytes::Missing(*line);
     }
     Err(out)
+}
+
+/// Whether a line that arrived may prove that this host could have had it.
+fn wanted(facts: &Facts, line: &Ref, due: u64, reach: &Reach) -> bool {
+    facts.host_had(line, due, reach) || facts.may_be_wanted(line, due, reach)
 }
 
 fn settlement(
@@ -369,7 +373,16 @@ fn scored(
 ) -> Option<Scored> {
     let (terms, history, n) = (&facts.terms, &game.history, round.n);
     let span = window(terms, n);
-    let shown = facts.shown(&round.first_line, span.shown, reach);
+    // A witness who told two stories counts as asleep, except that its stamp on the lock is still a stamp. Players may
+    // have opened because of it.
+    let mut quoted = reach.clone();
+    let stamps = facts.stamps.get(&round.first_line).into_iter().flatten();
+    for stamp in stamps.filter(|stamp| stamp.at < span.shown && facts.split.contains(&stamp.by)) {
+        if stamp.by != terms.host {
+            quoted.upto.insert(stamp.by, (stamp.seq, stamp.id));
+        }
+    }
+    let shown = facts.shown(&round.first_line, span.shown, &quoted);
     let mut heard = Heard {
         unlocked: shown != Shown::InTime,
         ..Heard::default()
@@ -398,8 +411,19 @@ fn scored(
         .seals
         .iter()
         .filter_map(|(_, seal)| facts.sealed.get(seal));
-    for seal in seals.filter(|_| shown != Shown::Late && !void) {
+    for seal in seals.filter(|_| !void) {
         let lines: Vec<_> = facts.openings(n, seal).collect();
+        if shown == Shown::Late {
+            // Honest witnesses confirm an answer only if they know that the lock was in time. Then that can be shown.
+            let mut lines = lines.iter();
+            let arrived = |line: &Ref, due| facts.arrived(line, due, reach);
+            if lines.any(|(said, due)| {
+                arrived(&said.mark.id, *due) && wanted(facts, &said.mark.id, *due, reach)
+            }) {
+                return None;
+            }
+            continue;
+        }
         let here = |opened: &Opened| world.blob(&opened.answer).is_some();
         match pick(facts, lines.into_iter(), reach, here) {
             // Somebody has opened an answer under a lock that is not clear yet. That has to be cleared up first.
@@ -419,7 +443,7 @@ fn scored(
         record: history.record,
         seating: &seating,
     };
-    scored_page(terms, at, heard, &reach.upto, world).ok()
+    scored_page(terms, at, heard, &quoted.upto, world).ok()
 }
 
 fn opened(facts: &Facts, n: u64, seal: &Said<Seal>, reach: &Reach) -> bool {

@@ -16,11 +16,13 @@ mod magma;
 mod matmul;
 mod pocket;
 pub mod puzzles;
+mod quiet;
 mod read;
 pub mod records;
 mod rng;
 mod sat;
 mod sorting;
+mod starts;
 mod straus;
 pub mod templates;
 #[cfg(test)]
@@ -148,6 +150,7 @@ pub fn all() -> &'static [&'static dyn Family] {
         &golomb::Golomb,
         &matmul::Matmul,
         &labs::Labs,
+        &starts::Starts,
         &codes::Codes,
         &magma::Magma,
         &sat::Sat,
@@ -247,7 +250,7 @@ fn plain(value: &Json) -> Result<()> {
     Ok(())
 }
 
-pub use pocket::program;
+pub use pocket::{listing, program};
 
 /// A whole number in a form.
 fn field(key: &str, label: &str, min: u64, max: u64, help: &str) -> Json {

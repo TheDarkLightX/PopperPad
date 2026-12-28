@@ -17,7 +17,7 @@ use popperpad_helper::sensors::{second_of_day, sensors, Sensors};
 use popperpad_helper::worker::{End, Job, Limits, Note, Report, Workers};
 use popperpad_kernels::read_answer;
 use popperpad_net::Store;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 /// Work that would end closer to its deadline than this is not started: it would only be thrown away.
@@ -65,6 +65,8 @@ struct Inside {
     more: bool,
     /// Searches that ended without a better answer: game -> the round they were for.
     fruitless: BTreeMap<Ref, u64>,
+    /// Dealt work and requests whose search came to its end without a whole answer. It would find nothing again.
+    spent: BTreeSet<String>,
     /// Seconds of work before this start.
     seconds: u64,
     closed: bool,
@@ -96,10 +98,31 @@ struct Choice {
 }
 
 impl Inside {
-    /// Stop all but the first `most` jobs. Dealt work is started again later if there is still time.
+    /// Stop searches for records until at most `most` jobs are left.
+    fn keep_dealt(&mut self, most: usize) {
+        let records = self
+            .jobs
+            .iter()
+            .filter(|(_, job)| matches!(job.purpose, Purpose::Record { .. }))
+            .map(|(id, _)| id.clone())
+            .take(self.jobs.len().saturating_sub(most))
+            .collect::<Vec<_>>();
+        for id in records {
+            self.workers.stop(&id);
+            self.jobs.remove(&id);
+        }
+    }
+
+    /// Stop all but `most` jobs, searches for records first. Dealt work is started again later if there is still time.
     fn keep(&mut self, most: usize) {
-        let extra: Vec<String> = self.jobs.keys().skip(most).cloned().collect();
-        for id in extra {
+        let record = |job: &Running| matches!(job.purpose, Purpose::Record { .. });
+        let mut ids: Vec<(bool, String)> = self
+            .jobs
+            .iter()
+            .map(|(id, job)| (record(job), id.clone()))
+            .collect();
+        ids.sort_unstable();
+        for (_, id) in ids.into_iter().skip(most) {
             self.workers.stop(&id);
             self.jobs.remove(&id);
         }
@@ -124,6 +147,7 @@ impl Crew {
             page_open: false,
             more: false,
             fruitless: BTreeMap::new(),
+            spent: BTreeSet::new(),
             seconds,
             closed: false,
             idle: None,
@@ -258,11 +282,18 @@ impl Crew {
         let (cores, share) = inside.rules.allowed(&inside.sensors);
         let cores = usize::try_from(cores).unwrap_or(1);
         for choice in choices {
-            if inside.jobs.len() >= cores {
-                break;
-            }
-            if inside.jobs.contains_key(&choice.id) {
+            if inside.jobs.contains_key(&choice.id) || inside.spent.contains(&choice.id) {
                 continue;
+            }
+            if inside.jobs.len() >= cores {
+                // Somebody waits for dealt work, and a search for a record goes on from its best answer later.
+                if matches!(choice.purpose, Purpose::Record { .. }) {
+                    break;
+                }
+                inside.keep_dealt(cores - 1);
+                if inside.jobs.len() >= cores {
+                    break;
+                }
             }
             inside.workers.start(
                 choice.job.clone(),
@@ -311,6 +342,9 @@ impl Crew {
                         "a search stopped: {}",
                         end.say()
                     )));
+                }
+                if end == End::Over && !id.starts_with("record ") {
+                    lock(&self.0).spent.insert(id.clone());
                 }
                 self.finish(engine, &id)
             }

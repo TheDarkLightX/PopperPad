@@ -3,8 +3,9 @@
 use crate::tree::Line;
 use crate::{refuse, Refused};
 
-/// Larger than the text of any program that fits into [`crate::MAX_PROGRAM`].
-pub const MAX_SOURCE: usize = 1 << 20;
+/// Larger than the printed text of any program that fits into [`crate::MAX_PROGRAM`]. The longest we know is 19 times as
+/// long as its stored form: thousands of empty `elif` in the deepest block.
+pub const MAX_SOURCE: usize = 1 << 21;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Word {

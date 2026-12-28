@@ -2,7 +2,7 @@
 
 use super::{
     bird, done, hostile_bird, nothing_here, now, refuse, text, with, Bird, Refuse, Scene, ANA,
-    CURLEW, DAY, FLOCK, HERON, HOUR, ME, SAM, TEAL, WREN,
+    CURLEW, DAY, FLOCK, HERON, HOUR, ME, SAM, TEAL, TERN, WREN,
 };
 use popperpad_core::{object, Json};
 
@@ -33,7 +33,7 @@ fn order(name: &str, from: Bird, to: Option<Bird>, title: &str, text: &str, own:
     let both = object! {
         "ref" => name, "from" => from, "to" => to, "title" => title, "text" => text, "mine" => from == ME,
         "to_me" => to == Some(ME), "family" => "sample", "covered" => true, "outcome" => Json::Null,
-        "keep" => Json::Null,
+        "keep" => Json::Null, "issuer" => from, "room" => if from == ANA { 400 } else { 0 },
     };
     with(both, own)
 }
@@ -179,6 +179,24 @@ impl Scene {
                     object! {"outcome" => outcome},
                 ),
             ),
+            // A stranger asks, and pays with more promises of a friend than this computer accepts.
+            order(
+                "or7",
+                TERN,
+                Some(ME),
+                "Sort 12 values with fewer than 40 comparisons",
+                "",
+                with(
+                    terms(
+                        160,
+                        160,
+                        "160 of the units Patient Curlew owes them",
+                        now + 2 * DAY,
+                        "asked",
+                    ),
+                    object! {"issuer" => CURLEW, "room" => 110},
+                ),
+            ),
         ];
         let edge = |from: Bird, to: Bird| object! {"from" => from, "to" => to, "issuer" => from, "amount" => 120};
         let circle = object! {
@@ -313,6 +331,13 @@ impl Scene {
             "order" => "Asked. We'll tell you when somebody answers.",
             "answer" if body.get("no").is_some_and(Json::is_truthy) => {
                 "They know, and can ask somebody else."
+            }
+            "answer"
+                if text(body, "order") == "or7"
+                    && !body.get("first").is_some_and(Json::is_truthy) =>
+            {
+                let say = "This pays with 160 units that Patient Curlew promised, and you accept 110 more of them.";
+                return Err(refuse(say, None, "first", 409));
             }
             "answer" if body.get("auto").is_some_and(Json::is_truthy) => "Your computer is on it.",
             "answer" => {

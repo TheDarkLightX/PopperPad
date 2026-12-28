@@ -398,11 +398,28 @@ fn time_never_runs_backwards_in_a_feed() {
     let mut raws = ann.notes(2, 50);
     raws.push(ann.say("note", object! {}, 49));
     let taken = take(&store, &raws);
-    assert_eq!((taken.added.len(), taken.refused), (2, 1));
+    assert_eq!(
+        (taken.added.len(), taken.backdated, taken.refused),
+        (2, 1, 0)
+    );
     assert!(store
         .head(&ann.key())
         .expect("a feed")
         .is_some_and(|head| head.split.is_none()));
+}
+
+#[test]
+fn a_line_that_waited_is_not_the_fault_of_whoever_comes_next() {
+    let (_folder, store) = home();
+    let mut ann = Writer::new(1);
+    let first = ann.say("note", object! {}, 50);
+    let late = ann.say("note", object! {}, 49);
+    assert_eq!(take(&store, &[late]).waiting, 1);
+    let taken = take(&store, &[first]);
+    assert_eq!(
+        (taken.added.len(), taken.backdated, taken.refused),
+        (1, 1, 0)
+    );
 }
 
 #[test]

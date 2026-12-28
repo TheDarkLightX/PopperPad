@@ -129,7 +129,8 @@ takes 16 bytes.
 
 What is signed, sent and compared is not the text but the tree of the program: the steps
 without comments, spaces and other spelling. PopperPad prints every tree as readable
-text, so you can read a program before you run it, change it and send your own version.
+text, with the names its author chose, so you can read a program before you run it, change
+it and send your own version. That text always gives the same tree again.
 Comments do not travel. Say what a program is for in the text of the game.
 
 ## Examples

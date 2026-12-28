@@ -4,16 +4,81 @@ use crate::parse::hold;
 use crate::tree::{Act, Builtin, Expr, Form, Function, Loop, Statement, Target};
 use std::fmt::Write as _;
 
+/// Lines are broken here, so that a program can be read next to something else.
+const WIDE: usize = 88;
+/// How far to the right the rest of a broken line begins at most. Without this, a long list in a deep block would take
+/// up far more text than it has.
+const MOST_INDENT: usize = 48;
+
 pub fn print(functions: &[Function]) -> String {
-    let mut out = String::new();
+    let mut long = String::new();
     for function in functions {
-        if !out.is_empty() {
-            out.push('\n');
+        if !long.is_empty() {
+            long.push_str("\n\n");
         }
-        let _ = writeln!(out, "def {}({}):", function.name, function.takes.join(", "));
-        block(&function.body, 1, &mut out);
+        let _ = writeln!(
+            long,
+            "def {}({}):",
+            function.name,
+            function.takes.join(", ")
+        );
+        block(&function.body, 1, &mut long);
+    }
+    let mut out = String::with_capacity(long.len());
+    for line in long.lines() {
+        wrap(line, &mut out);
+        out.push('\n');
     }
     out
+}
+
+/// Breaks a line that is too wide. A line can only go on inside brackets. The best place there is behind a comma or
+/// before one of these words, and otherwise any space will do.
+fn wrap(line: &str, out: &mut String) {
+    const WORDS: [&str; 5] = ["for ", "if ", "else ", "and ", "or "];
+    let spaces = line.len() - line.trim_start_matches(' ').len();
+    let indent = (spaces + 8).min(MOST_INDENT);
+    let (mut begin, mut width) = (0, 0);
+    let (mut best, mut space) = (None, None);
+    let (mut open, mut quoted, mut before) = (0, false, ' ');
+    for (at, letter) in line.char_indices() {
+        match letter {
+            // In the text of an assert, a quote that does not end it has a backslash in front.
+            '"' if before != '\\' => {
+                quoted = !quoted;
+                // The text stays whole, and breaking the test in front of it would not help.
+                (best, space) = (None, None);
+            }
+            _ if quoted => {}
+            '(' | '[' => open += 1,
+            ')' | ']' => open -= 1,
+            ' ' if open > 0 => {
+                let rest = &line[at + 1..];
+                let good = before == ',' || WORDS.iter().any(|word| rest.starts_with(word));
+                *(if good { &mut best } else { &mut space }) = Some(at);
+            }
+            _ => {}
+        }
+        // Two backslashes are one, and what follows them is not marked.
+        before = if letter == '\\' && before == '\\' {
+            ' '
+        } else {
+            letter
+        };
+        width += 1;
+        if width <= WIDE {
+            continue;
+        }
+        if let Some(cut) = best.take().or_else(|| space.take()) {
+            out.push_str(&line[begin..cut]);
+            out.push('\n');
+            out.extend(std::iter::repeat_n(' ', indent));
+            begin = cut + 1;
+            width = indent + line[begin..=at].chars().count();
+            space = space.filter(|space| *space > cut);
+        }
+    }
+    out.push_str(&line[begin..]);
 }
 
 fn block(body: &[Statement], level: usize, out: &mut String) {
@@ -176,7 +241,10 @@ fn expr(tree: &Expr, least: u8, out: &mut String) {
             out.push_str("not ");
             expr(inner, own, out);
         }
-        Expr::Math(math, a, b) if own == hold::POWER => sides(a, math.sign(), b, (own + 1, own)),
+        // A sign may follow at once: 2 ** -x.
+        Expr::Math(math, a, b) if own == hold::POWER => {
+            sides(a, math.sign(), b, (own + 1, hold::SIGN))
+        }
         Expr::Math(math, a, b) => sides(a, math.sign(), b, (own, own + 1)),
         Expr::And(a, b) => sides(a, "and", b, (own, own + 1)),
         Expr::Or(a, b) => sides(a, "or", b, (own, own + 1)),

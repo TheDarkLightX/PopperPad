@@ -33,10 +33,12 @@ pub fn export_file(store: &Store, path: &Path) -> Result<usize> {
     let mut part = path.as_os_str().to_owned();
     part.push(".part");
     let part = Path::new(&part);
+    // Whatever has this name goes, a link and not the file behind it. If it cannot go, the next step fails: only a new
+    // file will do, because others may write to the folder and point this name at a file of the owner.
+    let _ = fs::remove_file(part);
     let file = OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .open(part)
         .map_err(|error| os(&error, part))?;
@@ -106,7 +108,7 @@ pub fn import_file(store: &Store, path: &Path, now: u64) -> Result<Imported> {
         if size + more > MAX_BATCH || line.is_empty() || file.is_some() && !batch.is_empty() {
             let taken = store.take(lines(&batch), now)?;
             found.lines += taken.added.len();
-            found.refused += taken.refused;
+            found.refused += taken.refused + taken.backdated;
             keep_files(store, &files, now, &mut found)?;
             batch.clear();
             files.clear();

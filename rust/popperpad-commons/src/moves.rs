@@ -87,6 +87,10 @@ fn answers(facts: &Facts, game: &Game, now: u64, world: &dyn World) -> Vec<Ref> 
                     out.extend(here.map(|said| said.mark.id));
                 }
             }
+            // A stamp on an opened answer also says that most witnesses had seen the lock in time. Otherwise somebody
+            // could open too early, and an honest host who calls the round off would look like one who read the answer.
+            First::Lock(_)
+                if !facts.seen_by_most(&round.first_line, window(&facts.terms, n).shown) => {}
             First::Lock(page) => {
                 let rows = facts.opened.get(&n);
                 for place in &page.seals {

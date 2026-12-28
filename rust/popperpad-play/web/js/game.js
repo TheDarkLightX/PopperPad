@@ -3,7 +3,8 @@ import { h } from "./dom.js";
 import { act, app, get, post, refresh, repaint, say } from "./app.js";
 import { icon, swan, who } from "./art.js";
 import { keepTime } from "./watch.js";
-import { answerFrom, formOf } from "./answers.js";
+import { agent } from "./agent.js";
+import { formOf, sent } from "./answers.js";
 import { language } from "./language.js";
 import { button, link, quiet, ready, section, view, wave } from "./ui.js";
 import { lakeMap } from "./lakemap.js";
@@ -95,6 +96,7 @@ function layout(it) {
       { class: "rulebook" },
       it.rules?.map((rule) => h("li", {}, rule)),
     ),
+    programs(it),
   );
   if (it.play === "field")
     return columns(
@@ -108,6 +110,30 @@ function layout(it) {
     [what, take(it), clockPart(it), how, why(it), board(it), past(it), source(it)],
   );
 }
+
+const PROGRAM = {
+  check: "It checks an answer",
+  make: "It makes a case",
+  find: "The host's own search",
+  starter: "The program everybody starts from",
+};
+
+/** What the host wrote, so that nobody has to take part in something they can't read. */
+const programs = (it) =>
+  it.programs?.length > 0 &&
+  h(
+    "details",
+    { class: "programs" },
+    h("summary", {}, "The host's check, as everybody's computer runs it"),
+    it.programs.map(({ name, source }) =>
+      h(
+        "div",
+        { key: name },
+        h("h3", {}, PROGRAM[name] ?? name),
+        h("pre", { class: "said", tabindex: 0, "aria-label": PROGRAM[name] ?? name }, source),
+      ),
+    ),
+  );
 
 const columns = (left, right, one) =>
   h("div", { class: "spread" }, single() ? h("div", {}, one) : [h("div", {}, left), h("div", {}, right)]);
@@ -297,7 +323,7 @@ function take(it) {
         ),
       ),
     );
-  return section("Take part", {}, it.play === "sweep" ? join(it) : [answer(it), search(it)]);
+  return section("Take part", {}, it.play === "sweep" ? join(it) : [answer(it), agent(it), search(it)]);
 }
 
 /** Taking part without an idea of one's own: this computer looks for a better answer by itself. */
@@ -426,22 +452,20 @@ const sending = (it) => {
 function answer(it) {
   const f = form(it.ref),
     duel = it.play === "duel",
-    { hint, proof } = formOf(it.family),
+    { hint, proof, source: long } = formOf(it.family),
     proving = duel && proof && f.side === "proof";
   const run = (kind) => () => {
     let value;
     try {
-      value = answerFrom(it.family, f.text, proving);
+      value = sent(it.family, f.text, proving);
     } catch (error) {
       f.result = { ok: false, say: error.message };
       repaint();
       return;
     }
     void act("answer", async () => {
-      f.result = await post(`${path(it.ref)}/${kind}`, { answer: value }, 120);
-      if (kind === "enter") {
-        await refresh("/api/games");
-      }
+      f.result = await post(`${path(it.ref)}/${kind}`, value, 120);
+      if (kind === "enter") await refresh("/api/games");
       say(f.result.say);
     });
   };
@@ -480,7 +504,7 @@ function answer(it) {
       h("textarea", {
         id: "answer",
         class: "code",
-        rows: 4,
+        rows: long || proving ? 12 : 4,
         spellcheck: "false",
         "aria-describedby": "answer-hint",
         value: f.text,
@@ -516,7 +540,9 @@ const waiting = (it) =>
     h(
       "span",
       {},
-      `Your best so far: ${num(it.mine.score)}${it.map?.label ? " " + it.map.label : ""}${it.mine.by_hand ? "" : ", found by your computer"}. It is sealed, and a better one can replace it until the round closes.`,
+      it.play === "duel"
+        ? `${it.mine.by_hand ? "Your answer" : "Your computer found an answer that"} settles it. It is sealed, and nobody can read it before the round closes.`
+        : `Your best so far: ${num(it.mine.score)}${it.map?.label ? " " + it.map.label : ""}${it.mine.by_hand ? "" : ", found by your computer"}. It is sealed, and a better one can replace it until the round closes.`,
     ),
   );
 
@@ -615,6 +641,7 @@ function editor(it) {
     ),
     result(f),
     waiting(it),
+    !over(it) && it.readable !== false && agent(it),
     quiet([
       "A practice run uses cases made up here, not the ones that count. ",
       over(it) ? "This one is finished, so nothing is sent any more." : sending(it),
@@ -717,7 +744,11 @@ function why(it) {
           ];
   } else if (pay && it.play === "duel") {
     body = [
-      h("p", {}, `The host put up ${num(pay.pot)} for settling it. Proving it and breaking it pay the same.`),
+      h(
+        "p",
+        {},
+        `The host promised ${num(pay.pot)} for settling it.${formOf(it.family).proof ? " Proving it and breaking it pay the same." : ""}`,
+      ),
       slide("Valid answers in the first round that has one", f.winners, 1, 6, (n) => {
         f.winners = n;
       }),
@@ -744,6 +775,12 @@ function why(it) {
       "div",
       { class: "note" },
       body,
+      (pay?.pot > 0 || pay?.rate > 0) &&
+        h(
+          "p",
+          {},
+          "It is the host's signed promise. Nobody holds it for you, and everybody can see whether it is kept.",
+        ),
       h("p", { class: "muted" }, "Worked out on this page from the rules the host signed."),
     ),
   );

@@ -20,7 +20,8 @@ Some of the claims are also proved in Lean, for any number of witnesses and roun
 ## What holds
 
 "Most" means more than half of the witnesses a game names. An honest witness stamps what it gets in time and writes a
-line after every deadline.
+line after every deadline. It can only do that while it is switched on, so read "honest" as "honest, and on from the close
+of a round until its results are due". A witness who sleeps through that time counts like one who says nothing.
 
 | Claim | Holds when |
 | --- | --- |
@@ -55,9 +56,10 @@ it is ever paid is another matter: no rule here can make somebody pay.
   the others. See the next section.
 - **A tie can be tilted.** Two people with the same best answer share, and the parts go by seat. The lobby counts as one
   seat. So somebody with a seat and a free key can hand in the same answer twice and take two parts of three, not one of
-  two.
-- **Newcomers without a seat** share the lobby with any number of new keys, so they can be out of luck for long. One
-  invitation or two checked patches end that.
+  two. Between two newcomers it is worse: the one with more keys takes nearly all of the lobby's part.
+- **Newcomers without a seat** share the lobby with any number of new keys, so they can be out of luck for long. An
+  invitation by somebody with a seat ends that, and so does checked work in a frontier. In a Break it nobody earns a seat
+  before the pot is paid.
 - **A very full house can keep somebody out.** A page holds 1,024 people. Once 2,048 people have a seat and ask in every
   round, two groups can fill the pages in turn. Somebody who never got onto a page is not remembered as waiting.
 - **A host can stop** dealing whenever it likes.

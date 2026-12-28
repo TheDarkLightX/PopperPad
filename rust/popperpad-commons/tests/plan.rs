@@ -211,18 +211,15 @@ fn the_latest_seal_is_the_one_that_opens() {
 /// was opened in time during a void round, and the one that was too late for its round and is opened again.
 #[test]
 fn a_seal_survives_several_void_rounds() {
-    for in_time in [true, false] {
+    for too_early in [true, false] {
         let mut world = World::new();
         let game = world.open("host", &relay());
         let hidden = Cast {
             hide_lock: true,
-            lazy: if in_time { &[] } else { &["ana"] },
+            lazy: if too_early { &[] } else { &["ana"] },
             ..PLAIN
         };
         let sealed = relay_round(&mut world, &game, 0, hidden, &[("ana", 8)]);
-        if !in_time {
-            open_all(&mut world, &game, 0, &sealed);
-        }
         relay_round(&mut world, &game, 1, hidden, &[]);
         let (ana, eve, now) = (world.id("ana"), world.id("eve"), window(&game, 2).start);
         let (facts, seen) = (world.facts(&game), world.read(&game));
@@ -237,17 +234,10 @@ fn a_seal_survives_several_void_rounds() {
         world.stamp(&game, &["wit"]);
         world.now = span.drop;
         let kept = |_: &Ref| Some((sealed["ana"].1, sealed["ana"].2));
-        let due = plan::opening(
-            &world.facts(&game),
-            &world.read(&game),
-            ana,
-            world.now,
-            kept,
-        );
-        assert_eq!(due.is_some(), !in_time);
-        if let Some(due) = due {
-            world.publish("ana", due);
-        }
+        // Nobody confirmed an answer that was opened under a late lock, so it opens again.
+        let (facts, seen) = (world.facts(&game), world.read(&game));
+        let due = plan::opening(&facts, &seen, ana, world.now, kept);
+        world.publish("ana", due.expect("the lock is in time now"));
         world.stamp(&game, &["wit"]);
         world.now = span.due;
         world.check_in(&game, &["wit"]);

@@ -18,12 +18,14 @@ use popperpad_commons::{object, Entry, Json, Result};
 use popperpad_kernels::{read_answer, MAX_ANSWER};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// Answers of strangers that are fetched at a time.
 const FETCHED: usize = 16;
 /// Why the lines and files of somebody I swap with are kept. It gives them no say over what this computer does.
 const PARTNER: &str = "player";
+/// One yes at a time: two at once could each fit and be too much together.
+static ONE_YES: Mutex<()> = Mutex::new(());
 /// A search somebody asked for: (due, order, family, settings, shard).
 pub type Choice = (u64, Ref, String, Json, Option<u64>);
 
@@ -254,8 +256,36 @@ impl Engine {
 
     // --- saying yes -------------------------------------------------------------------------------------------------
 
-    /// Do the work of a request with this computer's helper, or keep the file it names.
+    /// How much a request to me may cost before I would be going first.
+    #[must_use]
+    pub fn room_for(&self, order: &Order) -> u64 {
+        self.book().room_for(self.me(), order, |id| self.took(id))
+    }
+
+    /// Whether a request to me stays within what others have done for me.
+    #[must_use]
+    pub fn fits(&self, order: &Order) -> bool {
+        order.total() <= self.room_for(order)
+    }
+
+    /// Do the work of a request with this computer's helper, or keep the file it names. Refuses what does not fit.
     pub fn take_order(&self, id: &Ref) -> Result<()> {
+        let _one = lock(&ONE_YES);
+        match self.book().deals.get(id) {
+            Some(deal) if !self.fits(&deal.order) => {
+                bad("this is more than they did for you allows, so you would be going first")
+            }
+            _ => self.say_yes(id),
+        }
+    }
+
+    /// The owner read the warning and wants to work first all the same. Nothing but a person's own yes may call this.
+    pub fn go_first(&self, id: &Ref) -> Result<()> {
+        let _one = lock(&ONE_YES);
+        self.say_yes(id)
+    }
+
+    fn say_yes(&self, id: &Ref) -> Result<()> {
         let book = self.book();
         let Some(deal) = book.deals.get(id) else {
             return bad("we don't know this request yet");

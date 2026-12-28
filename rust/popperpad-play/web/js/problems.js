@@ -253,7 +253,7 @@ export function problems() {
   return [
     view({
       title: "Problems",
-      lead: "Claims nobody has settled, and records nobody has beaten. Pick one that bothers you.",
+      lead: "Claims nobody has settled, and records nobody has beaten. Pick one that bothers you, or one for your AI agent.",
       kids: h("div", { class: "row slot-row" }, link("Post a problem", "problems/new", { kind: "btn plain" })),
     }),
     h(

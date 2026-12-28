@@ -195,6 +195,19 @@ impl Judge<'_> {
         Ok(())
     }
 
+    /// People correct themselves, so a page has to take the latest line for a place that arrived in time.
+    fn latest<'t, T: 't>(
+        &mut self,
+        lines: impl Iterator<Item = (&'t Said<T>, u64)>,
+        named: &Ref,
+    ) -> Result<(), Stop> {
+        let newer = lines.skip_while(|(said, _)| said.mark.id != *named);
+        for (said, before) in newer.skip(1) {
+            self.passed_over(&said.mark.id, before)?;
+        }
+        Ok(())
+    }
+
     /// The line that a page names for a place, if it is one of those that arrived there in time.
     fn named<'t, K: Ord, T>(
         &self,
@@ -325,6 +338,17 @@ impl Judge<'_> {
         for (who, _, line) in &page.asks {
             let ask = self.named(&self.facts.asks, who, line, close)?;
             asks.insert(*who, (ask.what, *line));
+            let lines = self.facts.asks[&self.n][who]
+                .iter()
+                .map(|said| &said.mark.id);
+            for newer in lines.skip_while(|other| *other != line).skip(1) {
+                // Work may be dealt while witnesses sleep, so only the stamps that the page rests on prove anything.
+                if self.facts.known_to_host(newer, close, &self.reach) {
+                    return Err(Stop::LeftOut(*newer));
+                } else if self.facts.arrived(newer, close, &self.reach) {
+                    self.unheard.get_or_insert(*newer);
+                }
+            }
         }
         let named = asks.keys().copied().collect();
         self.nobody_missing(&self.facts.asks, &named, seating, close)?;
@@ -343,6 +367,8 @@ impl Judge<'_> {
         if seals.is_empty() {
             for (who, line) in &page.seals {
                 self.named(&facts.seals, who, line, close)?;
+                let lines = facts.seals[&self.n][who].iter();
+                self.latest(lines.map(|said| (said, close)), line)?;
             }
             let rows: BTreeMap<Key, Ref> = page.seals.iter().copied().collect();
             let named = rows.keys().copied().collect();
@@ -388,6 +414,7 @@ impl Judge<'_> {
             let lines = lines.unwrap_or(&empty);
             if let Some(said) = lines.iter().find(|said| named.contains(&said.mark.id)) {
                 let said = self.named(&facts.results, &place, &said.mark.id, due)?;
+                self.latest(lines.iter().map(|said| (said, due)), &said.mark.id)?;
                 counted.push(Counted {
                     who: place.0,
                     shard: place.1,
@@ -436,7 +463,12 @@ impl Judge<'_> {
             self.here(line)?;
         }
         let mut heard = Heard::default();
-        let shown = facts.shown(&line, span.shown, &self.reach);
+        let at_most = facts.shown(&line, span.shown, &self.reach);
+        let shown = if page.void == Some(Void::Lock) {
+            facts.doubted(&line, span.shown, &self.reach)
+        } else {
+            at_most
+        };
         heard.unlocked = shown != Shown::InTime;
         if !heard.unlocked && facts.terms.drawn() {
             self.drops(lock, page, &mut heard)?;
@@ -451,12 +483,13 @@ impl Judge<'_> {
             .iter()
             .filter_map(|(_, seal)| facts.sealed.get(seal));
         // An answer that is open counts, unless the lock was late or there was no draw.
-        for seal in seals.filter(|_| shown != Shown::Late && !void) {
+        for seal in seals.filter(|_| at_most != Shown::Late && !void) {
             let lines = || facts.openings(n, seal);
             if let Some((said, due)) = lines().find(|(said, _)| named.contains(&said.mark.id)) {
                 if !facts.arrived(&said.mark.id, due, &self.reach) {
                     return Err(Stop::Wrong);
                 }
+                self.latest(lines(), &said.mark.id)?;
                 heard.opened.push((*seal, *said));
                 continue;
             }
@@ -464,8 +497,8 @@ impl Judge<'_> {
                 let line = &said.mark.id;
                 self.passed_over(line, due)
                     .map_err(|stop| match (stop, shown) {
-                        // A lock that is not clear yet has to wait when somebody has opened an answer.
-                        (Stop::LeftOut(_), Shown::Unclear) => Stop::TooSoon,
+                        // A lock that is not clear has to wait when somebody has opened an answer.
+                        (Stop::LeftOut(_), Shown::Unclear | Shown::Late) => Stop::TooSoon,
                         (stop, _) => stop,
                     })?;
                 if missing.contains(line) && facts.arrived(line, due, &self.reach) {
@@ -676,7 +709,7 @@ fn settled(game: &mut Game, facts: &Facts, n: u64, said: &Said<Ref>, world: &dyn
             upto: page.upto.clone(),
             own: said.mark.seq,
         };
-        let shown = facts.shown(&lock_line, window(terms, n).shown, &reach);
+        let shown = facts.doubted(&lock_line, window(terms, n).shown, &reach);
         if page.void == Some(Void::Lock) && shown == Shown::Late {
             game.mark(terms.host, Broke::LateLock, n, vec![lock_line]);
         }

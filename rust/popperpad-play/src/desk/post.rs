@@ -14,10 +14,15 @@ use popperpad_kernels::Use;
 const LONGEST_PAUSE: u64 = 3_600;
 /// Three witnesses keep a game going when one computer is off, and two of them outvote a dishonest one.
 const WITNESSES: usize = 3;
-/// Checked units that earn a seat: the work of two patches, so that a seat costs more than it gives at once.
-const SEAT_PATCHES: u64 = 2;
 /// Newcomers share this many seats, so a crowd of new keys gets no more than four people do.
 const LOBBY: u64 = 4;
+
+/// Checked patches that earn a seat: all that one place in the lobby can be dealt in a round. So one round's work earns
+/// at most as many seats as the lobby has, however many keys share it. At least two, or a seat would cost no more than
+/// it gives at once.
+fn seat_patches(budget: u64) -> u64 {
+    (budget / LOBBY).max(2)
+}
 
 #[must_use]
 pub fn families(now: u64, me: &Key) -> Json {
@@ -95,19 +100,19 @@ impl LocalDesk {
                 .act("Invite a friend first"));
         }
         let unit = draft.get("unit").and_then(Json::as_str).unwrap_or("credits");
-        let (size, count, reward) = if sweep {
-            let reward = object! {
-                "unit" => unit, "rate" => number_of(draft, "rate")?, "budget" => number_of(draft, "budget")?,
-            };
+        let (size, count, bar, reward) = if sweep {
+            let budget = number_of(draft, "budget")?;
+            let reward = object! {"unit" => unit, "rate" => number_of(draft, "rate")?, "budget" => budget};
             // How a problem is cut follows from its settings, so the form only asks how many pieces to offer.
             let cut = kernel.cut(&params)?;
-            (cut.size, number_of(draft, "count")?.min(cut.count), reward)
+            let bar = cut.size.saturating_mul(seat_patches(budget));
+            (cut.size, number_of(draft, "count")?.min(cut.count), bar, reward)
         } else {
             let reward = object! {
                 "unit" => unit, "pot" => number_of(draft, "pot")?, "start" => number_of(draft, "start")?,
                 "target" => number_of(draft, "target")?,
             };
-            (1, 1, reward)
+            (1, 1, 1, reward)
         };
         let body = object! {
             "title" => title, "about" => with_cause(&about, cause), "play" => play.name(),
@@ -119,7 +124,7 @@ impl LocalDesk {
             },
             "witnesses" => witnesses,
             "seats" => object! {
-                "lobby" => LOBBY, "bar" => if sweep { size.saturating_mul(SEAT_PATCHES) } else { 1 },
+                "lobby" => LOBBY, "bar" => bar,
                 "honors" => Vec::<Key>::new(),
             },
         };

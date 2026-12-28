@@ -296,6 +296,87 @@ fn a_hidden_story_of_a_witness_proves_nothing() {
     assert_eq!(before.owed, after.owed);
 }
 
+/// The first witness confirms a lock, the second gets it too late, and the third tells two stories: in one it confirmed
+/// the lock in time, in the other it never saw it. Gives the line of the first story.
+fn half_seen(world: &mut World, game: &Terms) -> (Sealed, Entry) {
+    let span = window(game, 0);
+    world.now = span.start;
+    let sealed = seal(world, game, 0, &[("ana", 5)]);
+    world.stamp(game, &THREE);
+    world.now = span.close;
+    world.check_in(game, &THREE);
+    assert_eq!(world.host(game, "host"), ["lock 0"]);
+    world.now = span.shown - 1;
+    world.stamp(game, &["wit", "wit3"]);
+    let story = world.person("wit3").feed.pop().unwrap();
+    world.now = span.shown;
+    let nothing = object! {"game" => game.id, "seen" => Vec::<Ref>::new()};
+    world.say("wit2", "stamp", nothing.clone());
+    world.say("wit3", "stamp", nothing);
+    (sealed, story)
+}
+
+/// What somebody makes of the game who has both stories.
+fn with_both(world: &World, game: &Terms, story: &Entry) -> Game {
+    let facts = gather(game.clone(), world.lines().chain([story]), &world.split);
+    replay(&facts, world)
+}
+
+/// The host knew only the story in which the lock came too late, and nobody opened an answer.
+#[test]
+fn a_second_story_does_not_stop_a_host_who_called_a_round_off() {
+    let mut world = World::new();
+    let game = world.open("host", &three(relay()));
+    let (sealed, story) = half_seen(&mut world, &game);
+    // Eve works with the third witness and opens hers too early. Honest programs do not confirm that.
+    world.now = window(&game, 0).drop;
+    open_all(&mut world, &game, 0, &sealed);
+    let early = world.people["ana"].last().id;
+    world.stamp(&game, &["wit", "wit2"]);
+    world.say(
+        "wit3",
+        "stamp",
+        object! {"game" => game.id, "seen" => vec![early]},
+    );
+    assert!(settle(&mut world, &game, 0));
+    let before = world.read(&game);
+    let after = with_both(&world, &game, &story);
+    for got in [&before, &after] {
+        assert!(!got.halted && got.rounds[0].settle.is_some());
+        assert!(broke(got).contains(&Broke::LateLock));
+    }
+    assert_eq!(before.rounds[0].settle, after.rounds[0].settle);
+}
+
+/// Ana saw the story in which most had the lock in time, opened her answer, and passed both on. An honest host counts
+/// it. A host who works with the third witness and calls the round off is stopped.
+#[test]
+fn a_second_story_does_not_take_an_open_answer_back() {
+    let mut world = World::new();
+    let game = world.open("host", &three(relay()));
+    let (sealed, story) = half_seen(&mut world, &game);
+    world.now = window(&game, 0).drop;
+    open_all(&mut world, &game, 0, &sealed);
+    world.crowd.push(story);
+    let lines = world.people["wit"].feed.len();
+    world.stamp(&game, &["wit", "wit2"]);
+    assert_eq!(world.people["wit"].feed.len(), lines + 1);
+    assert!(settle(&mut world, &game, 0));
+    let got = world.read(&game);
+    assert!(got.faults.is_empty() && got.owed.len() == 1);
+    let told = world.people["wit3"].last().clone();
+    lie(&mut world, "settle", |page| {
+        rewrite_upto(page, &told);
+        set(page, "void", "lock");
+        for name in ["scores", "paid"] {
+            set(page, name, Vec::<Json>::new());
+        }
+        set(page, "record", 0);
+    });
+    let got = world.read(&game);
+    assert_eq!((broke(&got), got.halted), (vec![Broke::TooSoon], true));
+}
+
 /// Whatever a reader lacks, it never blames anybody, and what it accepts is what everybody accepts.
 #[test]
 fn a_reader_who_lacks_lines_blames_nobody() {

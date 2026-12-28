@@ -139,17 +139,25 @@ fn host(desk: &LocalDesk, body: &Json) -> Result<Json> {
     Ok(object! {"game" => engine.host(game)?.id})
 }
 
-/// A game read in full from what is on this computer.
+/// The longest that a command waits until every answer of a game is checked.
+const READING: Duration = Duration::from_secs(300);
+
+/// A game read in full from what is on this computer, with every answer checked.
 fn read(engine: &Engine, id: &Ref) -> Result<Arc<View>> {
     if engine.game(id).is_none() {
         engine.tick()?; // its line may have come a moment ago
     }
     engine.follow(id)?;
-    engine.tick()?;
-    engine
-        .game(id)
-        .and_then(|known| known.view.clone())
-        .ok_or_else(|| Error::value("this game can't be read yet"))
+    let began = Instant::now();
+    loop {
+        engine.tick()?;
+        let view = engine.game(id).and_then(|known| known.view.clone());
+        match view {
+            Some(view) if !view.partly || began.elapsed() > READING => return Ok(view),
+            Some(_) => {}
+            None => return Err(Error::value("this game can't be read yet")),
+        }
+    }
 }
 
 /// How an answer to each kind of problem is written down, for whoever has no page that explains it.
@@ -204,7 +212,7 @@ fn verdict(engine: &Engine, view: &View) -> Json {
         "game" => view.facts.terms.id, "title" => view.facts.terms.title.as_str(), "unit" => view.facts.terms.unit.as_str(),
         "rounds_settled" => view.game.rounds.iter().filter(|round| round.settle.is_some()).count(),
         "owed" => owed.collect::<Vec<_>>(), "faults" => faults.collect::<Vec<_>>(), "stopped" => view.game.halted,
-        "complete" => view.game.needs.is_empty(),
+        "complete" => view.game.needs.is_empty() && !view.partly,
     }
 }
 
@@ -219,7 +227,7 @@ fn payouts(engine: &Engine, view: &View) -> Json {
     let body = object! {
         "schema" => "popperpad/commons/payouts/1", "game" => view.facts.terms.id, "host" => view.facts.terms.host,
         "unit" => view.facts.terms.unit.as_str(), "paid" => paid.collect::<Vec<_>>(), "pages" => settles,
-        "stopped" => view.game.halted, "read_by" => engine.me(),
+        "stopped" => view.game.halted, "complete" => view.game.needs.is_empty() && !view.partly, "read_by" => engine.me(),
     };
     let raw = encode(&body).expect("whole numbers and texts");
     object! {"sheet" => body, "signature" => hex::encode(engine.store.me().sign(&raw))}

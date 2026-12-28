@@ -36,15 +36,18 @@ either not looked or keeps a list of identities. What can be done is this:
 
 1. **A big computer earns more only by doing more good.** Pay is the same for every checked unit, whoever did it and
    however fast. `linear_iff` proves that this is the only rule that neither splitting nor pooling can change.
-2. **A big computer cannot take the small one's place.** Work is dealt out in turns, one patch per seat per pass. A
+2. **A big computer cannot crowd the small one out at once.** Work is dealt out in turns, one patch per seat per pass. A
    seat is earned with checked work, or shared with the person who invited you, or it is one of a few lobby seats that
    all newcomers share. Ten thousand new keys get what the lobby gets. If there are more seats than patches, whoever
-   has waited longest is next.
+   has waited longest is next. But a big computer that works under many keys collects seats while it works, and each new
+   seat makes everybody's part smaller. While keys are free, no rule can prevent that. So a seat
+   costs as much checked work as one lobby seat can be dealt in a whole round, a quarter of what the game deals out.
 3. **Speed inside a round is worth nothing.** Results count if they arrive before the deadline.
 4. **Knowing first is worth nothing for long.** Answers go in sealed and open together. After each round they are
    public, so the next round starts from the best one for everybody.
-5. **In a level field, computing power is taken out completely.** People send programs, not answers. Every program gets
-   the same number of steps on instances drawn after the last program was sealed.
+5. **In a level field, computing power does not help while a round runs.** People send programs, not answers. Every
+   program gets the same number of steps on instances drawn after the last program was sealed. Before that, a fast
+   computer still helps to find and tune a program.
 
 ## The games
 
@@ -52,10 +55,10 @@ either not looked or keeps a list of identities. What can be done is this:
 | --- | --- | --- |
 | Frontier (`sweep`) | check patches of a large search | the posted rate for each checked unit |
 | Record run (`relay`) | send your best answer, sealed | the price of the distance the best answer moves the record |
-| Break it (`duel`) | send a proof or a counterexample, sealed | the pot, shared by the valid answers of the first round that has one |
+| Break it (`duel`) | send a proof or a counterexample, sealed | the pot, shared by seat between the valid answers of the first round that has one |
 | Level Field (`field`) | write a program | the pot, for the best program of each round, or standing if there is none |
 | Lend a hand (`order`) | do one job for one person | a promise, or thanks |
-| Shelf (`keep`) | keep a file for somebody | a promise for every window in which you still have it |
+| Shelf (`keep`) | keep a file for somebody | a promise for every window in which you showed it, or in which nobody asked |
 
 ### Why the best answer takes the whole rise
 
@@ -69,9 +72,28 @@ and the page says so. Where fairness between players matters more, host a fronti
 pot: once a program was opened by the rules it is always scored, so a host cannot read the answers and call the round
 off ([fairness models](fairness-models.md)).
 
-Equal bests share by seat, and all newcomers without a seat count as one. So somebody with a seat and a fresh key can
-hand in the same answer twice and gets one part more in a tie, however many keys they have. Giving newcomers nothing in
-a tie would close that gap and shut out the people we want most, so it stays open.
+Equal bests share by seat. All newcomers without a seat have one part together, and inside that part one person with many
+keys can take nearly all of it. In a Break it that nobody has a seat in, that is the whole pot, as soon as two people
+send a valid answer in the same round. While keys are free, no way to divide a tie among strangers is safe. Giving
+newcomers nothing would close the gap and shut out the people we want most, so it stays open. A host who minds can name
+other hosts whose checked work gives a seat, or invite the people who should have one.
+
+## A market for proofs and counterexamples
+
+Somebody has a claim and wants to know whether it holds. They post it as Break it, with the check that decides it and a
+bounty. People and their AI agents search. Whoever finds a counterexample, or a proof, sends it sealed. When the round
+closes the answers open, every reader's computer runs the check again, and the bounty is owed.
+
+- **A search costs a lot and a check costs almost nothing.** That is why this needs no referee, and no zero-knowledge
+  proof either: everybody can afford to look at the answer itself.
+- **The seal protects the finder.** It names the game, the round and the finder, so nobody can copy an answer that is on
+  its way or hand it in as their own. It rests on SHA-256 alone.
+- **A race would go to the fastest machine**, so there is none inside a round. Valid answers of the same round share.
+- **"First proof wins" still pays whoever has the best model.** If a small player should have a fair share, cut the
+  theorem into lemmas. Dealt out as a Frontier, every lemma pays the same and goes round in turns. As a Record run, the
+  score is the number of lemmas proved, and everybody starts the next round from the best set so far.
+- **The bounty is a signed promise.** Nothing holds the money. Everybody can prove that it is owed and see whether it was
+  paid. A payment that cannot be refused needs an outside escrow, which PopperPad does not have.
 
 ## Lending and barter
 

@@ -197,6 +197,9 @@ impl LocalDesk {
                 },
             },
             "source" => format!("{} · {}", terms.id, terms.family),
+            // What the host wrote, as text. Everybody can read the check before they start.
+            "programs" => popperpad_kernels::listing(&terms.params).into_iter()
+                .map(|(name, source)| object! {"name" => name, "source" => source}).collect::<Vec<_>>(),
             // For somebody the owner knows, this computer keeps time by itself and there is nothing to stop.
             "stranger" => self.engine.part(id).is_some_and(|part| part.watch) && !self.knows(&terms.host),
             "readable" => family.is_some(), "witnesses" => terms.witnesses.iter().map(|key| self.person(key)).collect::<Vec<_>>(),
@@ -208,7 +211,7 @@ impl LocalDesk {
         };
         Ok(with(page, object! {
             "faults" => self.faults(view), "rounds" => self.past(view), "board" => self.board(view, whole_board),
-            "map" => self.map(view, family), "waiting" => !view.game.needs.is_empty(),
+            "map" => self.map(view, family), "waiting" => view.partly || !view.game.needs.is_empty(),
             "mine" => self.engine.best(id).map(|best| object! {"score" => best.score, "by_hand" => best.by_hand}),
         }))
     }
@@ -511,7 +514,11 @@ fn rules(terms: &Terms) -> Vec<String> {
         ],
         Play::Duel => vec![
             "The claim stands until somebody settles it.",
-            "Send a proof, or one case that breaks it. Both are checked here on your computer.",
+            match terms.family.as_str() {
+                "sat" => "Send a proof, or one case that breaks it. Both are checked here on your computer.",
+                "proof" => "Send a proof. It is checked here on your computer, step by step.",
+                _ => "Send one case that breaks it. It is checked here on your computer.",
+            },
             "The first round with a valid answer wins. Two valid answers in one round share.",
         ],
         Play::Field => vec![

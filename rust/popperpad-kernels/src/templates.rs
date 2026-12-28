@@ -14,8 +14,13 @@ const HOUR: u64 = 3_600;
 const MINUTE: u64 = 60;
 /// Newcomers share this many seats, so a crowd of new keys gets no more than four people do.
 const LOBBY: u64 = 4;
-/// Checked units that earn a seat of your own: two pieces, so that a seat costs more than it gives at once.
-const SEAT_PIECES: u64 = 2;
+
+/// Checked pieces that earn a seat of your own: all that one place in the lobby can be dealt in a round. So the work of
+/// one round earns at most as many seats as the lobby has, and a large computer cannot collect them quickly. At least
+/// two, or a seat would cost no more than it gives at once.
+fn seat_pieces(budget: u64) -> u64 {
+    (budget / LOBBY).max(2)
+}
 
 /// Counting hard numbers, 840 · (this / 6) is the first multiple of 840 above 10^18.
 const FRACTIONS_FROM: u64 = 7_142_857_142_857_146;
@@ -70,7 +75,7 @@ impl Template {
             } => {
                 let size = family.cut(&self.params)?.size;
                 let reward = object! {"unit" => "credits", "rate" => rate, "budget" => budget};
-                (size, count, size * SEAT_PIECES, reward)
+                (size, count, size * seat_pieces(budget), reward)
             }
             Pay::Sealed { pot, target } => {
                 let reward = object! {
@@ -94,19 +99,24 @@ impl Template {
         })
     }
 
-    /// The settings, with the first number moved to a place of this host and day for the fractions.
+    /// The settings, with what this host and day decide: where the fractions start, and which signs begin the rows.
     fn start(&self, now: u64, host: &Key) -> Json {
-        let (Json::Object(mut params), "fractions") = (self.params.clone(), self.name) else {
+        let Json::Object(mut params) = self.params.clone() else {
             return self.params.clone();
         };
         let mut seed = host.0;
         seed[..8].copy_from_slice(&(now / DAY).to_be_bytes());
         let drawn = next_draw(&seed);
-        let place = u64::from_be_bytes(drawn[..8].try_into().expect("8 bytes")) % FRACTIONS_PLACES;
-        params.insert(
-            "first".into(),
-            Json::from(FRACTIONS_FROM + place * FRACTIONS_PIECES * 1_000),
-        );
+        let drawn = u64::from_be_bytes(drawn[..8].try_into().expect("8 bytes"));
+        if self.name == "fractions" {
+            let place = drawn % FRACTIONS_PLACES;
+            let first = FRACTIONS_FROM + place * FRACTIONS_PIECES * 1_000;
+            params.insert("first".into(), Json::from(first));
+        }
+        if self.family == "labs-starts" {
+            // MAX_INT is 2^53 - 1, so this keeps 53 fair bits.
+            params.insert("salt".into(), Json::from(drawn & MAX_INT));
+        }
         Json::Object(params)
     }
 
@@ -165,6 +175,7 @@ pub fn all() -> Vec<Template> {
             pay: Pay::Dealt { count: FRACTIONS_PIECES, rate: 0, budget: 400 },
             club: false,
         },
+        quiet_rows(false),
         vans(false),
         Template {
             name: "matmul-3-3-4",
@@ -254,6 +265,7 @@ pub fn club_night() -> Vec<Template> {
             pay: Pay::Sealed { pot: 500, target: 5 },
             club: true,
         },
+        quiet_rows(true),
         vans(true),
         Template {
             name: "club-ruler",
@@ -290,6 +302,46 @@ fn vans(club: bool) -> Template {
         params,
         // 1,000 points for a case with every van full.
         pay: Pay::Sealed { pot: if club { 0 } else { 100 }, target: 16_000 },
+        club,
+    }
+}
+
+/// Rows of 92 signs with quiet echoes, each piece with other first signs. The energies are measured, see
+/// [`crate::Family::estimate`]: a piece takes one core about a minute at home and about five seconds on a club night.
+fn quiet_rows(club: bool) -> Template {
+    let (energy, seconds) = if club { (702_u64, 5) } else { (682, 60) };
+    Template {
+        name: if club {
+            "club-quiet-rows"
+        } else {
+            "quiet-rows"
+        },
+        title: "Pulses that hardly echo",
+        about: if club {
+            "Each piece is a row of 92 plus and minus signs that begins with signs of its own and hardly echoes: laid over a \
+             shifted copy of itself, it nearly cancels out. Radar and sonar use such rows. This is a small taste of the \
+             search for a record. A piece counts at an echo energy of 702 and takes one core about five seconds, more or \
+             less by luck. The best row known has 490, so do not expect a record tonight. Checking a row takes a moment, \
+             and everybody can do it."
+        } else {
+            "Each piece is a row of 92 plus and minus signs that begins with signs of its own and hardly echoes: laid over a \
+             shifted copy of itself, it nearly cancels out. Radar and sonar use such rows to hear echoes clearly. A row \
+             counts at an echo energy of 682 or less. The best row known has 490. It was found in 2025 on graphics \
+             processors, and nobody knows whether there is a better one. So every piece is also a try at the record, but \
+             a small one: expect useful practice for the search, and no record. It is a search and not a proof. A piece \
+             takes one core about a minute, sometimes several, and pays one credit for a second of that. Checking a row \
+             takes a moment. The host's key and the day decide how the rows begin, so rows from another game hardly ever \
+             count again."
+        },
+        play: Play::Sweep,
+        family: "labs-starts",
+        params: object! {"length" => 92_u64, "energy" => energy, "given" => 20_u64, "salt" => 0_u64},
+        // One credit for a core-second.
+        pay: Pay::Dealt {
+            count: if club { 240 } else { 600 },
+            rate: seconds,
+            budget: if club { 24 } else { 40 },
+        },
         club,
     }
 }
@@ -362,7 +414,7 @@ mod tests {
         assert_eq!(names.len(), count);
     }
 
-    /// Steps of a search are a few nanoseconds each, so a billion is about a core-second.
+    /// Steps of a search are about a nanosecond each, so a billion is about a core-second.
     const SECOND: u64 = 1_000_000_000;
 
     #[test]
@@ -373,28 +425,53 @@ mod tests {
             };
             let family = crate::get(template.family).unwrap();
             let params = template.start(1_800_000_000, &Key([3; 32]));
-            let cut = family.cut(&params).unwrap();
-            let mut search = family.find(&params, Some(0), 1, None).unwrap();
-            let steps = (0..10_000)
-                .map(|_| search.step(1_000_000))
-                .find(|p| p.over)
-                .unwrap()
-                .done;
-            let credits = rate * cut.size;
-            // A piece that pays nothing must say so in the text, and one that pays must hold that much work.
+            let credits = rate * family.cut(&params).unwrap().size;
             if credits == 0 {
+                // A piece that pays nothing must say so in the text, and it is light.
+                let mut search = family.find(&params, Some(0), 1, None).unwrap();
+                let steps = (0..1_000)
+                    .map(|_| search.step(1_000_000))
+                    .find(|p| p.over)
+                    .unwrap()
+                    .done;
                 assert!(
                     steps < SECOND && template.about.contains("pays nothing"),
                     "{} {steps}",
                     template.name
                 );
-            } else {
+                continue;
+            }
+            // One that pays takes as many core-seconds as it pays credits, by the measurements behind the estimate.
+            let seconds = family.estimate(&params, Some(0));
+            assert!(
+                (credits * 2 / 3..=credits * 3 / 2).contains(&seconds),
+                "{} {seconds} s for {credits} credits",
+                template.name
+            );
+            // Here there is only time to see that it does not come for much less: ten pieces, each searched for a
+            // small part of that time.
+            for piece in 0..10 {
+                let mut search = family.find(&params, Some(piece), 1, None).unwrap();
                 assert!(
-                    steps >= credits * SECOND / 2,
-                    "{} {steps} steps for {credits} credits",
+                    !search.step(credits * SECOND / 1_000).over,
+                    "{} {piece}",
                     template.name
                 );
             }
+        }
+    }
+
+    #[test]
+    fn two_hosts_or_two_days_ask_for_different_quiet_rows() {
+        for template in [quiet_rows(false), quiet_rows(true)] {
+            let salt = |now: u64, host: u8| {
+                let params = template.start(now, &Key([host; 32]));
+                params.get("salt").and_then(Json::as_u64).unwrap()
+            };
+            let first = salt(1_800_000_000, 1);
+            assert_eq!(first, salt(1_800_050_000, 1));
+            assert_ne!(first, salt(1_800_000_000, 2));
+            assert_ne!(first, salt(1_800_086_400, 1));
         }
     }
 

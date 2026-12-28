@@ -91,8 +91,8 @@ struct Met {
     turn: u64,
     peer: Peer,
     report: Report,
-    /// Everything that this peer had of our own feed is here.
-    knows_us: bool,
+    /// Whether all that this peer showed of our own feed is here. Nothing if it showed none of it.
+    knows_us: Option<bool>,
     trouble: Option<Trouble>,
 }
 
@@ -204,7 +204,7 @@ impl Sync {
                 me: random().map_or(0, u64::from_be_bytes),
                 now,
                 report: Report::default(),
-                knows_us: false,
+                knows_us: None,
                 skipped: BTreeSet::new(),
             };
             let trouble = meeting.meet().err();
@@ -243,11 +243,13 @@ impl Sync {
                 _ => store.peer_answered(address, 1, now)?,
             }
         }
-        let mut chosen = met
+        // Somebody who has never seen this key proves nothing about what it wrote elsewhere.
+        let mut shown = met
             .iter()
             .filter(|one| one.peer.chosen() && honest(one))
+            .filter_map(|one| one.knows_us)
             .peekable();
-        let certain = chosen.peek().is_some() && chosen.all(|one| one.knows_us);
+        let certain = shown.peek().is_some() && shown.all(|all_here| all_here);
         let waiting = matches!(store.unsure()?, Some(Unsure::Restored | Unsure::Copied));
         if waiting && certain {
             store.confirm()?;
@@ -351,7 +353,7 @@ struct Meeting<'a> {
     me: u64,
     now: u64,
     report: Report,
-    knows_us: bool,
+    knows_us: Option<bool>,
     /// Feeds that another thread was fetching.
     skipped: BTreeSet<Key>,
 }
@@ -389,15 +391,25 @@ impl Errand {
     }
 }
 
+/// What two computers find out about each other first.
+struct Seen {
+    /// Which feeds differ.
+    differ: Vec<Difference>,
+    /// Files of ours that they lack.
+    wants: Vec<Ref>,
+    /// How far our own feed goes there, if they have it.
+    own: Option<Row>,
+}
+
 impl Meeting<'_> {
     fn meet(&mut self) -> Result<(), Trouble> {
-        let (differ, wants) = self.look()?;
-        self.give_files(&[self.store().me().id], wants)?;
-        let differ = self.worth_it(differ)?;
         let me = self.store().me().id;
+        let seen = self.look()?;
+        self.give_files(&[me], seen.wants)?;
+        let differ = self.worth_it(seen.differ)?;
         let (own, others): (Vec<_>, Vec<_>) = differ.iter().partition(|pair| feed_of(pair) == me);
         self.pull(&own)?;
-        self.knows_us = true;
+        self.knows_us = seen.own.map(|row| self.is_here(&row)).transpose()?;
         self.pull(&others)?;
         let refused = self.push(&differ)?;
         self.remember_idle(&differ, &refused)?;
@@ -413,9 +425,18 @@ impl Meeting<'_> {
         work(memory.entry(self.peer.address.clone()).or_default())
     }
 
-    /// Which feeds differ, and which files of ours they lack.
-    fn look(&mut self) -> Result<(Vec<Difference>, Vec<Ref>), Trouble> {
+    /// Whether all lines that a row stands for are here.
+    fn is_here(&self, theirs: &Row) -> Result<bool> {
+        let ours = self.store().rows_of(&[theirs.feed])?;
+        Ok(ours.iter().any(|ours| ours.mark == theirs.mark)
+            || self.store().has_line(&theirs.mark)?)
+    }
+
+    fn look(&mut self) -> Result<Seen, Trouble> {
         let ours = self.store().rows(false)?;
+        let me = self.store().me().id;
+        let own = ours.binary_search_by_key(&me, |row| row.feed);
+        let own = own.ok().map(|at| ours[at]);
         let before = self.remember(|memory| {
             if self.now >= memory.since + FORGET {
                 *memory = Memory::default();
@@ -429,16 +450,19 @@ impl Meeting<'_> {
         };
         let shown = before.map(|sides| hex::encode(print(&ours, &sides)));
         // Only the first question asks what they lack of ours.
-        let mine = vec![self.store().me().id];
-        let first = self.ask(&session, &[Range::ALL], &mine, shown)?;
+        let first = self.ask(&session, &[Range::ALL], &[me], shown)?;
         self.report.answered = 1;
         let sides = [session, first.session];
         self.remember(|memory| memory.sides = Some(sides));
         if first.same {
-            return match before {
-                Some(before) if before == sides => Ok((Vec::new(), first.wants)),
-                _ => Err(Trouble::Lie("nobody could know that yet".to_owned())),
-            };
+            if before != Some(sides) {
+                return Err(Trouble::Lie("nobody could know that yet".to_owned()));
+            }
+            return Ok(Seen {
+                differ: Vec::new(),
+                wants: first.wants,
+                own,
+            });
         }
         let (mut differ, mut open) = (Vec::new(), VecDeque::new());
         let mut some = vec![Range::ALL];
@@ -448,7 +472,16 @@ impl Meeting<'_> {
                 open.extend(lie(compare(&ours, range, answer, &sides, &mut differ))?);
             }
             if open.is_empty() || differ.len() >= MOST_DIFFERENT {
-                return Ok((differ, first.wants));
+                let own = match differ.iter().find(|pair| feed_of(pair) == me) {
+                    Some(pair) => pair.theirs,
+                    // No difference, so they have the same. Unless the feed was not looked at.
+                    None => own.filter(|_| open.is_empty()),
+                };
+                return Ok(Seen {
+                    differ,
+                    wants: first.wants,
+                    own,
+                });
             }
             some = open.drain(..open.len().min(MOST_RANGES)).collect();
             some.sort_by_key(|range| range.from);

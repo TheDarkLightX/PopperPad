@@ -36,7 +36,7 @@ popperpad play
 | **Frontier** | Everybody checks patches of one large search. Same pay for the same checked work, whoever you are. |
 | **Record run** | Send your best answer sealed. When the round closes all answers open, and the best one is paid for how far it moved the record. |
 | **Break it** | Somebody claims something. Send a proof or a counterexample. |
-| **Level Field** | Send a small program. All programs get the same number of steps on the same instances, drawn after the last one was sealed, so a faster computer changes nothing. |
+| **Level Field** | Send a small program. All programs get the same number of steps on the same instances, drawn after the last one was sealed. Once a round runs, a faster computer changes nothing. |
 | **Ask for help** | Ask one person, or anybody, to run a search. Pay with a promise: "I owe you 40 units of work". |
 | **Keep a file** | Somebody keeps your file and proves again and again that it is still there. |
 | **Close a circle** | Ana owes Ben, Ben owes Cleo, Cleo owes Ana: one click and nobody owes anything. |
@@ -72,10 +72,13 @@ popperpad commons check GAME
 
 It says who is owed what, and names anybody who broke a rule together with the signed lines that prove it.
 
-- An honest player's answer is counted, or the host is stopped with proof.
-- An honest host is never blamed for what others did.
-- Both hold as long as more than half of a game's witnesses are honest and awake now and then. Pick three people who do
-  not depend on each other, or five for a large prize. With an even number, half of them can hold a round up.
+- An answer that was entered and opened in time is counted, or the host is stopped with proof.
+- An honest host is never stopped for what others did.
+- Both hold as long as more than half of a game's witnesses are honest and switched on in every round, from its close until
+  the results are due. If one of three sleeps through that time and another works with the host, an open answer can go
+  unpaid, and the host only gets a mark. So pick three people who do not depend on each other and keep a computer on, or
+  five for a large prize. With an even number, half of them can hold a round up.
+- Whoever has no seat yet is entered only while there is room: 256 people a round.
 
 [The fairness models](fairness-models.md) show how these claims were checked, and which attacks remain.
 [The architecture](architecture.md) explains the diaries, the exchange and the process that runs the searches.

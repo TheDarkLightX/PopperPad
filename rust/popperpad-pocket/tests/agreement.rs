@@ -57,7 +57,7 @@ impl Trial<'_> {
         let told = || {
             format!(
                 "fuel {fuel}, memory {memory}, {args:?}\n{}",
-                program.format()
+                program.source()
             )
         };
         let got = outcome(run(program, args, Limits::new(fuel, memory)));
@@ -109,11 +109,12 @@ fn random_programs(seeds: std::ops::Range<u64>) -> Seen {
             }
             Err(refused) => panic!("seed {seed}: {refused}\n{source}"),
         };
-        let text = program.format();
+        let text = program.source();
         let again =
             compile(&text).unwrap_or_else(|refused| panic!("seed {seed}: {refused}\n{text}"));
+        assert_eq!(again.to_json(), program.to_json(), "seed {seed}");
         assert_eq!(again, program, "seed {seed}");
-        assert_eq!(again.format(), text, "seed {seed}");
+        assert_eq!(again.source(), text, "seed {seed}");
         assert_eq!(
             Program::from_json(&program.to_json()).as_ref(),
             Ok(&program),
@@ -254,6 +255,7 @@ fn damaged_programs(seeds: std::ops::Range<u64>, seen: &mut Seen) -> u64 {
             };
             accepted += 1;
             assert_eq!(damaged.to_json(), tree, "a tree has one form");
+            assert_eq!(compile(&damaged.source()).unwrap().to_json(), tree);
             let args: Vec<Value> = damaged
                 .takes()
                 .iter()

@@ -197,6 +197,8 @@ struct Scene {
     turned_on: Option<u64>,
     name: String,
     backed_up: bool,
+    /// Whether the second signature is asked for.
+    strict: bool,
     joined: Vec<String>,
     /// The games of strangers that this computer keeps time for.
     timed: Vec<String>,
@@ -227,6 +229,7 @@ impl Scene {
             turned_on: None,
             name: ME.name.to_owned(),
             backed_up: !state.starts_with("first") && state != "backup",
+            strict: false,
             joined: if state.starts_with("first") {
                 Vec::new()
             } else {

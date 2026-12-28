@@ -129,6 +129,7 @@ impl LocalDesk {
         let text = if order.keep.is_some() { "" } else { order.text.as_str() };
         object! {
             "ref" => order.id, "family" => order.family.as_str(), "from" => self.person(&order.author), "to" => order.to.map(|who| self.person(&who)),
+            "issuer" => order.issuer.map(|who| self.person(&who)), "room" => self.engine.room_for(order).min(MAX_INT),
             "title" => title, "text" => text, "units" => order.price, "price" => order.price,
             "pay_text" => self.pay_words(order), "due" => order.due, "state" => state, "mine" => order.author == me,
             "to_me" => order.to == Some(me), "covered" => deal.covered, "outcome" => self.outcome(deal),
@@ -288,16 +289,38 @@ impl LocalDesk {
             self.engine.deliver(&id, None, None)?;
             return Ok(object! {"ok" => true, "say" => "They know, and can ask somebody else."});
         }
+        let first = body.get("first").and_then(Json::as_bool) == Some(true);
         if body.get("auto").and_then(Json::as_bool) == Some(true) {
-            self.engine.take_order(&id)?;
+            if first {
+                self.engine.go_first(&id)?;
+            } else {
+                self.stay_within(&id)?;
+                self.engine.take_order(&id)?;
+            }
             return Ok(object! {"ok" => true, "say" => "Your computer is on it."});
         }
         let raw = popperpad_kernels::write_answer(field(body, "answer")?)?;
         self.engine.check_order(&id, &raw).map_err(|error| {
             Refuse::new("wrong", format!("That doesn't pass the check here: {}. Nothing was sent.", error.message))
         })?;
+        if !first {
+            self.stay_within(&id)?;
+        }
         self.engine.deliver(&id, Some(raw), None)?;
         Ok(object! {"ok" => true, "say" => "It passed the check here, and it's sent."})
+    }
+
+    /// Working for more than others have earned needs a yes of its own.
+    fn stay_within(&self, id: &Ref) -> Result<(), Refuse> {
+        let book = self.engine.book();
+        match book.deals.get(id).map(|deal| &deal.order).filter(|order| !self.engine.fits(order)) {
+            None => Ok(()),
+            Some(order) => {
+                let who = order.issuer.map_or_else(String::new, |who| crate::people::name(&self.engine.store, &who));
+                let say = format!("This pays with promises of {who}, and it is more than you accept so far. You'd be going first.");
+                Err(Refuse::new("first", say).act("Go first").status(409))
+            }
+        }
     }
 
     fn give(&self, body: &Json) -> Answer {

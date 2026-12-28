@@ -920,7 +920,7 @@ fn circles_are_found_and_clear_what_they_say() {
 // --- kept files ----------------------------------------------------------------------------------------------------
 
 #[test]
-fn a_kept_file_is_paid_for_each_window_that_was_answered_or_not_asked() {
+fn a_kept_file_is_paid_for_each_window_that_was_answered_or_quiet_after_a_right_answer() {
     let mut world = World::new();
     let kept = keep_file(&mut world, 3, 5);
     let [ana, ben] = ["ana", "ben"].map(|name| world.id(name));
@@ -980,17 +980,17 @@ fn a_kept_file_is_paid_for_each_window_that_was_answered_or_not_asked() {
     kept.deliver(&mut world, Some(3), raw);
     assert_eq!(deal(&world).windows[&3], State::Missed);
 
-    // Window 4 passes in silence, and it is over: three of five were paid.
+    // Window 4 passes in silence. The last question failed, so it does not count: two of five were paid.
     world.now += EVERY;
     world.note(&["ana"]);
     let book = world.book();
     let deal = &book.deals[&kept.order];
     assert_eq!(
         (deal.state, deal.paid(), deal.lost(), deal.silent),
-        (State::Done, 3, 2, 2)
+        (State::Done, 2, 3, 1)
     );
-    assert_eq!((book.owes(ana, ben), book.coming(ana, ben)), (9, 0));
-    assert_eq!(book.worked(ana, ben), 9);
+    assert_eq!((book.owes(ana, ben), book.coming(ana, ben)), (6, 0));
+    assert_eq!(book.worked(ana, ben), 6);
 }
 
 #[test]
@@ -1009,6 +1009,32 @@ fn a_file_that_was_never_shown_is_never_paid() {
         (State::Missed, 0, 5)
     );
     assert!(duties(&book, world.id("ana"), kept.due + 1).is_empty());
+}
+
+/// The keeper fails window 0. The owner is away for windows 1 to 3 and asks again in window 4.
+#[test]
+fn silence_after_a_failed_question_earns_nothing() {
+    let after = |answers: bool| {
+        let mut world = World::new();
+        let kept = keep_file(&mut world, 3, 10);
+        kept.show(&mut world);
+        world.now = kept.due;
+        kept.ask(&mut world, 0);
+        world.now = kept.due + 4 * EVERY;
+        world.note(&["ben"]);
+        let asked = kept.ask(&mut world, 4);
+        if answers {
+            let raw = kept.answer(&asked, 4);
+            kept.deliver(&mut world, Some(4), raw);
+        }
+        world.now = kept.due + 7 * EVERY;
+        world.note(&["ana", "ben"]);
+        let deal = world.book().deals[&kept.order].clone();
+        (deal.silent, deal.void, deal.paid(), deal.lost())
+    };
+    // The last windows count again only if the question before them was answered.
+    assert_eq!(after(true), (2, 3, 3, 4));
+    assert_eq!(after(false), (0, 5, 0, 7));
 }
 
 #[test]
@@ -1367,6 +1393,228 @@ fn what_i_can_lose_is_a_share_of_what_i_got() {
     assert_eq!(
         (world.book().coming(ben, ana), world.book().room(ana, ben)),
         (20, 30)
+    );
+}
+
+/// `who` asks ben for work and pays with promises of quinn.
+fn with_quinns(world: &mut World, who: &str, price: u64) -> Ref {
+    let paid_with = Some("quinn");
+    world.order(
+        who,
+        Ask {
+            paid_with,
+            ..ask("ben", price)
+        },
+    )
+}
+
+/// Everything ben sees: all feeds and the second stories.
+fn seen(world: &World, stories: &[Arc<Entry>]) -> Ledger {
+    world.book_of(world.all().into_iter().chain(stories.to_vec()).collect())
+}
+
+/// How much ben would do for this order, if he took the others in `taken`.
+fn room_for(book: &Ledger, ben: Key, order: &Ref, taken: &BTreeSet<Ref>) -> u64 {
+    book.room_for(ben, &book.deals[order].order, |id| taken.contains(id))
+}
+
+#[test]
+fn a_payment_that_vanished_still_fills_the_line() {
+    let mut world = World::new();
+    let [ben, quinn] = ["ben", "quinn"].map(|name| world.id(name));
+    world.work("ben", "quinn", 1_000, None);
+    let (mut stories, mut done, none) = (Vec::new(), 0, BTreeSet::new());
+    for n in 0..5 {
+        // Each key has worked for ben as well, so only quinn's line can stop them.
+        let name = format!("throwaway{n}");
+        world.work("ben", &name, 1_000, None);
+        world.give("quinn", &name, "quinn", 100);
+        let order = with_quinns(&mut world, &name, 100);
+        let book = seen(&world, &stories);
+        assert!(book.deals[&order].covered);
+        assert_eq!(
+            room_for(&book, ben, &order, &none),
+            if n == 0 { 100 } else { 0 }
+        );
+        if room_for(&book, ben, &order, &none) < 100 {
+            continue;
+        }
+        let story = world.other_story(&name, "note", object! {});
+        world.reply("ben", order, Some(6));
+        done += 100;
+        stories.push(story);
+        let book = seen(&world, &stories);
+        let stake = book.stake(ben, quinn, |_| false);
+        assert_eq!((stake.owes, stake.at_risk, stake.line), (0, 100, 100));
+        assert!(book.cut.contains_key(&order) && !book.deals.contains_key(&order));
+    }
+    assert_eq!(done, 100);
+}
+
+#[test]
+fn whoever_pays_with_promises_of_others_needs_a_line_too() {
+    let mut world = World::new();
+    let [ben, quinn] = ["ben", "quinn"].map(|name| world.id(name));
+    let none = BTreeSet::new();
+    world.work("ben", "quinn", 1_000, None);
+    world.work("ben", "sam", 300, None);
+    for name in ["stranger", "sam"] {
+        world.give("quinn", name, "quinn", 100);
+    }
+    let strange = with_quinns(&mut world, "stranger", 10);
+    let known = with_quinns(&mut world, "sam", 30);
+    let book = world.book();
+    assert_eq!(book.room(ben, quinn), 60, "both requests are open");
+    assert_eq!(room_for(&book, ben, &strange, &none), 0);
+    assert_eq!(room_for(&book, ben, &known, &none), 30);
+    // Sam could still take the first payment back, so there is no room for a second one.
+    world.reply("ben", known, Some(6));
+    let again = with_quinns(&mut world, "sam", 30);
+    let book = world.book();
+    assert_eq!(book.owes(quinn, ben), 30);
+    assert_eq!(room_for(&book, ben, &again, &none), 0);
+    // Ben passes the promises on. What they paid for is worth its work now.
+    world.work("ben", "quinn", 30, Some("quinn"));
+    assert_eq!(room_for(&world.book(), ben, &again, &none), 30);
+}
+
+#[test]
+fn many_offers_at_once_share_one_line() {
+    let mut world = World::new();
+    let [ben, quinn] = ["ben", "quinn"].map(|name| world.id(name));
+    world.work("ben", "quinn", 100, None);
+    let mut offers = Vec::new();
+    for n in 0..20 {
+        let name = format!("friend{n}");
+        world.work("ben", &name, 100, None);
+        world.give("quinn", &name, "quinn", 10);
+        offers.push(with_quinns(&mut world, &name, 10));
+    }
+    let (book, mut taken) = (world.book(), BTreeSet::new());
+    assert_eq!(
+        book.room(ben, quinn),
+        0,
+        "all of them together are too much"
+    );
+    for offer in &offers {
+        if room_for(&book, ben, offer, &taken) >= 10 {
+            taken.insert(*offer);
+        }
+    }
+    assert_eq!(taken.len(), 1);
+    // Asked again, the one that was taken still fits, because it does not stand in its own way.
+    assert_eq!(room_for(&book, ben, &offers[0], &taken), 10);
+}
+
+/// Ben says yes only to what fits. Everybody else is one attacker with as many keys as they like, who works for ben now
+/// and then, hands promises around, pays with them and signs second stories.
+///
+/// Whatever they do: the work ben did for promises of one person, less the work he got for passing such promises on, is
+/// at most a tenth of what that person did for him. The same holds for everybody who paid with promises of others.
+#[test]
+fn no_attacker_gets_more_than_a_tenth_ahead() {
+    let (mut taken_in_all, mut vanished_in_all) = (0, 0);
+    for seed in 0..24 {
+        let (mut dice, mut world) = (Dice(seed), World::new());
+        let ben = world.id("ben");
+        let (mut names, mut stories) = (Vec::new(), Vec::new());
+        let (mut did, mut got): (BTreeMap<Key, u64>, BTreeMap<Key, u64>) = Default::default();
+        let (mut offers, mut taken) = (Vec::new(), BTreeSet::new());
+        let mut jobs: Vec<(Ref, Key, Key, u64)> = Vec::new();
+        for _ in 0..90 {
+            world.now += 1;
+            while names.len() < 4 {
+                names.push(format!("key{seed}_{}", world.now * 10 + names.len() as u64));
+                world.id(names.last().expect("the new one"));
+            }
+            let (one, two) = (names[dice.roll(4)].clone(), names[dice.roll(4)].clone());
+            let (payer, issuer) = (world.id(&one), world.id(&two));
+            let some = 1 + dice.roll(20) as u64;
+            match dice.roll(9) {
+                0 | 1 => {
+                    world.work("ben", &one, 100 * some, None);
+                    *did.entry(payer).or_default() += 100 * some;
+                }
+                2 | 3 => drop(world.give(&two, &one, &two, 20 * some)),
+                4 | 5 => {
+                    let paid_with = Some(two.as_str());
+                    let order = world.order(
+                        &one,
+                        Ask {
+                            paid_with,
+                            ..ask("ben", 5 * some)
+                        },
+                    );
+                    offers.push((order, payer, issuer, 5 * some));
+                }
+                6 => {
+                    // The last line of this key gets a second story, and the key is of no use from now on.
+                    // Best is one whose last line pays for something that ben has said yes to.
+                    let pays = |world: &mut World, name: &str| {
+                        let last = world.person(name).feed.last().map(|line| line.id);
+                        last.is_some_and(|last| jobs.iter().any(|job| job.0 == last))
+                    };
+                    let best = names.iter().find(|name| pays(&mut world, name)).cloned();
+                    let one = best.unwrap_or(one);
+                    if world.person(&one).feed.is_empty() {
+                        continue;
+                    }
+                    stories.push(world.other_story(&one, "note", object! {}));
+                    names.retain(|name| *name != one);
+                }
+                // In every other run ben also passes on what he holds.
+                7 if seed % 2 == 0 && seen(&world, &stories).spendable(ben, issuer) >= some => {
+                    world.work("ben", &one, some, Some(&two));
+                    *did.entry(payer).or_default() += some;
+                    *got.entry(issuer).or_default() += some;
+                }
+                _ => {
+                    for (order, payer, issuer, price) in std::mem::take(&mut offers) {
+                        let book = seen(&world, &stories);
+                        let open = book.deals.get(&order).is_some_and(|deal| deal.covered);
+                        if open && price <= room_for(&book, ben, &order, &taken) {
+                            taken.insert(order);
+                            jobs.push((order, payer, issuer, price));
+                        }
+                    }
+                }
+            }
+            // He finishes some of it, perhaps after the payment is gone.
+            if !taken.is_empty() && dice.roll(3) == 0 {
+                let order = *taken.first().expect("one at least");
+                taken.remove(&order);
+                world.reply("ben", order, Some(6));
+            }
+            let passed_on: u64 = got.values().sum();
+            for who in jobs
+                .iter()
+                .flat_map(|job| [job.1, job.2])
+                .collect::<BTreeSet<_>>()
+            {
+                let line = did.get(&who).copied().unwrap_or(0) / 10;
+                let sum = |mine: &dyn Fn(&(Ref, Key, Key, u64)) -> bool| -> u64 {
+                    let mine = jobs.iter().filter(|job| job.2 != ben && mine(job));
+                    mine.map(|job| job.3).sum()
+                };
+                let made = sum(&|job| job.2 == who);
+                assert!(
+                    made <= line + got.get(&who).copied().unwrap_or(0),
+                    "seed {seed}"
+                );
+                assert!(sum(&|job| job.1 == who) <= line + passed_on, "seed {seed}");
+            }
+        }
+        let book = seen(&world, &stories);
+        taken_in_all += jobs.len();
+        vanished_in_all += jobs
+            .iter()
+            .filter(|job| book.cut.contains_key(&job.0))
+            .count();
+    }
+    // The attacker did get something, or this would show nothing.
+    assert!(
+        taken_in_all > 50 && vanished_in_all > 5,
+        "{taken_in_all} {vanished_in_all}"
     );
 }
 

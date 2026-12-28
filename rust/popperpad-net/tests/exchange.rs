@@ -3,6 +3,7 @@
 mod common;
 
 use common::{give, Computer, Writer, NOW};
+use popperpad_commons::entry::{self, Draft};
 use popperpad_commons::name::Ref;
 use popperpad_commons::object;
 use popperpad_net::address::Address;
@@ -207,6 +208,114 @@ fn computers_with_different_halves_of_a_split_feed_come_to_agree() {
     assert_eq!((report.added, report.given), (0, 0));
 }
 
+/// Another computer with the same key and nothing else.
+fn restored(mine: &Computer) -> Computer {
+    let words = mine.store.me().words().join(" ");
+    let Computer {
+        folder,
+        store,
+        sync,
+    } = Computer::new();
+    identity::prepare(store.folder(), &words).expect("twelve words");
+    drop((store, sync));
+    let store = Arc::new(open_home(&folder.path().join("home")).expect("the same person"));
+    let sync = popperpad_net::sync::Sync::new(store.clone());
+    Computer {
+        folder,
+        store,
+        sync,
+    }
+}
+
+#[test]
+fn a_relay_that_never_saw_a_restored_key_proves_nothing() {
+    let (old, new, mine) = (Computer::new(), Computer::new(), Computer::new());
+    let (there, fresh) = (old.relay(), new.relay());
+    mine.knows(there.address());
+    for i in 0..5 {
+        mine.say("note", object! {"n" => i});
+    }
+    mine.meet();
+
+    let back = restored(&mine);
+    back.knows(fresh.address());
+    for turn in 0..3 {
+        assert_eq!(back.meet_at(NOW + turn).answered, 1);
+        assert_eq!(back.store.unsure(), Ok(Some(Unsure::Restored)));
+    }
+    // With both, the one that knows this key decides.
+    back.knows(there.address());
+    back.meet_at(NOW + 9);
+    assert_eq!(back.store.unsure(), Ok(None));
+    assert_eq!(back.say("note", object! {"n" => 5}).seq, 5);
+
+    // When every relay is new, only the owner can know.
+    let again = restored(&mine);
+    let empty = Computer::new();
+    let newest = empty.relay();
+    again.knows(newest.address());
+    assert_eq!(again.meet().answered, 1);
+    assert_eq!(again.store.unsure(), Ok(Some(Unsure::Restored)));
+    again.store.confirm().expect("the owner is sure");
+    assert_eq!(again.store.unsure(), Ok(None));
+}
+
+/// The next line of somebody with a date before the one it follows.
+fn backdated(who: &Writer) -> Vec<u8> {
+    let last = who.last.as_ref().expect("a line before");
+    let draft = Draft {
+        feed: who.me.id,
+        seq: last.seq + 1,
+        prev: Some(last.id),
+        at: last.at - 1,
+        kind: "note",
+        body: object! {"late" => true},
+    };
+    let new = entry::write(draft, |message| who.me.sign(message));
+    new.expect("a valid line").raw
+}
+
+#[test]
+fn a_backdated_line_is_not_the_fault_of_whoever_passes_it_on() {
+    let (host, relay, guest) = (Computer::new(), Computer::new(), Computer::new());
+    let (first, second) = (host.relay(), relay.relay());
+    let mut ann = Writer::new(1);
+    for computer in [&host, &guest] {
+        let known = computer.store.know(&[ann.me.id], "player", NOW);
+        known.expect("a store");
+    }
+    // The line and a late one after it go to different places.
+    let line = ann.say("note", object! {"n" => 1});
+    give(&relay.store, &[backdated(&ann)]);
+    give(&host.store, &[line]);
+    guest.say("note", object! {"n" => 2});
+    guest.knows(first.address());
+    guest.meet();
+    guest.knows(second.address());
+    let report = guest.meet_at(NOW + 1);
+    assert_eq!((report.answered, report.lies), (2, vec![]));
+    assert_eq!(relay.all(), guest.all());
+
+    // A feed that is split at a line this computer has no room for. The late one beside it would still fit.
+    let space = Space {
+        disk: 32 << 20,
+        ..Space::default()
+    };
+    let small = Computer::with(space);
+    let mut ben = Writer::new(2);
+    let long = || object! {"x" => "x".repeat(14_000)};
+    let mut lines: Vec<_> = (0..4).map(|_| ben.say("note", long())).collect();
+    let late = backdated(&ben);
+    lines.extend([ben.say("note", long()), late]);
+    give(&host.store, &lines);
+    small.knows(first.address());
+    small.say("note", object! {"n" => 3});
+    for turn in 0..3 {
+        let report = small.meet_at(NOW + turn);
+        assert_eq!((report.answered, report.lies), (1, vec![]));
+    }
+}
+
 #[test]
 fn a_restored_key_waits_until_somebody_shows_what_it_wrote() {
     let (relay, mine) = (Computer::new(), Computer::new());
@@ -216,26 +325,10 @@ fn a_restored_key_waits_until_somebody_shows_what_it_wrote() {
         mine.say("note", object! {"n" => i});
     }
     mine.meet();
-    let (me, words) = (mine.me(), mine.store.me().words().join(" "));
-
-    let fresh = Computer::new();
-    identity::prepare(fresh.store.folder(), &words).expect("twelve words");
-    let Computer {
-        folder,
-        store,
-        sync,
-    } = fresh;
-    drop((store, sync));
-    let store = Arc::new(open_home(&folder.path().join("home")).expect("the same person"));
-    let sync = popperpad_net::sync::Sync::new(store.clone());
-    let back = Computer {
-        folder,
-        store,
-        sync,
-    };
+    let back = restored(&mine);
     assert_eq!(
         (back.me(), back.store.unsure()),
-        (me, Ok(Some(Unsure::Restored)))
+        (mine.me(), Ok(Some(Unsure::Restored)))
     );
     let write = || back.store.append("note", object! {"n" => 5}, NOW, &[], &[]);
     write().expect_err("this key may have written more");
@@ -411,6 +504,30 @@ fn a_file_carries_the_same_as_the_network() {
     }
     let good = ann.all();
     assert!(eve.all().iter().all(|line| good.contains(line)));
+}
+
+#[test]
+fn a_link_with_the_name_of_an_export_is_not_followed() {
+    let mine = Computer::new();
+    mine.say("note", object! {"n" => 1});
+    let shared = tempfile::tempdir().expect("a folder");
+    let (letter, path) = (
+        mine.folder.path().join("letter"),
+        shared.path().join("lines"),
+    );
+    let part = shared.path().join("lines.part");
+    std::fs::write(&letter, b"years of work").expect("a file");
+    std::os::unix::fs::symlink(&letter, &part).expect("a link");
+    assert_eq!(export_file(&mine.store, &path), Ok(1));
+    std::fs::hard_link(&letter, &part).expect("another name");
+    assert_eq!(export_file(&mine.store, &path), Ok(1));
+    assert_eq!(std::fs::read(&letter).expect("a file"), b"years of work");
+    // What is left of an export that was cut short does not matter.
+    std::fs::write(&part, b"half of it").expect("a file");
+    assert_eq!(export_file(&mine.store, &path), Ok(1));
+    assert!(!part.exists());
+    let link = std::fs::symlink_metadata(&path).expect("the export");
+    assert!(link.is_file());
 }
 
 #[test]

@@ -480,7 +480,10 @@ fn two_friends_swap_work() {
     };
     let first = ask(ana, ben.me(), ana.me());
     puddle.until("the request", |_| ben.book().deals.contains_key(&first));
-    ben.take_order(&first).expect("yes");
+    // Ana never did anything for ben, so his computer does not go first unless he says so.
+    ben.take_order(&first).expect_err("more than her line");
+    assert!(!ben.took(&first));
+    ben.go_first(&first).expect("his own yes");
     puddle.until("the answer", |_| ana.book().owes(ana.me(), ben.me()) == 5);
 
     // Other lines between the swaps, as in every real feed.
@@ -499,6 +502,35 @@ fn two_friends_swap_work() {
         ben.book().owes(ana.me(), ben.me()) == 0
     });
     assert_eq!(ben.book().owes(ben.me(), ana.me()), 0);
+}
+
+/// With one core, a search for a record makes room for work that somebody waits for.
+fn dealt_work_comes_before_a_record() {
+    let puddle = Puddle::of(&["host", "wit1", "wit2", "wit3", "ana"]);
+    let ruler = Body {
+        play: "relay",
+        family: family("golomb"),
+        params: family("golomb").example(),
+        size: 1,
+        count: 1,
+        reward: object! {"unit" => "credits", "pot" => 900_u64, "start" => 0_u64, "target" => 9_u64},
+        witnesses: puddle.keys(&WITNESSES),
+        rounds: 6,
+    };
+    let record = puddle.open("host", &WITNESSES, ruler.json(puddle.now()));
+    puddle.awake["ana"].join(&record, 1).expect("joined");
+    puddle.until("a search for a record", |puddle| {
+        !puddle.awake["ana"].crew.look().jobs.is_empty()
+    });
+    let body = sweep(4, 4, 1, puddle.keys(&WITNESSES));
+    let size = body.size;
+    let game = puddle.open("host", &WITNESSES, body.json(puddle.now()));
+    puddle.awake["ana"].join(&game, 4).expect("joined");
+    puddle.until("a settled frontier", |puddle| {
+        puddle.settled("host", &game) == 1
+    });
+    let owed = &puddle.view("host", &game).game.owed;
+    assert_eq!(owed.get(&puddle.key("ana")), Some(&(4 * size)));
 }
 
 /// A command in a terminal finds PopperPad open, and lets it do what it was asked for.
@@ -620,13 +652,30 @@ fn a_game_with_slow_checks_goes_on() {
         names.iter().all(|name| paid(puddle, name) == 4)
     });
     names.iter().for_each(|name| puddle.honest(name, &game));
+
+    // Somebody who looks at the same folder for the first time is told the whole story, not the part checked so far.
+    let folder = puddle.folder.path().join("ana");
+    let store = Arc::new(open_home(&folder).expect("a home"));
+    let now = puddle.now();
+    let crew = Crew::new(&store).expect("a crew");
+    for (name, _) in store.privates("checked").expect("a store") {
+        store.drop_private("checked", &name).expect("a store");
+    }
+    let reader = Engine::reader(store, Clock::of(move || now), crew).expect("an engine");
+    let before = puddle.awake["ana"].said();
+    let desk = LocalDesk::new(Arc::new(reader), false);
+    let told = counter::perform(&desk, "check", &object! {"game" => game}).expect("an answer");
+    assert_eq!(told.get("complete"), Some(&Json::Bool(true)));
+    let owed = told.get("owed").and_then(Json::as_array).expect("a list");
+    assert_eq!(owed[0].get("amount"), Some(&4_u64.into()));
+    assert_eq!(desk.engine.said() + before, before, "a look signs nothing");
 }
 
 fn main() {
     if popperpad_helper::child::is_child() {
         popperpad_helper::child::child_main();
     }
-    let tests: [(&str, fn()); 7] = [
+    let tests: [(&str, fn()); 8] = [
         (
             "a_frontier_is_shared_and_everybody_agrees",
             a_frontier_is_shared_and_everybody_agrees,
@@ -637,6 +686,10 @@ fn main() {
         ),
         ("a_flood_gains_nothing", a_flood_gains_nothing),
         ("two_friends_swap_work", two_friends_swap_work),
+        (
+            "dealt_work_comes_before_a_record",
+            dealt_work_comes_before_a_record,
+        ),
         (
             "a_command_works_next_to_an_open_page",
             a_command_works_next_to_an_open_page,

@@ -46,7 +46,15 @@ function page(told) {
       "div",
       { class: "spread" },
       h("div", {}, experience(it), finds(it.finds), record(it.record)),
-      h("div", {}, h("div", { class: "portrait" }, mark(me, "large")), weeks(it), backup(me), limits(it.limits)),
+      h(
+        "div",
+        {},
+        h("div", { class: "portrait" }, mark(me, "large")),
+        weeks(it),
+        backup(me),
+        key(it.strict),
+        limits(it.limits),
+      ),
     ),
     h(
       "div",
@@ -260,6 +268,41 @@ const backup = (me) =>
       ),
     ),
   );
+
+/** For the day when somebody learns to forge the everyday signature. Until then it would only turn people away. */
+function key(strict) {
+  if (typeof strict !== "boolean") return null; // an older program doesn't know it
+  const flip = () =>
+    act("strict", async () => {
+      const got = await post("/api/you/strict", { on: !strict });
+      if (got.say) toast(got.say);
+      await refresh("/api/you");
+    });
+  return section(
+    "Your key",
+    {},
+    h(
+      "button",
+      {
+        type: "button",
+        role: "switch",
+        class: "switch small",
+        "aria-checked": strict ? "true" : "false",
+        "aria-labelledby": "strict-name",
+        "aria-describedby": "strict-help",
+        "aria-busy": app.busy.has("strict") ? true : null,
+        onclick: flip,
+      },
+      h("span", { class: "switch-track" }, h("span", { class: "switch-knob" })),
+      h("span", { class: "switch-word", id: "strict-name" }, "Ask for the second signature"),
+    ),
+    h(
+      "p",
+      { class: "muted", id: "strict-help" },
+      "Every name here has two signatures: one for daily use and one that a quantum computer could not forge either. Switch this on if the first one is ever broken: your computer then believes only what the second one covers.",
+    ),
+  );
+}
 
 function limits(value) {
   const change = fold("limits", "Change", () =>

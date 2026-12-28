@@ -548,6 +548,7 @@ a:not([class]) {
   border-radius: 24px;
 }
 .switch-track {
+  flex: none; /* beside a long name it would shrink, and the knob would hang over the edge */
   width: 74px;
   height: 38px;
   border-radius: 21px 19px 22px 18px;
@@ -2950,6 +2951,33 @@ legend {
 /* With an answer open, the time stays beside the first line. */
 .sent li:has(.note) {
   align-items: start;
+}
+/* What happens to an answer and to the promise: three lines under the choice. */
+.deal {
+  margin: 16px 0 14px;
+}
+.agent textarea {
+  width: 100%;
+  margin: 4px 0 12px;
+}
+.switch.small {
+  text-align: left;
+  margin-bottom: 8px;
+}
+/* the question before a gift */
+.go-first {
+  margin: 16px 0 6px;
+  padding: 14px 0 0;
+  border-top: 1.5px solid var(--gold);
+}
+.go-first h4 {
+  font: 500 1.2rem/1.2 var(--serif);
+}
+.programs {
+  margin-top: 16px;
+}
+.programs h3 {
+  margin: 16px 0 8px;
 }
 @media print {
   .top,

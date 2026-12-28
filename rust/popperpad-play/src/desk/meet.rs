@@ -117,7 +117,7 @@ impl LocalDesk {
 }
 
 /// The address of this computer in its own network. Asking for a route sends nothing.
-fn here(port: u16) -> Option<Address> {
+pub(crate) fn here(port: u16) -> Option<Address> {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
     socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
     let ip = socket.local_addr().ok()?.ip();

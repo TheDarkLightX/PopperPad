@@ -125,10 +125,11 @@ impl Program {
         Ok(program)
     }
 
-    /// The program as text to read and change. Lines in a [`Stop`] of a program from [`Program::from_json`] are lines
-    /// of this text.
+    /// The program as text to read and change, the way people write Python. Compiling it gives this program again, and
+    /// nothing else can be stored: [`Program::from_json`] makes sure of it. Lines in a [`Stop`] of a program from there
+    /// are lines of this text. The names are those of the author, but comments do not travel.
     #[must_use]
-    pub fn format(&self) -> String {
+    pub fn source(&self) -> String {
         print::print(&self.functions)
     }
 

@@ -467,7 +467,10 @@ fn two_friends_swap_work() {
     pond.until("ben", "the request", |engine| {
         engine.book().deals.contains_key(&first)
     });
-    ben.take_order(&first).expect("yes");
+    // Ana never did anything for ben, so his computer does not go first unless he says so.
+    ben.take_order(&first).expect_err("more than her line");
+    assert!(!ben.took(&first));
+    ben.go_first(&first).expect("his own yes");
     pond.until("ana", "the answer", |engine| {
         engine.book().owes(ana.me(), ben.me()) == 5
     });

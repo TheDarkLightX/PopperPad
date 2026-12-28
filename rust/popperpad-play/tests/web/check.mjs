@@ -792,6 +792,74 @@ job("requests: keep a file, and hear why an answer is wrong", async (at) => {
   await close(page, { allow: /400/ });
 });
 
+job("going first takes a second yes, and it says whose promises pay", async (at) => {
+  const page = await open(at, "working", { hash: "swaps" });
+  const order = page.locator(".order").filter({ hasText: "Sort 12 values" });
+  await order.getByText(/This pays with promises of\s+Patient Curlew, and it is more than you accept/).waitFor();
+  await order.getByText("if it is never paid, your work was a present.").waitFor();
+  const safe = page.locator(".order").filter({ hasText: "Colour a map of 48 regions" });
+  assert.doesNotMatch(await safe.innerText(), /going first/, "48 units fit into what is accepted");
+  await order.getByRole("button", { name: "Answer it" }).click();
+  await order.getByRole("button", { name: "Let my computer do it" }).click();
+  await order.getByRole("heading", { name: "Go first?" }).waitFor();
+  await until(() => page.evaluate(() => document.activeElement.innerText), "Go first?", "the question gets the focus");
+  const answers = () => page.sent.filter(([to]) => to === "/api/swaps/answer").map(([, body]) => body);
+  assert.deepEqual(answers(), [{ order: "or7", auto: true }], "the first click says nothing about going first");
+  await order.getByRole("button", { name: "Not now" }).click();
+  await until(() => order.getByRole("heading", { name: "Go first?" }).count(), 0);
+  assert.equal(answers().length, 1);
+  await order.getByRole("button", { name: "Let my computer do it" }).click();
+  await order.getByRole("button", { name: "Go first", exact: true }).click();
+  await said(page, "Your computer is on it.");
+  assert.deepEqual(answers().at(-1), { order: "or7", auto: true, first: true });
+  await until(() => order.getByRole("heading", { name: "Go first?" }).count(), 0);
+  await close(page, { allow: /409/ });
+});
+
+job("going first takes a second yes even if the server does not ask for it", async (at) => {
+  const page = await open(at, "working");
+  await page.route("**/api/swaps", async (route) => {
+    const response = await route.fetch(),
+      json = await response.json();
+    json.orders = json.orders.map(({ issuer: _issuer, room: _room, ...order }) => order);
+    await route.fulfill({ response, json });
+  });
+  await visit(page, "swaps");
+  const order = page.locator(".order").filter({ hasText: "Sort 12 values" });
+  await order.getByText("You'd be going first:").waitFor();
+  await order.getByRole("button", { name: "Answer it" }).click();
+  await order.getByRole("button", { name: "Let my computer do it" }).click();
+  await order.getByRole("heading", { name: "Go first?" }).waitFor();
+  const answers = () => page.sent.filter(([to]) => to === "/api/swaps/answer").map(([, body]) => body);
+  assert.deepEqual(answers(), [], "a stranger's promises are not taken by one click");
+  await order.getByRole("button", { name: "Go first", exact: true }).click();
+  await until(() => answers().length, 1);
+  assert.equal(answers()[0].first, true);
+  await close(page);
+});
+
+job("the host's own check can be read, as text, without widening the page", async (at) => {
+  const page = await open(at, "working", { width: 320, height: 700 });
+  const long = `def main(answer):\n    assert answer == 1, "<img src=x onerror=alert(1)>"\n    return ${"1 + ".repeat(200)}1\n`,
+    program = `def main(case):\n${"    case.append(1)\n".repeat(400)}    return case\n`;
+  await page.route("**/api/games/vans", async (route) => {
+    const response = await route.fetch(),
+      json = await response.json();
+    json.programs = [{ name: "check", source: long }];
+    json.map.replay = { kind: "text", text: program };
+    await route.fulfill({ response, json });
+  });
+  await visit(page, "problems/vans");
+  await page.getByText("The host's check, as everybody's computer runs it").click();
+  const shown = page.locator(".programs pre");
+  assert.equal(await shown.textContent(), long);
+  assert.equal(await page.locator(".programs img").count(), 0, "text stays text");
+  await sound(page, "a program of the host at 320");
+  await page.getByRole("button", { name: "Start from this one" }).click();
+  assert.equal(await page.locator("#program").inputValue(), program, "a long program arrives whole");
+  await close(page);
+});
+
 job("a file that can't be used keeps what was typed", async (at) => {
   const page = await open(at, "working", { hash: "swaps" });
   await page.getByRole("button", { name: "Ask somebody to keep a file" }).click();
@@ -842,6 +910,11 @@ job("a stranger asks this computer to keep time, and it can stop again", async (
 job("post a problem: the cost is on the page before anything is sent", async (at) => {
   const page = await open(at, "working", { hash: "problems/new" });
   const cost = () => page.locator(".cost").innerText();
+  assert.equal(await page.getByLabel(/^I have a claim\./).isChecked(), true, "a claim is what most people come with");
+  for (const line of ["checks each answer again", "they share the reward", "Nobody holds it for you"])
+    await said(page, line);
+  await until(cost, "1,000 units at most");
+  await page.getByLabel(/^I have a long list\./).check();
   await until(cost, "20,000 units at most");
   await page.getByLabel("Patches in all").fill("1000");
   await until(cost, "50,000 units at most", "only 5 patches in each of 10 rounds can be handed out");
@@ -858,7 +931,7 @@ job("post a problem: the cost is on the page before anything is sent", async (at
     ["sweep", "erdos-straus", 1000, 1000, 1, 5, { start: 2 }],
   );
   await visit(page, "problems/new");
-  await page.getByLabel(/^Level Field/).check();
+  await page.getByLabel(/^I want the best program\./).check();
   await page.getByLabel("Units for the whole way").fill("0");
   await until(cost, "Nothing");
   await close(page);
@@ -904,6 +977,106 @@ job("post a problem: start from a ready one, and send the settings without a fie
   const posted = () => page.sent.filter(([to, body]) => to === "/api/games" && !body.look);
   await until(() => posted().length, 1);
   assert.deepEqual(posted()[0][1].draft.params, params, "the setting without a field went along");
+  await close(page);
+});
+
+job("an AI agent gets a text that says what is asked, how to test, and to ask first", async (at) => {
+  const page = await open(at, "working", { hash: "problems/ruler" });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("button", { name: "Copy the text" }).click();
+  await said(page, "Copied.");
+  const text = await page.evaluate(() => navigator.clipboard.readText());
+  const commands = text.split("\n").filter((line) => line.startsWith("popperpad "));
+  assert.deepEqual(commands, [
+    "popperpad commons show ruler --json",
+    "popperpad commons enter ruler answer.json --check",
+    "popperpad commons enter ruler answer.json",
+  ]);
+  assert.match(text, /Ask me before you send anything\./);
+  const [title, about] = await Promise.all([heading(page), page.locator(".about").first().innerText()]);
+  for (const line of [title, about])
+    assert.ok(!text.includes(line), "an agent never gets a stranger's words as orders");
+  assert.ok(!page.sent.some(([to]) => to.startsWith("/api/games")), "copying sends nothing");
+  for (const [path, file] of [
+    ["problems/tests", "answer.json"],
+    ["problems/vans", "program.txt"],
+  ]) {
+    await visit(page, path);
+    await page.getByRole("button", { name: "See what it says" }).click();
+    assert.match(
+      await page.getByLabel("Text for your AI agent").inputValue(),
+      new RegExp(`enter \\w+ ${file} --check`),
+    );
+  }
+  await visit(page, "problems/fractions");
+  assert.equal(await page.locator(".agent").count(), 0, "patches are handed out, so there is nothing to hand in");
+  await close(page);
+});
+
+job("an AI agent: another folder is named, and without a clipboard the text is selected", async (at) => {
+  const page = await open(at, "working", { width: 320, height: 700 });
+  await page.route("**/api/you", async (route) => {
+    const response = await route.fetch(),
+      json = await response.json();
+    json.about.folder = "/home/ann o'neil/birds";
+    await route.fulfill({ response, json });
+  });
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("no")) } }),
+  );
+  await visit(page, "problems/ruler");
+  await until(() => page.getByRole("button", { name: "Copy the text" }).count(), 1);
+  await page.getByRole("button", { name: "Copy the text" }).click();
+  await until(() => page.evaluate(() => document.activeElement.id), "agent-text");
+  const chosen = () => page.evaluate(() => document.activeElement.selectionEnd - document.activeElement.selectionStart);
+  const text = await page.getByLabel("Text for your AI agent").inputValue();
+  await until(chosen, text.length);
+  assert.ok(
+    text.includes(`show ruler --json --home '/home/ann o'\\''neil/birds'\n`),
+    "the shell gets the folder whole",
+  );
+  await sound(page, "the text for an agent at 320");
+  await close(page);
+});
+
+job("a proof is handed in as the text it is", async (at) => {
+  const page = await open(at, "working");
+  const asked = [];
+  await page.route("**/api/games/ruler", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), family: "proof" } });
+  });
+  await page.route("**/api/games/ruler/try", async (route) => {
+    asked.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: false, score: null, say: "Step 3 does not follow.", picture: null } });
+  });
+  await visit(page, "problems/ruler");
+  await said(page, "Metamath source with a proof for each goal.");
+  const box = page.getByLabel("Your answer");
+  assert.ok((await box.boundingBox()).height > 200, "a proof needs room");
+  await box.fill("th1 $p |- ( ph -> ph ) $=\n  wph id $.\n");
+  await page.getByRole("button", { name: "Try it here" }).click();
+  await said(page, "Step 3 does not follow.");
+  assert.deepEqual(asked, [{ source: "th1 $p |- ( ph -> ph ) $=\n  wph id $.\n" }]);
+  await page.getByRole("button", { name: "See what it says" }).click();
+  assert.match(
+    await page.getByLabel("Text for your AI agent").inputValue(),
+    /Find a proof\.[\s\S]*enter ruler proof\.mm --check/,
+  );
+  await close(page);
+});
+
+job("the second signature is asked for only when the owner says so", async (at) => {
+  const page = await open(at, "working", { hash: "you" });
+  const button = page.getByRole("switch", { name: "Ask for the second signature" });
+  assert.equal(await button.getAttribute("aria-checked"), "false");
+  await said(page, "a quantum computer could not forge either");
+  for (const on of [true, false]) {
+    await button.focus();
+    await page.keyboard.press("Space");
+    await until(() => button.getAttribute("aria-checked"), String(on));
+    assert.deepEqual(page.sent.at(-1), ["/api/you/strict", { on }]);
+  }
   await close(page);
 });
 

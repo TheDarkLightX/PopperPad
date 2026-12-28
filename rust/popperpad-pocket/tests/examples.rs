@@ -43,7 +43,36 @@ fn all_can_be_sent_and_read() {
             Ok(program.clone()),
             "{name}"
         );
-        assert_eq!(compile(&program.format()), Ok(program), "{name}");
+        assert_eq!(compile(&program.source()), Ok(program), "{name}");
+    }
+}
+
+/// A text without its comments and empty lines, and with every number in ten digits.
+fn bare(text: &str) -> Vec<String> {
+    let ten = |line: &str| {
+        let mut parts = line.split("0x");
+        let mut out = parts.next().unwrap().to_owned();
+        for part in parts {
+            let end = part
+                .find(|c: char| !c.is_ascii_hexdigit())
+                .unwrap_or(part.len());
+            out += &u64::from_str_radix(&part[..end], 16).unwrap().to_string();
+            out += &part[end..];
+        }
+        out
+    };
+    let lines = text.lines().map(str::trim_end);
+    lines
+        .filter(|line| !line.is_empty() && !line.trim_start().starts_with('#'))
+        .map(ten)
+        .collect()
+}
+
+#[test]
+fn a_program_reads_as_a_person_wrote_it() {
+    for (name, text) in EXAMPLES {
+        let sent = Program::from_json(&program(name).to_json()).unwrap();
+        assert_eq!(bare(&sent.source()), bare(text), "{name}");
     }
 }
 

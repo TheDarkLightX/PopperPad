@@ -3,7 +3,7 @@
 mod games;
 mod home;
 mod library;
-mod meet;
+pub(crate) mod meet;
 mod own;
 mod people;
 mod post;

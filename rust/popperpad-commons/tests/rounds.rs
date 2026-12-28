@@ -8,7 +8,9 @@ use common::world::{Setup, World};
 use popperpad_commons::entry::{self, follows, told_two_stories, Draft};
 use popperpad_commons::pages::{First, Settle, Void};
 use popperpad_commons::replay::{replay, Broke, Game, Need};
-use popperpad_commons::rounds::{commitment, gather, window, Step};
+use popperpad_commons::rounds::{
+    commitment, deal_page, gather, window, Elsewhere, History, Invited, Seating, Step,
+};
 use popperpad_commons::terms::{Clock, Terms};
 use popperpad_commons::{object, plan, Json, Key, Ref};
 use std::collections::{BTreeMap, BTreeSet};
@@ -298,6 +300,94 @@ fn a_page_before_its_time_is_caught() {
     }
 }
 
+/// Everybody has confirmed Ana's first sealed answer and her better one. The host locks the first.
+#[test]
+fn a_host_who_locks_an_older_answer_is_caught() {
+    let mut world = World::new();
+    let witnesses = THREE.to_vec();
+    let game = world.open(
+        "host",
+        &Setup {
+            witnesses,
+            ..relay()
+        },
+    );
+    let span = window(&game, 0);
+    world.now = span.start;
+    let old = seal(&mut world, &game, 0, &[("ana", 4)])["ana"].0;
+    world.stamp(&game, &THREE);
+    world.now += 20;
+    let new = seal(&mut world, &game, 0, &[("ana", 9)])["ana"].0;
+    world.stamp(&game, &THREE);
+    world.now = span.close;
+    world.check_in(&game, &THREE);
+    assert_eq!(world.host(&game, "host"), ["lock 0"]);
+    assert!(world.read(&game).faults.is_empty());
+    let ana = world.id("ana");
+    lie(&mut world, "lock", |page| {
+        set(page, "seals", vec![vec![Json::from(ana), old.into()]]);
+    });
+    let got = world.read(&game);
+    assert_eq!(broke(&got), [Broke::LeftOut]);
+    assert!(got.halted && got.faults[0].lines.contains(&new));
+}
+
+/// Ana corrects a slip in time, and everybody confirms both. The host names the slip. Or it deals what she asked first.
+#[test]
+fn a_host_who_ignores_a_correction_is_caught() {
+    let mut world = World::new();
+    let witnesses = THREE.to_vec();
+    let game = world.open(
+        "host",
+        &Setup {
+            witnesses,
+            ..sweep()
+        },
+    );
+    world.now = window(&game, 0).start - 10;
+    let mut asked = Vec::new();
+    for units in [1, 2] {
+        ask(&mut world, &game, 0, &[("ana", units)]);
+        asked.push(world.people["ana"].last().id);
+        world.stamp(&game, &["host", "wit", "wit2", "wit3"]);
+    }
+    world.now = window(&game, 0).start;
+    world.check_in(&game, &THREE);
+    assert_eq!(world.host(&game, "host"), ["deal 0"]);
+    let ana = world.id("ana");
+    let honest = world.person("host").feed.clone();
+    lie(&mut world, "deal", |page| {
+        let row = vec![Json::from(ana), 1.into(), asked[0].into()];
+        set(page, "asks", vec![row]);
+        let row = vec![Json::from(ana), vec![vec![0, 1]].into()];
+        set(page, "dealt", vec![row]);
+    });
+    let got = world.read(&game);
+    assert_eq!(broke(&got), [Broke::LeftOut]);
+    assert!(got.faults[0].lines.contains(&asked[1]));
+
+    world.person("host").feed = honest;
+    let slip = object! {"shard" => 0, "bad" => 1};
+    let slip = answer(&mut world, &game, 0, "ana", 0, &slip);
+    world.stamp(&game, &THREE);
+    let right = object! {"shard" => 0, "score" => 3};
+    let right = answer(&mut world, &game, 0, "ana", 0, &right);
+    world.stamp(&game, &THREE);
+    world.now = window(&game, 0).due;
+    world.check_in(&game, &THREE);
+    world.host(&game, "host");
+    let got = world.read(&game);
+    assert!(got.faults.is_empty() && got.owed == owed(&mut world, &[("ana", 6)]));
+    lie(&mut world, "settle", |page| {
+        set(page, "results", Vec::<Json>::new());
+        set(page, "paid", Vec::<Json>::new());
+        set(page, "missed", vec![vec![Json::from(ana), slip.into()]]);
+    });
+    let got = world.read(&game);
+    assert_eq!(broke(&got), [Broke::LeftOut]);
+    assert!(got.faults[0].lines.contains(&right));
+}
+
 /// One witness could be dishonest and say nothing about a line it has. So the host waits for most of them, and nobody
 /// accepts a page that rests on fewer.
 #[test]
@@ -514,7 +604,7 @@ fn a_draw_with_too_few_values_costs_nobody_anything() {
 fn a_lock_shown_too_late_does_not_count() {
     let mut world = World::new();
     let game = world.open("host", &relay());
-    relay_round(
+    let sealed = relay_round(
         &mut world,
         &game,
         0,
@@ -528,7 +618,8 @@ fn a_lock_shown_too_late_does_not_count() {
     assert!(got.owed.is_empty());
     assert_eq!(scored(&got, 0).void, Some(Void::Lock));
     assert_eq!(broke(&got), [Broke::LateLock]);
-    relay_round(&mut world, &game, 1, PLAIN, &[]);
+    // The repeat takes the same answers. Nobody confirmed what was opened too early, so it is opened again.
+    relay_round_with(&mut world, &game, 1, PLAIN, sealed, &[]);
     assert_eq!(world.read(&game).owed, owed(&mut world, &[("ana", 800)]));
 }
 
@@ -1106,6 +1197,39 @@ fn a_value_that_nobody_else_saw_in_time_does_not_count() {
 
 // --- waiting -------------------------------------------------------------------------------------------------------
 
+/// There is work for one. Ana asked in the round before and got nothing, and Eve asks for the first time.
+#[test]
+fn somebody_new_never_goes_ahead_of_somebody_who_waits() {
+    let mut world = World::new();
+    let reward = object! {"unit" => "credits", "rate" => 2, "budget" => 1};
+    let game = world.open("host", &Setup { reward, ..sweep() });
+    let (ana, eve) = (world.id("ana"), world.id("eve"));
+    let earned = BTreeMap::from([(ana, 9), (eve, 9)]);
+    let new = History {
+        earned,
+        ..History::default()
+    };
+    let deal = |history: &History, n: u64, people: &[Key], luck: u8| {
+        let seating = Seating::new(&game, history, Invited::new(), &Elsewhere::new());
+        let ask = |who: &Key| (*who, (1, Ref([luck ^ who.0[0]; 32])));
+        let asks = people.iter().map(ask).collect();
+        deal_page(&game, n, &asks, history, &seating)
+    };
+    let first = |history: &History| -> BTreeSet<Key> {
+        let lots = (0..50).map(|luck| deal(history, 3, &[ana, eve], luck));
+        lots.map(|page| page.dealt[0].0).collect()
+    };
+    let mut page = deal(&new, 2, &[ana], 0);
+    // Whoever just had work has no better claim than somebody new.
+    let mut served = new.clone();
+    served.dealt(&page);
+    assert_eq!(first(&served), BTreeSet::from([ana, eve]));
+    let mut waits = new;
+    page.dealt.clear();
+    waits.dealt(&page);
+    assert_eq!(first(&waits), BTreeSet::from([ana]));
+}
+
 /// There is work for one a round. A rival comes with a new key every time, as a guest on the seat it earned last. New
 /// names must not go ahead of somebody who waits, so Ana gets her turn again and again.
 #[test]
@@ -1143,7 +1267,7 @@ fn a_fresh_name_does_not_jump_the_queue() {
     assert!(world.read(&game).faults.is_empty());
     let turns: Vec<usize> = (0..40).filter(|n| served[*n] == "ana").collect();
     let longest = turns.windows(2).map(|pair| pair[1] - pair[0]).max();
-    let fair = turns[0] <= 2 && longest <= Some(3) && turns.len() >= 13;
+    let fair = turns[0] <= 2 && longest <= Some(2) && turns.len() >= 19;
     assert!(fair, "{turns:?}");
 }
 
@@ -1173,7 +1297,13 @@ fn an_unclear_lock_is_tried_again_unless_somebody_has_opened() {
             world.now = span.drop;
             if opened {
                 open_all(&mut world, &game, 0, &sealed);
-                world.stamp(&game, &two);
+                let early = world.people["ana"].last().id;
+                // Honest programs do not confirm an answer under such a lock.
+                let lines = world.people["wit"].feed.len();
+                world.stamp(&game, &["wit"]);
+                assert_eq!(world.people["wit"].feed.len(), lines);
+                let seen = object! {"game" => game.id, "seen" => vec![early]};
+                world.say("wit3", "stamp", seen);
             }
             world.now = span.due;
             world.check_in(&game, &two);
@@ -1203,8 +1333,9 @@ fn a_void_round_gains_a_host_nothing() {
             hide_lock: late,
             ..PLAIN
         };
-        relay_round(&mut world, &game, 0, cast, &[("ana", 8), ("ben", 5)]);
-        relay_round(&mut world, &game, 1, PLAIN, &[("eve", 10)]);
+        let first = relay_round(&mut world, &game, 0, cast, &[("ana", 8), ("ben", 5)]);
+        let again = if late { first } else { Sealed::new() };
+        relay_round_with(&mut world, &game, 1, PLAIN, again, &[("eve", 10)]);
         world.read(&game).owed[&world.id("ana")]
     });
     assert_eq!(owed, [800, 800]);

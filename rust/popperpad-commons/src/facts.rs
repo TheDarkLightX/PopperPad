@@ -433,8 +433,29 @@ impl Facts {
 
     #[must_use]
     pub fn shown(&self, lock: &Ref, before: u64, reach: &Reach) -> Shown {
+        self.shown_to(&self.stamped(lock, before, reach).collect(), before, reach)
+    }
+
+    /// The same if nobody believes a witness who told two stories. Somebody may have been shown the story without the
+    /// stamp only, so a page can say that the lock was not seen, unless an answer was opened under it.
+    #[must_use]
+    pub fn doubted(&self, lock: &Ref, before: u64, reach: &Reach) -> Shown {
+        let seen = self.stamped(lock, before, reach);
+        let seen = seen.filter(|who| !self.split.contains(who)).collect();
+        self.shown_to(&seen, before, reach)
+    }
+
+    /// Whether most witnesses confirmed a line in time in any story they told. That is enough to open an answer, and
+    /// whoever knows it can prove it.
+    #[must_use]
+    pub fn seen_by_most(&self, line: &Ref, before: u64) -> bool {
+        let stamps = self.stamps.get(line).into_iter().flatten();
+        let who = stamps.filter(|mark| mark.at < before && mark.by != self.terms.host);
+        who.map(|mark| mark.by).collect::<BTreeSet<_>>().len() >= self.terms.most()
+    }
+
+    fn shown_to(&self, seen: &BTreeSet<Key>, before: u64, reach: &Reach) -> Shown {
         let (witnesses, most) = (&self.terms.witnesses, self.terms.most());
-        let seen: BTreeSet<Key> = self.stamped(lock, before, reach).collect();
         let yes = witnesses.iter().filter(|who| seen.contains(who)).count();
         let no = witnesses
             .iter()

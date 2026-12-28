@@ -1,10 +1,13 @@
 //! `popperpad play` opens the commons in the browser. `popperpad commons` does the same things in a terminal.
 
 use crate::app::{open_page, open_running, App};
+use crate::clock::Clock;
 use crate::counter;
+use crate::crew::Crew;
 use crate::demo::Pond;
+use crate::desk::meet::here;
 use crate::desk::LocalDesk;
-use crate::engine::Engine;
+use crate::engine::{is_open, Engine};
 use crate::events::grouped;
 use crate::node::{Node, Pace};
 use crate::people;
@@ -13,12 +16,13 @@ use clap::{Args, Subcommand};
 use popperpad_commons::{object, Error, Json, Result};
 use popperpad_core::json::{dumps, loads, loads_utf8, Layout};
 use popperpad_kernels::templates;
+use popperpad_net::address::Address;
 use popperpad_net::{file, open_home};
 use std::io::Write;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(Debug, Args)]
 pub struct Home {
@@ -62,6 +66,10 @@ pub enum Commons {
         /// Address to listen on, like 0.0.0.0:4747
         #[arg(long)]
         listen: SocketAddr,
+        /// Where others reach it, like http://lake.example:4747. It goes into your invitations. The address in your own
+        /// network if left out
+        #[arg(long)]
+        address: Option<String>,
     },
     /// Who this computer is and what it knows
     Status(View1),
@@ -263,16 +271,7 @@ pub fn play(options: &Play, out: Out<'_>) -> Result<()> {
 
 pub fn commons(command: &Commons, out: Out<'_>) -> Result<()> {
     match command {
-        Commons::Relay { home, listen } => {
-            let node = Node::start(&home.path()?, Pace::real(), Some(*listen))?;
-            let address = node.address().expect("a node with a listener is a relay");
-            line(out, &format!("Passing lines on at http://{address}. Press Ctrl+C to stop."))?;
-            let desk = Arc::new(LocalDesk::new(node.engine.clone(), false));
-            counter::open(&desk)?;
-            loop {
-                std::thread::park();
-            }
-        }
+        Commons::Relay { home, listen, address } => relay(home, *listen, address.as_deref(), out),
         Commons::Status(view) => view.show(out, |engine| {
             let heads = engine.store.heads()?;
             Ok(object! {
@@ -348,6 +347,33 @@ pub fn commons(command: &Commons, out: Out<'_>) -> Result<()> {
             let file = std::fs::canonicalize(file).map_err(|error| io(&error))?;
             view.act(out, "import", &object! {"file" => file.display().to_string()})
         }
+    }
+}
+
+/// Pass lines on until the terminal is closed.
+fn relay(home: &Home, listen: SocketAddr, address: Option<&str>, out: Out<'_>) -> Result<()> {
+    let node = Node::start(&home.path()?, Pace::real(), Some(listen))?;
+    let bound = node.address().expect("a node with a listener is a relay");
+    let own: Option<Address> = match address {
+        Some(address) => Some(address.parse()?),
+        None if bound.ip().is_unspecified() => here(bound.port()),
+        None => format!("http://{bound}").parse().ok(),
+    };
+    popperpad_net::sync::announce(&node.engine.store, own.as_ref(), node.engine.now())?;
+    line(
+        out,
+        &format!("Passing lines on at http://{bound}. Press Ctrl+C to stop."),
+    )?;
+    if let Some(own) = own {
+        line(
+            out,
+            &format!("Your invitations tell people to meet at {own}."),
+        )?;
+    }
+    let desk = Arc::new(LocalDesk::new(node.engine.clone(), false));
+    counter::open(&desk)?;
+    loop {
+        std::thread::park();
     }
 }
 
@@ -442,30 +468,32 @@ fn plain(refuse: Refuse) -> Error {
     Error::value(refuse.say)
 }
 
-/// A short time for one-off commands: enough to read what is here, without waiting for others.
-const ONE_LOOK: Duration = Duration::from_secs(30);
-
 impl View1 {
-    fn engine(&self) -> Result<Arc<Engine>> {
+    /// An engine that looks and writes nothing.
+    fn reader(&self) -> Result<Arc<Engine>> {
         let store = Arc::new(open_home(&self.home.path()?)?);
-        let crew = crate::crew::Crew::new(&store)?;
-        let engine = Arc::new(Engine::new(store, crate::clock::Clock::real(), crew)?);
+        let crew = Crew::new(&store)?;
+        let engine = Arc::new(Engine::reader(store, Clock::real(), crew)?);
         engine.crew.page(false);
-        let began = Instant::now();
         engine.tick()?;
-        debug_assert!(
-            began.elapsed() < ONE_LOOK,
-            "reading what is on the disk is quick"
-        );
         Ok(engine)
     }
 
-    /// Do something here, or let the program do it that is open with this folder.
+    /// Do something here, or let the program do it that is open with this folder. A look at a game is taken here in any
+    /// case, and never signs anything.
     fn ask(&self, what: &str, body: &Json) -> Result<Json> {
-        let engine = self.engine()?;
+        let looks = ["show", "check", "payouts", "try"].contains(&what);
+        if looks || (what == "get" && !is_open(&self.home.path()?)?) {
+            return counter::perform(&LocalDesk::new(self.reader()?, false), what, body);
+        }
+        let store = Arc::new(open_home(&self.home.path()?)?);
+        let crew = Crew::new(&store)?;
+        let engine = Arc::new(Engine::new(store, Clock::real(), crew)?);
         if !engine.acts() {
             return counter::ask(&engine.store, what, body);
         }
+        engine.crew.page(false);
+        engine.tick()?;
         let said = counter::perform(&LocalDesk::new(engine.clone(), false), what, body)?;
         engine.tick()?;
         Ok(said)
@@ -476,11 +504,11 @@ impl View1 {
     }
 
     fn show(&self, out: Out<'_>, make: impl FnOnce(&Arc<Engine>) -> Result<Json>) -> Result<()> {
-        show(out, &make(&self.engine()?)?, self.json)
+        show(out, &make(&self.reader()?)?, self.json)
     }
 
     fn games(&self, out: Out<'_>) -> Result<()> {
-        let list = LocalDesk::new(self.engine()?, false)
+        let list = LocalDesk::new(self.reader()?, false)
             .get("/api/games", &[])
             .map_err(plain)?;
         if self.json {

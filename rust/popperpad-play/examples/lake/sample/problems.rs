@@ -191,7 +191,7 @@ fn rules(play: &str) -> Vec<&'static str> {
         ],
         "duel" => vec![
             "The claim stands until somebody settles it.",
-            "Send a proof, or one case that breaks it. Both are checked here on your computer.",
+            "Send one case that breaks it. It is checked here on your computer.",
             "The first round with a valid answer wins. Two valid answers in one round share.",
         ],
         _ => vec![

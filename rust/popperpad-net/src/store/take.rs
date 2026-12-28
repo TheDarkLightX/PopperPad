@@ -25,8 +25,11 @@ pub struct Taken {
     pub copies: usize,
     /// The line before it has not come yet.
     pub waiting: usize,
-    /// Not a valid line, or one that its feed says can never follow. Nobody honest passes such a line on.
+    /// Not a valid line. Nobody honest passes such a line on.
     pub refused: usize,
+    /// Signed with a date before the line it follows, so it was left out. That is the fault of its key and not of
+    /// whoever brought it: the line may have waited here, or stand beside the first chain of a split feed there.
+    pub backdated: usize,
     /// Feeds that have used up their space.
     pub full: BTreeSet<Key>,
     /// Feeds that were just caught telling two stories.
@@ -230,7 +233,7 @@ impl Store {
         while let Some(new) = todo.pop_front() {
             match end.place(db, &new)? {
                 Place::Copy => taken.copies += 1,
-                Place::Backdated => taken.refused += 1,
+                Place::Backdated => taken.backdated += 1,
                 Place::Later => {
                     held(&self.waiting).add(new, self.limits.waiting);
                     taken.waiting += 1;

@@ -660,6 +660,31 @@ fn a_sweep_happens_at_exactly_its_count() {
 }
 
 #[test]
+fn a_list_that_lost_its_name_is_cleared_away_at_the_next_sweep() {
+    // One list of 1,004 cells is in use at each sweep, so the next one comes after 2 * 1,004 + 4,096 cells. Each turn
+    // makes 1,009, with the list that is repeated, so that is in the sixth turn. The name is the first of its function,
+    // and of a function that is called again and again.
+    let body = "    for i in range(100):\n        xs = [i] * 1000\n    return len(xs)\n";
+    let own = format!("def main(xs):\n{body}");
+    let called =
+        format!("def main(xs):\n    for i in range(9): f(1)\n    return f(2)\ndef f(xs):\n{body}");
+    for source in [own, called] {
+        let args = [Value::Int(0)];
+        let ran = run(
+            &compile(&source).unwrap(),
+            &args,
+            Limits::new(u64::MAX, 1 << 20),
+        )
+        .unwrap();
+        assert_eq!(
+            (ran.value, ran.memory),
+            (Value::Int(1_000), 1_004 + 6 * 1_009),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn a_part_that_was_skipped_gave_nothing_a_value() {
     for test in [
         "c and y",
@@ -900,7 +925,7 @@ def yes(xs):
     let expected = "def main(xs):
     a, xs[0] = xs[1:], 1 if xs else 2
     if not (a and (xs or 3)):
-        return [[1, 2], --1, 2 ** (-1), (2 ** 3) ** 4, 1 - (2 - 3), (1 < 2) == 3]
+        return [[1, 2], --1, 2 ** -1, (2 ** 3) ** 4, 1 - (2 - 3), (1 < 2) == 3]
     elif yes(xs):
         pass
     else:
@@ -909,12 +934,67 @@ def yes(xs):
     for i, n in enumerate(xs):
         xs.append(sum(x for x in xs[::2] if (x if 1 else 2)))
 
+
 def yes(xs):
     return max(x for x in xs)
 ";
     let program = compile(&source).unwrap();
-    assert_eq!(program.format(), expected);
+    assert_eq!(program.source(), expected);
     assert_eq!(compile(expected), Ok(program));
+}
+
+#[test]
+fn long_lines_are_broken_where_a_line_may_go_on() {
+    let source = "
+def main(numbers, limit):
+    table = [101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122]
+    if (numbers[0] + numbers[1] * numbers[2] - numbers[3] * limit + table[4] * table[5] - table[6]) // 2 > limit:
+        return [number * number + table[number % 22] for number in numbers if number % 2 == 1 and number < limit]
+    assert max(table, numbers) == table, \"a text, (however [long] and full of \\\"signs\\\\, is never broken, because it is one line\"
+";
+    let expected = "def main(numbers, limit):
+    table = [101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115,
+            116, 117, 118, 119, 120, 121, 122]
+    if (numbers[0] + numbers[1] * numbers[2] - numbers[3] * limit + table[4] * table[5]
+            - table[6]) // 2 > limit:
+        return [number * number + table[number % 22] for number in numbers
+                if number % 2 == 1 and number < limit]
+    assert max(table, numbers) == table, \"a text, (however [long] and full of \\\"signs\\\\, is never broken, because it is one line\"
+";
+    let program = compile(source).unwrap();
+    assert_eq!(program.source(), expected);
+    assert_eq!(compile(expected).unwrap().to_json(), program.to_json());
+}
+
+#[test]
+fn the_longest_text_of_a_stored_program_can_be_read_back() {
+    let deep = |level: usize| {
+        let lines = (1..level).map(|level| format!("{}if 1:\n", " ".repeat(level)));
+        format!("def main():\n{}", lines.collect::<String>())
+    };
+    let space = " ".repeat(19);
+    // Empty blocks as far to the right as possible, a list there, and a text of the longest names.
+    let arms = format!("{space}elif 1: pass\n").repeat(6_800);
+    let name = "n".repeat(40);
+    for source in [
+        format!("{}{space}if 1: pass\n{arms}", deep(19)),
+        format!("{}{space}x = [{}]\n", deep(19), "1, ".repeat(32_000)),
+        format!(
+            "{}{space}{name} = 1\n{space}x = [{}]\n",
+            deep(19),
+            format!("{name}, ").repeat(1_500)
+        ),
+    ] {
+        let program = compile(&source).unwrap();
+        let text = program.source();
+        assert!(
+            text.lines().all(|line| line.len() <= 130),
+            "every line was broken"
+        );
+        let again = compile(&text).unwrap();
+        assert_eq!(again.to_json(), program.to_json());
+        assert_eq!(Program::from_json(&program.to_json()), Ok(program));
+    }
 }
 
 #[test]

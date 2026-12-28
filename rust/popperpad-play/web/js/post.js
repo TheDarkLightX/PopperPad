@@ -14,8 +14,36 @@ const PACE = { "10 minutes": 600, "1 hour": HOUR, "6 hours": 6 * HOUR, "1 day": 
 /** The size of a patch follows from the settings. A family without a cut leaves it to the person who asks. */
 export const sizeOf = (f, family) => (Number.isInteger(f.params.size) ? f.params.size : (family?.cut?.size ?? f.size));
 
+/** What somebody comes with, in their own words. The first is the shortest way to a result that settles something. */
+const HAVE = [
+  ["duel", "I have a claim.", "Find a case that breaks it, or a proof."],
+  ["relay", "I have a record.", "Find something better. Pay is for how far it moves."],
+  ["sweep", "I have a long list.", "Check it patch by patch, with many hands. Every checked patch pays the same."],
+  ["field", "I want the best program.", "Everybody writes one, and all get the same number of steps."],
+];
+const SHARE = {
+  duel: "If several settle it in the same round, they share the reward. Being first by a minute earns nothing.",
+  relay: "Equal best answers in the same round share. Being first by a minute earns nothing.",
+  sweep: "Nobody earns more for a faster computer in one patch. They only get through more of them.",
+  field: "What the programs are tried on is drawn after all of them are sealed, the same for everybody.",
+};
+
+/** What happens to the answers and to the promise, before anybody fills in a form. */
+const deal = (play) =>
+  h(
+    "ol",
+    { class: "rulebook deal" },
+    h("li", {}, "Everybody's computer checks each answer again, so nobody has to believe the finder."),
+    h("li", {}, SHARE[play]),
+    h(
+      "li",
+      {},
+      "The reward is your signed promise of computer time. Nobody holds it for you, and everybody can see whether you keep it.",
+    ),
+  );
+
 const fresh = () => ({
-  play: "sweep",
+  play: "duel",
   family: null,
   params: {},
   title: "",
@@ -113,7 +141,8 @@ function rehearse(f, family, cut) {
 }
 
 /** A blank form is hard. These are problems worth asking, with numbers that make sense. */
-function readyMade(made, families, f) {
+function readyMade(all, families, f) {
+  const made = all.filter((item) => item.play === f.play);
   if (!made.length || f.title || f.about) return null;
   const take = (item) => () => {
     const { params, ...rest } = item,
@@ -133,12 +162,38 @@ function readyMade(made, families, f) {
         h(
           "li",
           { key: item.title },
-          h("span", {}, h("strong", {}, item.title), h("span", { class: "muted" }, ` ${PLAY[item.play].name}`)),
+          h("strong", {}, item.title),
           button("Start from this", take(item), { kind: "link", name: `Start from this: ${item.title}` }),
         ),
       ),
     ),
     h("p", { class: "muted" }, "Or ask your own question:"),
+  );
+}
+
+/** Sealed answers need somebody besides the host who sees them arrive. */
+function sealed(play) {
+  const friends = play === "sweep" ? null : get("/api/people").value?.people?.filter((p) => p.friend).length;
+  if (friends === 0)
+    return h(
+      "div",
+      { class: "note" },
+      h(
+        "p",
+        {},
+        "Answers to this kind are sealed, so somebody besides you has to see them arrive in time. That takes a friend: you vouch for each other, and their computer notes what comes in. A long list needs nobody.",
+      ),
+      h("div", { class: "row" }, link("Invite a friend first", "swaps/invite", { kind: "btn plain" })),
+    );
+  return (
+    friends > 0 &&
+    h(
+      "p",
+      { class: "muted" },
+      friends > 2
+        ? "Answers to this kind are sealed. Friends who were here last keep time, always an odd number of them, so that nobody has to take your word for what arrived."
+        : "Answers to this kind are sealed. A friend who was here last keeps time, so that nobody has to take your word for what arrived. With three friends it goes on when one computer is off.",
+    )
   );
 }
 
@@ -157,7 +212,6 @@ function body(families, made) {
   const n = (name, label, options = {}) =>
     field(label, number(f, name, { min: 1, ...options }), { id: "f-" + name, hint: options.hint });
   const words = language("post");
-  const friends = f.play === "sweep" ? null : get("/api/people").value?.people?.filter((p) => p.friend).length;
   const send = () => {
     let draft;
     try {
@@ -191,6 +245,31 @@ function body(families, made) {
           send();
         },
       },
+      h(
+        "fieldset",
+        { class: "plays" },
+        h("legend", { class: "as-h2" }, "What do you have?"),
+        HAVE.map(([play, have, line]) =>
+          h(
+            "label",
+            { class: "pick" },
+            h("input", {
+              type: "radio",
+              name: "play",
+              value: play,
+              checked: f.play === play,
+              onchange: () => {
+                f.play = play;
+                f.family = null;
+                repaint();
+              },
+            }),
+            h("span", {}, h("strong", {}, have), ` ${line} `, h("span", { class: "muted" }, PLAY[play].name)),
+          ),
+        ),
+      ),
+      deal(f.play),
+      sealed(f.play),
       readyMade(made, families, f),
       h("h2", {}, "What do you want to know?"),
       field(
@@ -205,7 +284,13 @@ function body(families, made) {
             repaint();
           },
         }),
-        { id: "f-title", hint: "Say it the way you'd say it to a neighbour." },
+        {
+          id: "f-title",
+          hint:
+            f.play === "duel"
+              ? 'The claim itself, like "No ruler with 9 marks is shorter than 45".'
+              : "Say it the way you'd say it to a neighbour.",
+        },
       ),
       field(
         "Why it matters",
@@ -237,48 +322,6 @@ function body(families, made) {
           hint: family?.cause ? `Leave it empty for "${family.cause}".` : "Two or three words, like: safer devices.",
         },
       ),
-      h(
-        "fieldset",
-        { class: "plays" },
-        h("legend", { class: "as-h2" }, "How should people work on it?"),
-        Object.entries(PLAY).map(([play, { name, line }]) =>
-          h(
-            "label",
-            { class: "pick" },
-            h("input", {
-              type: "radio",
-              name: "play",
-              value: play,
-              checked: f.play === play,
-              onchange: () => {
-                f.play = play;
-                f.family = null;
-                repaint();
-              },
-            }),
-            h("span", {}, h("strong", {}, name + ". "), line),
-          ),
-        ),
-      ),
-      friends === 0 &&
-        h(
-          "div",
-          { class: "note" },
-          h(
-            "p",
-            {},
-            "Answers to this kind are sealed, so somebody besides you has to see them arrive in time. That takes a friend: you vouch for each other, and their computer notes what comes in.",
-          ),
-          h("div", { class: "row" }, link("Invite a friend first", "swaps/invite", { kind: "btn plain" })),
-        ),
-      friends > 0 &&
-        h(
-          "p",
-          { class: "muted" },
-          friends > 2
-            ? "Answers to this kind are sealed. Friends who were here last keep time, always an odd number of them, so that nobody has to take your word for what arrived."
-            : "Answers to this kind are sealed. A friend who was here last keeps time, so that nobody has to take your word for what arrived. With three friends it goes on when one computer is off.",
-        ),
       field(
         "What kind of thing is it?",
         h(

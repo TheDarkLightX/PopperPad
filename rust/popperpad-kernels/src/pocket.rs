@@ -42,12 +42,46 @@ const MOST_CASES: u64 = 64;
 const MOST_MARK: i64 = 1 << 40;
 /// Text of the starting program shown in the editor.
 const MOST_STARTER: usize = 4_000;
+/// Characters of a program that are shown: about 400 lines, more than most people write.
+const MOST_SHOWN: usize = 16_000;
+/// Characters of another answer that are shown: a screen of text.
+const MOST_ANSWER: usize = 4_000;
 
 pub struct Pocket;
 
 /// The source of a level-field answer, turned into the form that is sent.
 pub fn program(source: &str) -> Result<Json> {
     Ok(compile(source)?.to_json())
+}
+
+/// The programs in the settings of a problem of this family, as text for people: what each is for (`make`, `check`,
+/// `find`, `starter`) and its source. Settings of other families have none.
+pub fn listing(params: &Json) -> Vec<(&'static str, String)> {
+    let trees = ["make", "check", "find"].into_iter().filter_map(|name| {
+        let program = Program::from_json(params.get(name)?).ok()?;
+        Some((name, program.source()))
+    });
+    let mut out: Vec<_> = trees.collect();
+    // The starting program is kept as it was written, because it is there to be changed.
+    let starter = params.get("starter").and_then(Json::as_str);
+    if let Some(starter) = starter.filter(|_| !out.is_empty()) {
+        out.push(("starter", starter.to_owned()));
+    }
+    out
+}
+
+/// The first lines of a program, and how many are missing.
+fn shown(source: &str) -> String {
+    let Some((end, _)) = source.char_indices().nth(MOST_SHOWN) else {
+        return source.to_owned();
+    };
+    let end = source[..end].rfind('\n').map_or(0, |at| at + 1);
+    let left = source[end..].lines().count();
+    format!(
+        "{}# ... {} more lines\n",
+        &source[..end],
+        crate::grouped(left as u64)
+    )
 }
 
 enum Settings {
@@ -311,13 +345,21 @@ impl Family for Pocket {
 
     fn picture(&self, params: &Json, _shard: Option<u64>, answer: &Json) -> Result<Json> {
         let text = match settings(params)? {
-            Settings::Field(_) => Program::from_json(answer)?.format(),
+            Settings::Field(_) => shown(&Program::from_json(answer)?.source()),
             Settings::Plain(_) => {
-                popperpad_core::json::dumps(answer, popperpad_core::json::Layout::Canonical)?
+                let text =
+                    popperpad_core::json::dumps(answer, popperpad_core::json::Layout::Canonical)?;
+                match text.char_indices().nth(MOST_ANSWER) {
+                    None => text,
+                    Some((end, _)) => format!(
+                        "{} ... {} more characters",
+                        &text[..end],
+                        crate::grouped(text[end..].chars().count() as u64)
+                    ),
+                }
             }
         };
-        // A screen of text.
-        Ok(object! {"kind" => "text", "text" => text.chars().take(4_000).collect::<String>()})
+        Ok(object! {"kind" => "text", "text" => text})
     }
 
     fn example(&self) -> Json {
@@ -545,6 +587,68 @@ mod tests {
             params.insert((*key).into(), Json::from(*value));
         }
         Pocket.admit(&Json::Object(params)).is_ok()
+    }
+
+    #[test]
+    fn everybody_can_read_the_programs_of_a_problem() {
+        let field = field_params();
+        let programs = listing(&field);
+        let names: Vec<_> = programs.iter().map(|row| row.0).collect();
+        assert_eq!(names, ["make", "check", "starter"]);
+        for (name, source) in &programs[..2] {
+            assert_eq!(program(source).unwrap(), field.get(name).cloned().unwrap());
+        }
+        assert_eq!(programs[1].1, CHECK);
+        assert_eq!(programs[2].1, ONE_EACH);
+        let check = plain(4);
+        let programs = listing(&check);
+        assert_eq!(
+            programs,
+            [("check", ROOT.to_owned()), ("find", SQUARES.to_owned())]
+        );
+        // Without a search, and in other families.
+        assert_eq!(listing(&Pocket.example()).len(), 1);
+        for family in crate::all()
+            .iter()
+            .filter(|family| family.name() != "pocket")
+        {
+            assert_eq!(listing(&family.example()), [], "{}", family.name());
+        }
+        assert_eq!(listing(&Json::Null), []);
+    }
+
+    #[test]
+    fn an_answer_is_shown_as_its_author_wrote_it_and_says_what_is_missing() {
+        let text = |params: &Json, answer: &Json| {
+            let picture = Pocket.picture(params, None, answer).unwrap();
+            assert_eq!(picture.get("kind").and_then(Json::as_str), Some("text"));
+            picture
+                .get("text")
+                .and_then(Json::as_str)
+                .unwrap()
+                .to_owned()
+        };
+        let field = field_params();
+        assert_eq!(text(&field, &program(FIRST_FIT).unwrap()), FIRST_FIT);
+        let long = format!("def main(parcels):\n{}", "    x = 1234567\n".repeat(3_000));
+        let shown = text(&field, &program(&long).unwrap());
+        let (first, last) = shown.trim_end().rsplit_once('\n').unwrap();
+        assert!(long.starts_with(first));
+        let left = 3_001 - first.lines().count();
+        assert_eq!(
+            last,
+            format!("# ... {} more lines", crate::grouped(left as u64))
+        );
+        // What is shown is still a program.
+        assert!(program(&shown).is_ok());
+
+        let check = plain(4);
+        assert_eq!(text(&check, &Json::from(2_u64)), "2");
+        let long = text(&check, &Json::from(vec![7_u64; 5_000]));
+        assert!(
+            long.starts_with("[7,7,") && long.ends_with(",7 ... 6,001 more characters"),
+            "{long}"
+        );
     }
 
     #[test]

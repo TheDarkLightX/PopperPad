@@ -147,7 +147,9 @@ function scrub(value, name = "", depth = 0) {
   if (depth > 24) return null;
   if (Array.isArray(value)) return value.map((item) => scrub(item, name, depth + 1));
   if (value !== null && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrub(v, k, depth + 1)]));
+    // A picture of kind "text" is a whole program. Cut off, it would be another one.
+    const named = (k) => (value.kind === "text" && k === "text" ? "source" : k);
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrub(v, named(k), depth + 1)]));
   }
   return value;
 }
