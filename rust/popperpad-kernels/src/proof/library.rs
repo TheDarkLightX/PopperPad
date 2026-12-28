@@ -3,6 +3,8 @@
 //! The file next to this one has the statements of set.mm, the main collection of the Metamath project, up to where the
 //! private sections of its authors begin, without remarks and proofs. `examples/set_mm.rs` makes it: that program checks
 //! every proof of set.mm with the checker of this folder, writes the statements down again, reads them back and compares.
+//!
+//! set.mm is in the public domain (CC0 1.0). It is the work of Norman Megill and many others.
 
 use super::checker::{Apart, Checker, Scope, Step};
 use super::reader::{Event, Reader, Style, Theorem};
