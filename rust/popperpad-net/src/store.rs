@@ -33,7 +33,7 @@ use popperpad_commons::Entry;
 use popperpad_core::{Error, Json, Result};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use schema::{connect, prepare, say, Db, OVERHEAD, PER_NAME};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -206,6 +206,8 @@ pub struct Store {
     readers: Mutex<Vec<Connection>>,
     watch: Mutex<read::Watch>,
     waiting: Mutex<take::Waiting>,
+    /// Lines that a page of a followed game names and that are not here, by their author where that is known.
+    sought: Mutex<BTreeMap<Option<Key>, BTreeSet<Ref>>>,
 }
 
 /// This computer's identity and store, made without a question on the first start.
@@ -258,6 +260,7 @@ impl Store {
             readers: Mutex::new(Vec::new()),
             watch: Mutex::new(read::Watch::new(connect(&path, false)?)),
             waiting: Mutex::default(),
+            sought: Mutex::default(),
             path,
             me,
             limits,
@@ -280,6 +283,23 @@ impl Store {
     #[must_use]
     pub fn limits(&self) -> &Limits {
         &self.limits
+    }
+
+    /// Lines that are needed to read something the owner follows. They find room even if their author has filled the
+    /// space for contradictions, so nobody can make a game unreadable that way. Replaces what was sought before.
+    pub fn seek(&self, lines: impl IntoIterator<Item = (Option<Key>, Ref)>) {
+        let mut sought: BTreeMap<Option<Key>, BTreeSet<Ref>> = BTreeMap::new();
+        for (who, line) in lines {
+            sought.entry(who).or_default().insert(line);
+        }
+        *held(&self.sought) = sought;
+    }
+
+    /// The lines that are sought and may be by this person.
+    pub(crate) fn sought_of(&self, who: &Key) -> BTreeSet<Ref> {
+        let sought = held(&self.sought);
+        let mine = [sought.get(&Some(*who)), sought.get(&None)];
+        mine.into_iter().flatten().flatten().copied().collect()
     }
 
     /// Everything `work` does, or nothing. It is on the disk when this returns.
@@ -515,7 +535,8 @@ fn fits(data: &[u8]) -> bool {
     (1..=MAX_BLOB).contains(&data.len())
 }
 
-/// The blobs a line promises: a name under `answer`, `page`, `blob` or `file`, or a list of them under `blobs`.
+/// The blobs a line promises: a name under `answer`, `page`, `blob`, `copies` or `file`, or a list of them under
+/// `blobs`.
 #[must_use]
 pub fn names(body: &Json) -> BTreeSet<Ref> {
     let mut found = BTreeSet::new();
@@ -525,7 +546,7 @@ pub fn names(body: &Json) -> BTreeSet<Ref> {
             Json::Object(map) => {
                 for (name, value) in map {
                     match (name.as_str(), value) {
-                        ("answer" | "page" | "blob" | "file", Json::Str(_)) => {
+                        ("answer" | "page" | "blob" | "copies" | "file", Json::Str(_)) => {
                             found.extend(reference(value));
                         }
                         ("blobs", Json::Array(items)) => {

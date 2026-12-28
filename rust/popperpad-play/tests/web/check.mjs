@@ -48,7 +48,7 @@ const HEADINGS = {
   off: /^Ready when you are\.$/,
   working: /^Your computer is helping\.$/,
   waiting: /^On, but nothing to do yet\.$/,
-  paused: /^Paused until \d\d:\d\d\.$/,
+  paused: /^Paused until (tomorrow )?\d\d:\d\d\.$/, // it may be late in the evening
   resting: /^Resting: 58 °C\. Your limit is 53 °C\.$/,
   battery: /^Resting\. You're on battery\.$/,
   unable: /^This computer can't run jobs\. You still can\.$/,
@@ -779,6 +779,24 @@ job("a record that was brought back, or that two computers write, waits for its 
     await until(() => page.getByRole("heading", { name: title }).count(), 0);
     await close(page);
   }
+});
+
+job("the page tells newcomers about their place, and everybody what it left out", async (at) => {
+  const page = await open(at, "working", { hash: "problems/vans" });
+  await page.getByText("There were too many newcomers in round 3").waitFor();
+  await page.getByText("You're new here. If more than 256").waitFor();
+  await sound(page, "a newcomer in a sealed game");
+  await visit(page, "problems/even");
+  assert.equal(await page.getByText("newcomer").count(), 0);
+  await visit(page, "problems");
+  await page.getByText("12 more problems by people you don't know are not shown.").waitFor();
+  await visit(page, "swaps");
+  await page.getByText("1 more request from people you don't know is not shown.").waitFor();
+  await close(page);
+  const late = await open(at, "clock", { hash: "home" });
+  await late.getByRole("heading", { name: "Please check the clock" }).waitFor();
+  await sound(late, "a wrong clock");
+  await close(late);
 });
 
 job("requests: keep a file, and hear why an answer is wrong", async (at) => {

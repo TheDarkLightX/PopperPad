@@ -2,12 +2,15 @@
 
 use super::games::with_cause;
 use super::{field, number_of, own, text_of, Answer, LocalDesk, Refuse};
+use crate::engine::Known;
 use popperpad_commons::name::Key;
 use popperpad_commons::rounds::window;
 use popperpad_commons::terms::Play;
 use popperpad_commons::{object, Json};
 use popperpad_kernels::templates::{self, Pay};
 use popperpad_kernels::Use;
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// The parts of a round that are not work: an hour is enough for computers that are on, and shorter rounds use as
 /// much as their work takes.
@@ -16,6 +19,8 @@ const LONGEST_PAUSE: u64 = 3_600;
 const WITNESSES: usize = 3;
 /// Newcomers share this many seats, so a crowd of new keys gets no more than four people do.
 const LOBBY: u64 = 4;
+/// Hosts whose frontiers count toward a seat. Every reader of the game keeps their settled pages, so not too many.
+const MOST_HONORED: usize = 8;
 
 /// Checked patches that earn a seat: all that one place in the lobby can be dealt in a round. So one round's work earns
 /// at most as many seats as the lobby has, however many keys share it. At least two, or a seat would cost no more than
@@ -101,6 +106,7 @@ impl LocalDesk {
             .unwrap_or_default()
             .trim();
         let (work, rounds) = (number_of(draft, "work")?, number_of(draft, "rounds")?);
+        let proven = self.proven();
         let pause = work.min(LONGEST_PAUSE);
         let sweep = play == Play::Sweep;
         let witnesses = self.witnesses()?;
@@ -133,7 +139,7 @@ impl LocalDesk {
                 "unit" => unit, "pot" => number_of(draft, "pot")?, "start" => number_of(draft, "start")?,
                 "target" => number_of(draft, "target")?,
             };
-            (1, 1, 1, reward)
+            (1, 1, proven.1, reward)
         };
         let body = object! {
             "title" => title, "about" => with_cause(&about, cause), "play" => play.name(),
@@ -146,7 +152,7 @@ impl LocalDesk {
             "witnesses" => witnesses,
             "seats" => object! {
                 "lobby" => LOBBY, "bar" => bar,
-                "honors" => Vec::<Key>::new(),
+                "honors" => if sweep { Vec::new() } else { proven.0 },
             },
         };
         // The same reading that every other computer will do, before anything is signed.
@@ -163,6 +169,33 @@ impl LocalDesk {
         }
         let entry = self.engine.host(body)?;
         Ok(object! {"ref" => entry.id})
+    }
+
+    /// Whose frontiers count toward a seat in a sealed game, and how much checked work there earns one. In the game itself
+    /// only a prize does. So without this, nearly everybody would share the places for newcomers until the end.
+    ///
+    /// These are the frontiers of the owner and of people they know. A stranger could settle anything for made-up keys.
+    fn proven(&self) -> (Vec<Key>, u64) {
+        let games = self.engine.games();
+        let counts = |known: &&Arc<Known>| {
+            let (terms, view) = (&known.terms, known.view.as_ref());
+            let ours = terms.host == self.engine.me() || self.knows(&terms.host);
+            let settled =
+                view.is_some_and(|view| !view.game.halted && !view.game.history.earned.is_empty());
+            terms.dealt() && ours && settled
+        };
+        let mut rows: Vec<_> = games.iter().filter(counts).collect();
+        rows.sort_by_key(|known| std::cmp::Reverse(known.announced));
+        let mut hosts = BTreeSet::new();
+        // Each frontier counts in units of its own. The highest of their bars is as hard to reach as in any of them.
+        let mut bar = 1;
+        for known in rows {
+            if hosts.len() < MOST_HONORED || hosts.contains(&known.terms.host) {
+                hosts.insert(known.terms.host);
+                bar = bar.max(known.terms.bar);
+            }
+        }
+        (hosts.into_iter().collect(), bar)
     }
 
     /// People who know me both ways and were here last, at most three and an odd number.

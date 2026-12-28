@@ -95,10 +95,11 @@ impl LocalDesk {
         if relay.is_none() {
             let store = &self.engine.store;
             let start = |port| {
-                Relay::start(
+                Relay::start_at(
                     store.clone(),
                     SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
                     Limits::default(),
+                    self.engine.clock.teller(),
                 )
             };
             *relay = Some(start(PORT).or_else(|_| start(0))?);

@@ -36,6 +36,9 @@ pub struct History {
     pub earned: BTreeMap<Key, u64>,
     /// People whose work for other hosts gave them a seat here.
     pub vouched: BTreeSet<Key>,
+    /// People who last brought fewer than half of what they were dealt. Their seat rests until they do better, so
+    /// nobody can keep work from others by asking for it.
+    pub resting: BTreeSet<Key>,
     /// Shards with a checked result, from `low` up.
     pub done: BTreeSet<u64>,
     /// Every shard below this is done.
@@ -105,6 +108,17 @@ impl History {
                 let First::Deal(deal) = first else {
                     return;
                 };
+                let mut held: BTreeMap<Key, usize> = BTreeMap::new();
+                for (who, _, _, units) in &page.results {
+                    *held.entry(*who).or_insert(0) += usize::from(*units > 0);
+                }
+                for (who, shards) in &deal.dealt {
+                    if 2 * held.get(who).copied().unwrap_or(0) < shards.len() {
+                        self.resting.insert(*who);
+                    } else {
+                        self.resting.remove(who);
+                    }
+                }
                 for shard in deal.dealt.iter().flat_map(|(_, shards)| shards) {
                     self.out.remove(shard);
                     if !self.done.contains(shard) {
@@ -138,6 +152,9 @@ pub type Elsewhere = BTreeMap<Key, u64>;
 pub type Invited = BTreeMap<Key, Key>;
 
 /// Who has a seat of their own in a round, and who came with whom.
+///
+/// The host and the witnesses have one from the start. They are few and named, and whoever they know can sit with them,
+/// so nobody who knows one of them can be crowded out by keys that somebody made up.
 #[derive(Debug, Clone, Default)]
 pub struct Seating {
     pub own: BTreeSet<Key>,
@@ -150,9 +167,10 @@ impl Seating {
         let of = |table: &BTreeMap<Key, u64>, who: &Key| table.get(who).copied().unwrap_or(0);
         let units = |who: &Key| of(&history.earned, who).saturating_add(of(elsewhere, who));
         let known = history.earned.keys().chain(elsewhere.keys());
-        let own = known.filter(|who| units(who) >= terms.bar);
+        let own = known.filter(|who| units(who) >= terms.bar).copied();
+        let own = own.chain(terms.stampers());
         Self {
-            own: own.copied().collect(),
+            own: own.filter(|who| !history.resting.contains(who)).collect(),
             invited,
         }
     }
@@ -169,28 +187,38 @@ impl Seating {
     }
 }
 
-fn lots(terms: &Terms, n: u64) -> Bytes {
-    let round = object! {"game" => terms.id, "round" => n};
-    hash("popperpad/commons/lot/1", &round).0
+/// Lots are drawn from the lines of the witnesses that a page rests on. Sealed games wait until most of them have
+/// written something after the close. So nobody who makes up keys before that can know which of them would win.
+fn lots(terms: &Terms, n: u64, upto: &Upto) -> Bytes {
+    let lines: Vec<Ref> = upto.values().map(|(_, line)| *line).collect();
+    let round = object! {"game" => terms.id, "round" => n, "after" => lines};
+    hash("popperpad/commons/lot/2", &round).0
 }
 
-/// Who gets into a round of all who asked in time.
+/// Who gets into a round of all who asked in time. `upto` is what the page rests on.
 #[must_use]
 pub fn admitted(
     terms: &Terms,
     n: u64,
     history: &History,
     seats: &BTreeMap<Key, String>,
+    upto: &Upto,
 ) -> BTreeSet<Key> {
     let last = |who: Option<Key>, seat: &str| history.last(n, who, seat);
-    let_in(seats, &lots(terms, n), last)
+    let_in(seats, &lots(terms, n, upto), last)
 }
 
 /// The people with a seat, in the order in which they get into a round.
 #[must_use]
-pub fn queue(terms: &Terms, n: u64, history: &History, seats: &BTreeMap<Key, String>) -> Vec<Key> {
+pub fn queue(
+    terms: &Terms,
+    n: u64,
+    history: &History,
+    seats: &BTreeMap<Key, String>,
+    upto: &Upto,
+) -> Vec<Key> {
     let last = |who: Option<Key>, seat: &str| history.last(n, who, seat);
-    crate::seats::queue(seats, &lots(terms, n), last)
+    crate::seats::queue(seats, &lots(terms, n, upto), last)
 }
 
 // --- dealt games ---------------------------------------------------------------------------------------------------

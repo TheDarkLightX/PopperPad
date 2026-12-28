@@ -74,6 +74,12 @@ function whole(told) {
           mine.map((order) => h("li", { key: order.ref }, asked(order))),
         ),
       ),
+    it.hidden > 0 &&
+      h(
+        "p",
+        { class: "muted" },
+        `${many(it.hidden, "more request", "more requests")} from people you don't know ${it.hidden === 1 ? "is" : "are"} not shown.`,
+      ),
     h(
       "div",
       { class: "spread flush" },

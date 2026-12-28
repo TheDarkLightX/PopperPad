@@ -164,7 +164,9 @@ impl Scene {
         object! {
             "now" => now, "me" => self.me(), "helper" => helper, "job" => job, "next" => self.next(),
             "since" => self.since(now), "effort" => object! {"seconds" => seconds, "wh" => energy},
-            "practice" => self.state == "pond", "unsure" => unsure, "unsure_waits" => waits, "net" => object! {
+            "practice" => self.state == "pond", "unsure" => unsure, "unsure_waits" => waits,
+            "clock_say" => (self.state == "clock").then_some("The clock of this computer and those of others are 60 minutes \
+                apart. Please check the time and the time zone."), "net" => object! {
                 "people" => if alone { 0 } else { 214 }, "online" => online, "last_sync" => now - quiet,
                 "faces" => faces,
             },

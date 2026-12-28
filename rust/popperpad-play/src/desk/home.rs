@@ -38,6 +38,7 @@ impl LocalDesk {
             "unsure" => engine.store.unsure()?.map(|unsure| unsure.text()),
             // It ends by itself, unless another copy of these files writes too. Then only the owner can say which one goes on.
             "unsure_waits" => matches!(engine.store.unsure()?, Some(Unsure::Restored | Unsure::Copied)),
+            "clock_say" => engine.clock_trouble(),
         })
     }
 

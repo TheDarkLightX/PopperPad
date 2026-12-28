@@ -61,6 +61,8 @@ pub struct Report {
     pub blobs: usize,
     /// New lines and files there.
     pub given: usize,
+    /// Seconds between this computer's clock and the nearest one among the peers that answered.
+    pub apart: Option<u64>,
     /// People who were just caught telling two stories.
     pub forks: BTreeSet<Key>,
     /// Peers whose answers broke the rules, and how.
@@ -163,6 +165,7 @@ impl Sync {
             report.added += one.report.added;
             report.blobs += one.report.blobs;
             report.given += one.report.given;
+            report.apart = [report.apart, one.report.apart].into_iter().flatten().min();
             report.forks.extend(one.report.forks);
             match one.trouble {
                 Some(Trouble::Lie(why)) => report.lies.push((one.peer.address, why)),
@@ -323,8 +326,8 @@ struct Memory {
     /// The random numbers of both sides. With them one fingerprint shows that nothing has changed.
     sides: Option<[Session; 2]>,
     /// Some differences stay, for example when a relay has no room for a stranger. Working on them again is of no use
-    /// as long as both sides are where they were.
-    idle: BTreeMap<Key, (Option<Ref>, Option<Ref>)>,
+    /// as long as both sides are where they were and nothing else of theirs is needed.
+    idle: BTreeMap<Key, Standstill>,
     /// Files that were sent already.
     given: BTreeSet<Ref>,
 }
@@ -336,10 +339,15 @@ const MOST_IDLE: usize = 100_000;
 /// Differences worked on in one meeting, 80 MB. The next one goes on with the rest.
 const MOST_DIFFERENT: usize = 400_000;
 
-fn marks(pair: &Difference) -> (Option<Ref>, Option<Ref>) {
-    (
+/// Where both sides are with one feed, and what was needed of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Standstill(Option<Ref>, Option<Ref>, BTreeSet<Ref>);
+
+fn marks(store: &Store, pair: &Difference) -> Standstill {
+    Standstill(
         pair.ours.map(|row| row.mark),
         pair.theirs.map(|row| row.mark),
+        store.sought_of(&feed_of(pair)),
     )
 }
 
@@ -452,6 +460,7 @@ impl Meeting<'_> {
         // Only the first question asks what they lack of ours.
         let first = self.ask(&session, &[Range::ALL], &[me], shown)?;
         self.report.answered = 1;
+        self.report.apart = Some(first.time.abs_diff(self.now));
         let sides = [session, first.session];
         self.remember(|memory| memory.sides = Some(sides));
         if first.same {
@@ -520,7 +529,10 @@ impl Meeting<'_> {
     fn worth_it(&self, mut differ: Vec<Difference>) -> Result<Vec<Difference>, Trouble> {
         let known: BTreeSet<Key> = self.store().known(None)?.into_iter().collect();
         self.remember(|memory| {
-            differ.retain(|pair| memory.idle.get(&feed_of(pair)) != Some(&marks(pair)));
+            differ.retain(|pair| {
+                let before = memory.idle.get(&feed_of(pair));
+                before.is_none_or(|before| *before != marks(&self.shared.store, pair))
+            });
         });
         let me = self.store().me().id;
         differ.sort_by_key(|pair| {
@@ -542,7 +554,7 @@ impl Meeting<'_> {
                 let feed = feed_of(pair);
                 let same = after.get(&feed).copied() == pair.ours.map(|row| row.mark);
                 if same && refused.contains(&feed) && !self.skipped.contains(&feed) {
-                    memory.idle.insert(feed, marks(pair));
+                    memory.idle.insert(feed, marks(&self.shared.store, pair));
                 }
             }
         });
@@ -831,18 +843,22 @@ struct Heads {
     /// They have exactly what the fingerprint says that we have.
     same: bool,
     session: Session,
+    /// What their clock says.
+    time: u64,
     wants: Vec<Ref>,
 }
 
 fn read_heads(body: &[u8]) -> Result<Heads> {
     let value = read(body)?;
-    let fields = Fields::of(&value, &["answers", "same", "session", "wants"], "answer")?;
+    let names = ["answers", "same", "session", "time", "wants"];
+    let fields = Fields::of(&value, &names, "answer")?;
     let answers = fields.list("answers")?.iter().map(Answer::read);
     let wants = fields.list("wants")?.iter().map(reference);
     Ok(Heads {
         answers: answers.collect::<Result<_>>()?,
         same: fields.flag("same")?,
         session: read_session(fields.at("session"))?,
+        time: fields.uint("time")?,
         wants: wants.collect::<Result<_>>()?,
     })
 }

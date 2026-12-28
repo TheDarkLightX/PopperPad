@@ -279,6 +279,17 @@ impl Store {
         self.read(|db| lines(db, "kind = ? ORDER BY id DESC", [kind]))
     }
 
+    /// Lines of one kind about one game.
+    pub fn of_kind_in(&self, kind: &str, game: &Ref) -> Result<Vec<Arc<Entry>>> {
+        self.read(|db| {
+            lines(
+                db,
+                "game = ? AND kind = ? ORDER BY id",
+                params![game.0, kind],
+            )
+        })
+    }
+
     /// The order itself and every line that names it.
     pub fn of_order(&self, order: &Ref) -> Result<Vec<Arc<Entry>>> {
         self.read(|db| lines(db, "job = ? ORDER BY id", [order.0]))

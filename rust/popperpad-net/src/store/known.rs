@@ -36,7 +36,7 @@ impl Peer {
 fn lane_for(why: &str) -> Result<Lane> {
     match why {
         "contact" | "host" => Ok(Lane::Friend),
-        "player" => Ok(Lane::Player),
+        "player" | "guest" => Ok(Lane::Player),
         _ => bad("unknown reason to know somebody"),
     }
 }
@@ -54,6 +54,7 @@ impl Store {
     /// - `host`: the host or a witness of a game we take part in.
     /// - `player`: somebody whom a host or witness has seen in a game. Asking to join costs nothing, so a crowd that
     ///   only asked should stay out.
+    /// - `guest`: somebody in a game that the owner only looked at. For as long as it is followed.
     pub fn know(&self, keys: &[Key], why: &str, now: u64) -> Result<()> {
         lane_for(why)?;
         self.write(|db| {

@@ -18,14 +18,21 @@ fn ask_once_per_round_and_only_while_it_is_open() {
     let (ana, mut asked) = (world.id("ana"), Vec::new());
     for now in 1_970..2_560 {
         world.now = now;
-        if let Some(due) = plan::ask(&world.facts(&game), ana, 2, now) {
+        if let Some(due) = plan::ask(&world.facts(&game), &world.read(&game), ana, 2, now) {
             asked.push((now, due.body.get("round").and_then(Json::as_u64).unwrap()));
             world.publish("ana", due);
         }
     }
     let every_round: Vec<_> = (0..5).map(|n| (1_980 + 100 * n, n)).collect();
     assert_eq!(asked, every_round);
-    assert!(plan::ask(&world.facts(&game), world.people["host"].id, 0, 1_985).is_none());
+    assert!(plan::ask(
+        &world.facts(&game),
+        &world.read(&game),
+        world.people["host"].id,
+        0,
+        1_985
+    )
+    .is_none());
 }
 
 #[test]

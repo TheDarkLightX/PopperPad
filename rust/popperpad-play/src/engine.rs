@@ -13,12 +13,13 @@ use popperpad_commons::bind;
 use popperpad_commons::entry::Draft;
 use popperpad_commons::moves::{self, Desk as HostDesk, Move};
 use popperpad_commons::name::{Key, Ref};
-use popperpad_commons::pages::{First, Settle};
+use popperpad_commons::page;
+use popperpad_commons::pages::{lines_named, First, Settle};
 use popperpad_commons::replay::{replay, Game, Need, Settlements};
-use popperpad_commons::rounds::{gather, window, Facts, Invited, Seal, Step, World};
+use popperpad_commons::rounds::{gather, window, Facts, Seal, Step, World};
 use popperpad_commons::seed::Bytes;
 use popperpad_commons::terms::{self, Reward, Terms};
-use popperpad_commons::value::{bad, encode};
+use popperpad_commons::value::{bad, encode, reference};
 use popperpad_commons::{object, plan, Entry, Error, Json, Result};
 use popperpad_core::json::{dumps, loads, Layout};
 use popperpad_kernels::write_answer;
@@ -41,6 +42,18 @@ const MOST_STEPS: usize = 32;
 const RECENT: u64 = 180;
 /// Seconds between two turns after which this computer counts as having slept. Turns are a second apart.
 const ASLEEP: u64 = 120;
+/// Seconds between two looks at what can be forgotten.
+const SWEEP: u64 = 3_600;
+/// Why the people of a game that the owner only looked at are known.
+const GUEST: &str = "guest";
+/// The kind of a line in which a host passes on lines of others, and where it notes which ones.
+const COPIES: &str = "copies";
+/// Lines that are sought for one game: as many as its two longest pages name. For few of them the page does not say who
+/// wrote them, and those are looked for with everybody.
+const MOST_SOUGHT: usize = 4_096;
+const MOST_UNSIGNED: usize = 64;
+/// Bytes of copies in one line.
+const MOST_COPIED: usize = popperpad_commons::page::MAX_PAGE;
 /// Seconds for which a game stays followed after its owner last looked at it. Dealt work is due within days.
 const LOOKED: u64 = 7 * 86_400;
 
@@ -111,6 +124,10 @@ struct Work {
     left: Duration,
     /// Games in which some answers still wait for their check.
     unread: BTreeSet<Ref>,
+    /// What the pages of each game name and is not here.
+    sought: BTreeMap<Ref, Vec<(Option<Key>, Ref)>>,
+    /// When the memory was last cleared of people whom the disk has forgotten.
+    swept: u64,
 }
 
 pub struct Engine {
@@ -134,6 +151,11 @@ pub struct Engine {
     turned: AtomicU64,
     woken: AtomicU64,
     met: AtomicBool,
+    /// Whether the clock of another computer said the same since then, or all of them something else.
+    agreed: AtomicBool,
+    apart: AtomicU64,
+    /// Goes up with every game that was read again.
+    changes: AtomicU64,
     /// Held as long as this engine may write. Two engines on one folder would contradict each other.
     claim: Option<File>,
     last_trouble: Mutex<Option<String>>,
@@ -203,6 +225,9 @@ impl Engine {
             turned: AtomicU64::new(0),
             woken: AtomicU64::new(0),
             met: AtomicBool::new(false),
+            agreed: AtomicBool::new(false),
+            apart: AtomicU64::new(0),
+            changes: AtomicU64::new(0),
             claim,
             last_trouble: Mutex::default(),
         })
@@ -248,6 +273,12 @@ impl Engine {
     fn put(&self, known: Known) {
         let mut games = self.games.write().unwrap_or_else(PoisonError::into_inner);
         games.insert(known.terms.id, Arc::new(known));
+        self.changes.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// A number that goes up whenever some game was read again.
+    pub(crate) fn changes(&self) -> u64 {
+        self.changes.load(Ordering::SeqCst)
     }
 
     #[must_use]
@@ -306,6 +337,12 @@ impl Engine {
     pub fn is_contact(&self, who: &Key) -> bool {
         let contacts = self.contacts.read().unwrap_or_else(PoisonError::into_inner);
         contacts.contains(who)
+    }
+
+    /// Everybody the owner knows.
+    pub(crate) fn contacts(&self) -> BTreeSet<Key> {
+        let contacts = self.contacts.read().unwrap_or_else(PoisonError::into_inner);
+        contacts.clone()
     }
 
     #[must_use]
@@ -411,8 +448,60 @@ impl Engine {
         // Looking at a stranger's game must not give the people it names a lasting place among friends.
         let part = self.part(&terms.id).unwrap_or_default();
         let close = part.shards > 0 || part.watch || self.speaks(terms);
-        let why = if close { "host" } else { "player" };
+        let why = if close { "host" } else { GUEST };
         self.store.know(&people, why, self.now())
+    }
+
+    /// Whether the owner only looked at a game, so that its people are remembered no longer than it is followed.
+    fn only_looked(&self, terms: &Terms) -> bool {
+        let part = self.part(&terms.id).unwrap_or_default();
+        part.shards == 0 && !part.watch && part.until == 0 && !self.speaks(terms)
+    }
+
+    /// Once an hour: forget the people of games that nobody follows any more, and drop from memory what the disk has
+    /// dropped. Strangers can write without end, and none of it may stay for ever.
+    fn sweep(&self, work: &mut Work, followed: &[Arc<Known>]) -> Result<()> {
+        let now = self.now();
+        if now < work.swept.saturating_add(SWEEP) && now >= work.swept {
+            return Ok(());
+        }
+        work.swept = now;
+        let mut still: BTreeSet<Key> = BTreeSet::new();
+        for known in followed {
+            let terms = &known.terms;
+            still.extend(
+                terms
+                    .stampers()
+                    .into_iter()
+                    .chain(terms.honors.iter().copied()),
+            );
+            let view = known.view.as_ref();
+            still.extend(
+                view.iter()
+                    .flat_map(|view| view.facts.lines.values())
+                    .map(|mark| mark.by),
+            );
+        }
+        let guests = self.store.known(Some(GUEST))?;
+        let gone: Vec<Key> = guests
+            .into_iter()
+            .filter(|who| !still.contains(who))
+            .collect();
+        if !gone.is_empty() {
+            self.store.forget(&gone, GUEST, now)?;
+            gone.iter().for_each(|who| {
+                work.known_players.remove(who);
+            });
+        }
+        let here: BTreeSet<Key> = self
+            .store
+            .heads()?
+            .into_iter()
+            .map(|head| head.feed)
+            .collect();
+        let mut games = self.games.write().unwrap_or_else(PoisonError::into_inner);
+        games.retain(|_, known| here.contains(&known.terms.host) || known.view.is_some());
+        Ok(())
     }
 
     #[must_use]
@@ -453,10 +542,51 @@ impl Engine {
 
     // --- waking up ---------------------------------------------------------------------------------------------------
 
-    /// Lines were exchanged with others just now.
-    pub fn heard(&self) {
+    /// Lines were exchanged with others just now. `apart` is how far the nearest of their clocks is from this one.
+    pub fn heard(&self, apart: Option<u64>) {
         self.met.store(true, Ordering::SeqCst);
+        if let Some(apart) = apart {
+            self.agreed.store(apart <= ASLEEP, Ordering::SeqCst);
+            self.apart.store(apart, Ordering::SeqCst);
+        }
         self.ring();
+    }
+
+    /// Whether the clock can be trusted enough to write anything by itself. A computer that starts or wakes up with a
+    /// wrong clock mostly notices within seconds. What was signed until then would carry the wrong date for good, and
+    /// nothing could follow it until the time has caught up. So it waits until another computer says the same, or a
+    /// minute. When others say something else, it waits longer, but not for ever, because they may be wrong as well.
+    fn steady(&self, now: u64) -> bool {
+        let doubt = self.apart.load(Ordering::SeqCst) > ASLEEP;
+        let hold = if doubt { PATIENCE * 5 } else { PATIENCE };
+        let since = self.woken.load(Ordering::SeqCst);
+        self.agreed.load(Ordering::SeqCst) || now >= since.saturating_add(hold)
+    }
+
+    /// Why nothing can be written for now, or why it may go wrong, if the clock is the reason.
+    #[must_use]
+    pub fn clock_trouble(&self) -> Option<String> {
+        let minutes = |seconds: u64| match seconds.div_ceil(60) {
+            1 => "a minute".to_owned(),
+            n if n < 120 => format!("{n} minutes"),
+            n => format!("{} hours", n / 60),
+        };
+        let last = self.store.head(&self.me()).ok().flatten();
+        let ahead = last.map_or(0, |head| head.at.saturating_sub(self.now()));
+        if ahead > ASLEEP {
+            return Some(format!(
+                "The clock of this computer is {} behind what you wrote last. Please set it right. Until then nothing \
+                 new can be signed.",
+                minutes(ahead)
+            ));
+        }
+        let apart = self.apart.load(Ordering::SeqCst);
+        (apart > ASLEEP).then(|| {
+            format!(
+                "The clock of this computer and those of others are {} apart. Please check the time and the time zone.",
+                minutes(apart)
+            )
+        })
     }
 
     /// Whether this computer may write the pages of a host. After a start, a standby or a jump of the clock it first has
@@ -465,6 +595,11 @@ impl Engine {
         let alone = self.store.peers().is_ok_and(|peers| peers.is_empty());
         let patience = if alone { PATIENCE } else { PATIENCE * 5 };
         self.met.load(Ordering::SeqCst) || now >= self.woken.load(Ordering::SeqCst) + patience
+    }
+
+    /// Since when this computer has been on without a break.
+    pub(crate) fn here_since(&self) -> u64 {
+        self.woken.load(Ordering::SeqCst)
     }
 
     // --- the second signature ---------------------------------------------------------------------------------------
@@ -544,6 +679,11 @@ impl Engine {
         if now > last.saturating_add(ASLEEP) || now + ASLEEP < last {
             self.woken.store(now, Ordering::SeqCst);
             self.met.store(false, Ordering::SeqCst);
+            self.agreed.store(false, Ordering::SeqCst);
+            // What was due next was worked out by the other time.
+            let mut work = lock(&self.work);
+            work.next.clear();
+            work.swept = 0;
         }
         let contacts = self.store.known(Some("contact"))?.into_iter().collect();
         *self
@@ -559,6 +699,9 @@ impl Engine {
         let mut work = lock(&self.work);
         self.learn(&mut work)?;
         let followed = self.followed();
+        if self.acts() {
+            keep(self.sweep(&mut work, &followed));
+        }
         work.unread
             .retain(|id| followed.iter().any(|known| known.terms.id == *id));
         let unseen = self.unseen.load(Ordering::SeqCst);
@@ -632,6 +775,9 @@ impl Engine {
 
     fn touch(&self, work: &mut Work, entry: &Arc<Entry>, followed: &[Arc<Known>]) -> Result<()> {
         self.note_swap(entry);
+        if entry.kind == "challenge" {
+            self.note_question(entry)?;
+        }
         self.second.note(entry, self.me());
         if entry.kind == bind::KIND {
             // What was not believed until now may be covered by it.
@@ -767,7 +913,98 @@ impl Engine {
         if players.is_empty() {
             return Ok(());
         }
-        self.store.know(&players, "player", self.now())
+        let why = if self.only_looked(&facts.terms) {
+            GUEST
+        } else {
+            "player"
+        };
+        self.store.know(&players, why, self.now())
+    }
+
+    /// Lines that the pages of a game name and that are not here. They find room even if somebody has filled the space
+    /// for their author, and hosts pass on copies of lines whose author contradicts themselves.
+    fn seek(&self, work: &mut Work, view: &View) -> Result<()> {
+        let (facts, id) = (&view.facts, view.facts.terms.id);
+        let lacks = |need: &Need| matches!(need, Need::Line(_));
+        let mut wanted = Vec::new();
+        if view.game.needs.iter().any(lacks) {
+            // The pages of the round that cannot be read, and what comes after it.
+            let from = view.game.rounds.len().saturating_sub(2) as u64;
+            for ((_, n), said) in &facts.host {
+                let page = (*n >= from).then(|| self.blob(&said.what)).flatten();
+                let page = page.and_then(|raw| page::read(&raw, &said.what).ok());
+                wanted.extend(page.iter().flat_map(lines_named));
+            }
+            wanted.retain(|(_, line)| !facts.lines.contains_key(line));
+            let mut unsigned = 0;
+            wanted.retain(|(who, _)| {
+                unsigned += usize::from(who.is_none());
+                who.is_some() || unsigned <= MOST_UNSIGNED
+            });
+            wanted.truncate(MOST_SOUGHT);
+        }
+        let changed = if wanted.is_empty() {
+            work.sought.remove(&id).is_some()
+        } else {
+            work.sought.insert(id, wanted.clone()).as_ref() != Some(&wanted)
+        };
+        if changed {
+            self.store.seek(work.sought.values().flatten().copied());
+        }
+        if wanted.is_empty() {
+            return Ok(());
+        }
+        let copies = self.store.of_kind_in(COPIES, &id)?;
+        for line in copies.iter().filter(|line| line.feed == facts.terms.host) {
+            let name = line
+                .body
+                .get("copies")
+                .and_then(|name| reference(name).ok());
+            if let Some(raw) = name.and_then(|name| self.blob(&name)) {
+                self.store
+                    .take(popperpad_net::wire::lines(&raw), self.now())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// As a host, pass on the lines that my pages name whose authors contradict themselves. Somebody who fills other
+    /// people's space with contradictions could otherwise keep them from reading the game.
+    fn copy_split(&self, view: &View) -> Result<()> {
+        let facts = &view.facts;
+        let split: BTreeSet<Key> = self.store.forked()?.into_iter().collect();
+        if split.is_empty() || !facts.lines.values().any(|mark| split.contains(&mark.by)) {
+            return Ok(());
+        }
+        let slot = facts.terms.id.to_string();
+        let before = self.store.private(COPIES, &slot)?.unwrap_or_default();
+        let mut done: BTreeSet<Ref> = before.as_chunks().0.iter().map(|name| Ref(*name)).collect();
+        let mut raws = Vec::new();
+        for round in &view.game.rounds {
+            let settle = round.settle.as_ref().map(Settle::json);
+            for page in [Some(round.first.json()), settle].into_iter().flatten() {
+                for (who, line) in lines_named(&page) {
+                    if !who.is_some_and(|who| split.contains(&who)) || done.contains(&line) {
+                        continue;
+                    }
+                    let Some(entry) = self.store.entry(&line)? else {
+                        continue;
+                    };
+                    if raws.len() + entry.raw.len() + 1 > MOST_COPIED {
+                        break; // the rest goes into the next one
+                    }
+                    raws.extend_from_slice(&entry.raw);
+                    done.insert(line);
+                }
+            }
+        }
+        if raws.is_empty() {
+            return Ok(());
+        }
+        let body = object! {"game" => facts.terms.id, "copies" => Ref::of(&raws)};
+        let done: Vec<u8> = done.iter().flat_map(|line| line.0).collect();
+        self.say("copies", body, &[raws], &[(COPIES, &slot, done)])?;
+        Ok(())
     }
 
     fn run(&self, work: &mut Work, terms: &Terms) -> Result<()> {
@@ -784,13 +1021,20 @@ impl Engine {
                 return Ok(());
             }
             let view = self.view(work, terms)?;
-            let moves = if self.acts() {
+            let moves = if self.acts() && self.steady(now) {
                 self.due(work, &view, now)
             } else {
                 Vec::new()
             };
             if moves.is_empty() {
-                let sleepy = terms.host == self.me() && !self.awake(now);
+                if self.acts() {
+                    self.seek(work, &view)?;
+                    if terms.host == self.me() && self.steady(now) {
+                        self.copy_split(&view)?;
+                    }
+                }
+                let host = terms.host == self.me();
+                let sleepy = !self.steady(now) || (host && !self.awake(now));
                 let next = if sleepy {
                     now + 1
                 } else {
@@ -867,7 +1111,7 @@ impl Engine {
                 .for_each(&mut plain);
         }
         if self.joined(&terms.id) {
-            plan::ask(facts, me, self.shards(&terms.id), now)
+            plan::ask(facts, &view.game, me, self.shards(&terms.id), now)
                 .into_iter()
                 .for_each(&mut plain);
         }
@@ -883,7 +1127,7 @@ impl Engine {
 
     fn host_page(&self, work: &mut Work, view: &View, now: u64) -> Option<Due> {
         let facts = &view.facts;
-        let invited = invitations(facts, &view.game);
+        let invited = moves::invitations(facts, &view.game.history);
         let settlements = self.settlements(&facts.terms);
         let desk = HostDesk {
             now,
@@ -1079,30 +1323,6 @@ fn plan_round(terms: &Terms, now: u64) -> u64 {
 pub fn seal_from(terms: &Terms, n: u64) -> u64 {
     let span = window(terms, n);
     span.close - (terms.clock.work / 10).clamp(1, 600).min(terms.clock.work)
-}
-
-/// Who brought whom, among the people of one game. A guest who knows several takes the one with a seat.
-fn invitations(facts: &Facts, game: &Game) -> Invited {
-    let mut out = Invited::new();
-    for (by, guest) in facts
-        .vouches
-        .iter()
-        .filter(|(by, guest)| facts.invited(*guest, *by))
-    {
-        let seated = |who: &Key| {
-            game.history
-                .earned
-                .get(who)
-                .is_some_and(|units| *units >= facts.terms.bar)
-        };
-        match out.get(guest) {
-            Some(old) if seated(old) || !seated(by) => {}
-            _ => {
-                out.insert(*guest, *by);
-            }
-        }
-    }
-    out
 }
 
 /// The best opened answer so far: (who, score, name of the answer).

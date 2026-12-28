@@ -3,21 +3,24 @@
 //!
 //! This file has its own `main`, because the helper starts this very program again as its child.
 
+use clap::Parser as _;
 use popperpad_commons::credit::State;
 use popperpad_commons::entry::{write, Draft};
 use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::pages::{First, Settle};
 use popperpad_commons::rounds::window;
+use popperpad_commons::seats::MOST_NEW;
 use popperpad_commons::terms::Terms;
 use popperpad_commons::{object, Json};
 use popperpad_kernels::Family;
+use popperpad_net::store::names;
 use popperpad_net::{open_home, Me};
 use popperpad_play::checks::SLICE;
 use popperpad_play::clock::Clock;
 use popperpad_play::counter;
 use popperpad_play::crew::{Crew, Purpose};
 use popperpad_play::desk::LocalDesk;
-use popperpad_play::engine::{Engine, View};
+use popperpad_play::engine::{Best, Engine, View};
 use popperpad_play::say::Desk;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,10 +32,17 @@ const STEP: u64 = 10;
 /// Real time after which waiting for the helpers is an error.
 const PATIENCE: Duration = Duration::from_secs(300);
 
+/// What the command line reads.
+#[derive(clap::Parser)]
+struct Words {
+    #[command(subcommand)]
+    what: popperpad_play::cli::Commons,
+}
+
 struct Puddle {
     folder: tempfile::TempDir,
     clock: Arc<AtomicU64>,
-    awake: BTreeMap<&'static str, Engine>,
+    awake: BTreeMap<&'static str, Arc<Engine>>,
     began: Instant,
 }
 
@@ -66,7 +76,7 @@ impl Puddle {
             .store
             .set_setting("last-sync", Some("99999999999"))
             .expect("a store");
-        self.awake.insert(name, engine);
+        self.awake.insert(name, Arc::new(engine));
     }
 
     fn sleep(&mut self, name: &str) {
@@ -95,6 +105,9 @@ impl Puddle {
     fn mix(&self) -> usize {
         let mut news = 0;
         for (to, engine) in &self.awake {
+            if self.awake.len() > 1 {
+                engine.heard(Some(0)); // they all have the same clock
+            }
             for (from, other) in &self.awake {
                 if to == from {
                     continue;
@@ -133,13 +146,13 @@ impl Puddle {
     fn step(&self) {
         loop {
             assert!(self.began.elapsed() < PATIENCE, "the helpers take too long");
-            let before: u64 = self.awake.values().map(Engine::said).sum();
+            let before: u64 = self.awake.values().map(|engine| engine.said()).sum();
             for (name, engine) in &self.awake {
                 engine
                     .tick()
                     .unwrap_or_else(|error| panic!("{name}: {error}"));
             }
-            let said = self.awake.values().map(Engine::said).sum::<u64>() - before;
+            let said = self.awake.values().map(|engine| engine.said()).sum::<u64>() - before;
             // A search for a record goes on until its round closes, so only its first find is waited for.
             let busy = self.awake.values().any(|engine| {
                 let look = engine.crew.look();
@@ -467,6 +480,307 @@ fn a_flood_gains_nothing() {
     );
 }
 
+/// Ana's computer checked patches in a frontier. The same host then posts a problem with a prize from the page, and a
+/// thousand made-up keys send something. They share the 256 places for newcomers with Ben, who is new. Ana has a place
+/// of her own, and Ben's page tells him if there was no room.
+fn checked_work_earns_a_place_in_sealed_games() {
+    let puddle = Puddle::of(&["host", "wit1", "wit2", "wit3", "ana", "ben"]);
+    let vouch = |from: &str, to: &str| {
+        let body = object! {"key" => puddle.key(to)};
+        puddle.awake[from]
+            .say("vouch", body, &[], &[])
+            .expect("a line");
+    };
+    for name in WITNESSES {
+        vouch("host", name);
+        vouch(name, "host");
+    }
+    let body = sweep(8, 8, 4, puddle.keys(&WITNESSES));
+    let frontier = puddle.open("host", &WITNESSES, body.json(puddle.now()));
+    puddle.awake["ana"].join(&frontier, 8).expect("joined");
+    puddle.until("a settled round", |puddle| {
+        puddle.settled("host", &frontier) == 1
+    });
+
+    let page = |name: &str| LocalDesk::new(puddle.awake[name].clone(), false);
+    let draft = object! {
+        "play" => "relay", "family" => "golomb", "params" => family("golomb").example(), "title" => "A short ruler",
+        "about" => "", "cause" => "", "work" => 120_u64, "rounds" => 3_u64, "pot" => 900_u64, "start" => 0_u64,
+        "target" => 9_u64,
+    };
+    let made = page("host").post("/api/games", &object! {"draft" => draft});
+    let made = made.unwrap_or_else(|refuse| panic!("{}", refuse.say));
+    let game = made.get("ref").and_then(Json::as_str).expect("its name");
+    let game = Ref::parse(game).expect("a name");
+    puddle.step();
+    for name in WITNESSES {
+        puddle.awake[name].watch(&game, true).expect("a store");
+    }
+    let terms = puddle.awake["host"]
+        .game(&game)
+        .expect("its own")
+        .terms
+        .clone();
+    assert_eq!(terms.honors, [puddle.key("host")]);
+    let span = window(&terms, 0);
+    puddle.until("the start", |puddle| puddle.now() >= span.start);
+    let seal = object! {"game" => game, "round" => 0_u64, "commit" => Ref([3; 32])};
+    for n in 0..1_000_u64 {
+        let mut secret = [9; 16];
+        secret[..8].copy_from_slice(&n.to_be_bytes());
+        let me = Me::for_tests(secret);
+        let line = craft(&me, span.start, "seal", seal.clone());
+        let taken = puddle.awake["wit1"]
+            .store
+            .take([&line.raw[..]], puddle.now());
+        assert_eq!(taken.expect("a store").added.len(), 1);
+    }
+    puddle.mix();
+    puddle.awake["ana"].join(&game, 1).expect("joined");
+    puddle.awake["ben"].join(&game, 1).expect("joined");
+    puddle.until("a settled round", |puddle| {
+        puddle.settled("host", &game) == 1
+    });
+    puddle.step();
+    let view = puddle.view("ben", &game);
+    let First::Lock(lock) = &view.game.rounds[0].first else {
+        panic!("a sealed round")
+    };
+    let entered = |who: Key| lock.seals.iter().any(|(key, _)| *key == who);
+    let place = |name: &str, field: &str| {
+        let shown = page(name).get(&format!("/api/games/{game}"), &[]);
+        let shown = shown.unwrap_or_else(|refuse| panic!("{}", refuse.say));
+        shown.get(field).cloned().expect("a field")
+    };
+    assert!(entered(puddle.key("ana")));
+    assert_eq!(lock.seals.len(), MOST_NEW + 1, "newcomers and her");
+    assert_eq!(place("ana", "place"), object! {"kind" => "own"});
+    assert!(place("ana", "no_room").is_null());
+    let left_out = !entered(puddle.key("ben"));
+    assert_eq!(place("ben", "no_room").as_u64(), left_out.then_some(0));
+    if left_out {
+        // Had he come in, his share of the prize could have earned him a place.
+        let bens = place("ben", "place");
+        assert_eq!(bens.get("kind").and_then(Json::as_str), Some("new"));
+        assert_eq!(bens.get("counts"), Some(&Json::Bool(true)));
+    }
+    puddle.honest("ben", &game);
+}
+
+/// The pages of a finished game are here, but the answers of its later rounds are not. Then nobody can say what is owed,
+/// and neither the page nor the command may name a sum that is too small.
+fn half_a_game_names_no_sum() {
+    let puddle = Puddle::of(&["host", "wit1", "wit2", "wit3", "ana"]);
+    let body = sweep(9, 3, 3, puddle.keys(&WITNESSES));
+    let game = puddle.open("host", &WITNESSES, body.json(puddle.now()));
+    puddle.awake["ana"].join(&game, 3).expect("joined");
+    puddle.until("three settled rounds", |puddle| {
+        puddle.settled("host", &game) == 3
+    });
+    let host = &puddle.awake["host"].store;
+    let results = puddle.view("host", &game).facts.results.clone();
+    let late = results.range(1..).flat_map(|(_, rows)| rows.values());
+    let late: Vec<Ref> = late.flatten().map(|said| said.what).collect();
+    assert!(!late.is_empty());
+
+    let home = puddle.folder.path().join("dora");
+    let store = open_home(&home).expect("a home");
+    let mut wanted = Vec::new();
+    for head in host.heads().expect("heads") {
+        let raws = host.raws(&head.feed, 0, 4 << 20).expect("lines");
+        let taken = store.take(raws.iter().map(Vec::as_slice), puddle.now());
+        wanted.extend(
+            taken
+                .expect("a store")
+                .added
+                .iter()
+                .flat_map(|line| names(&line.body)),
+        );
+    }
+    let sizes: Vec<_> = wanted.iter().map(|name| (*name, 1 << 20)).collect();
+    store.want(&sizes).expect("a store");
+    for name in wanted.iter().filter(|name| !late.contains(name)) {
+        if let Some(data) = host.blob(name).expect("a store") {
+            store.put_blob(name, &data, puddle.now()).expect("a store");
+        }
+    }
+    let (now, store) = (puddle.now(), Arc::new(store));
+    let dora = |store: &Arc<popperpad_net::Store>| {
+        let crew = Crew::new(store).expect("a crew");
+        Engine::new(store.clone(), Clock::of(move || now), crew).expect("an engine")
+    };
+    let engine = Arc::new(dora(&store));
+    engine.tick().expect("a turn"); // it learns of the game
+    engine.follow(&game).expect("a store");
+    engine.tick().expect("a turn");
+    let view = engine.game(&game).and_then(|known| known.view.clone());
+    assert!(!view.expect("a game that was read").whole());
+    let page = LocalDesk::new(engine, false).get(&format!("/api/games/{game}"), &[]);
+    let page = page.unwrap_or_else(|refuse| panic!("{}", refuse.say));
+    assert_eq!(page.get("waiting"), Some(&Json::Bool(true)));
+    drop(store);
+    let command = |words: &[&str]| {
+        let (home, game) = (home.display().to_string(), game.to_string());
+        let args = ["commons", "payouts", "--home", home.as_str()];
+        let args = args.iter().chain(words).copied();
+        let words = Words::parse_from(args.chain([game.as_str()]));
+        popperpad_play::cli::commons(&words.what, &mut Vec::new()).map_err(|error| error.message)
+    };
+    for words in [&["--csv"][..], &[]] {
+        let error = command(words).expect_err("no sum");
+        assert!(error.contains("not here yet"), "{error}");
+    }
+}
+
+/// The computer of a host is off when a round should begin, and comes back in the middle of it. It hands out the work
+/// all the same, to the people who asked in time, whether it hears the others before its first turn or after it.
+fn a_host_that_wakes_up_deals_to_whoever_asked() {
+    for hears_first in [true, false] {
+        let mut puddle = Puddle::of(&["host", "wit1", "wit2", "wit3", "ana"]);
+        let body = sweep(27, 3, 5, puddle.keys(&WITNESSES));
+        let size = body.size;
+        let game = puddle.open("host", &WITNESSES, body.json(puddle.now()));
+        puddle.awake["ana"].join(&game, 3).expect("joined");
+        puddle.until("a settled round", |puddle| {
+            puddle.settled("host", &game) == 1
+        });
+        let terms = puddle.view("host", &game).facts.terms.clone();
+        let round = popperpad_commons::rounds::round_at(&terms, puddle.now());
+        let n = round.expect("an open round") + 2;
+        let span = window(&terms, n);
+        puddle.until("its requests", |puddle| puddle.now() >= span.asks_from);
+        puddle.sleep("host");
+        puddle.until("the round", |puddle| puddle.now() >= span.start + 20);
+        puddle.wake("host");
+        if hears_first {
+            puddle.mix();
+        }
+        puddle.until("five settled rounds", |puddle| {
+            puddle.settled("host", &game) == 5
+        });
+        puddle.step();
+        let view = puddle.view("ana", &game);
+        let missed = |round: &popperpad_commons::replay::Round| match &round.first {
+            First::Deal(page) => page.dealt.is_empty(),
+            First::Lock(_) => true,
+        };
+        let empty = view
+            .game
+            .rounds
+            .iter()
+            .filter(|round| missed(round))
+            .count();
+        assert!(empty <= 1, "only the first round, before anybody could ask");
+        let given = 5 - empty as u64;
+        assert_eq!(view.game.owed[&puddle.key("ana")], given * 3 * size);
+        puddle.honest("ana", &game);
+    }
+}
+
+/// A command that only reads runs next to the open page and sees the news first. The page still tells them.
+fn a_command_takes_no_news_away() {
+    let puddle = Puddle::of(&["host", "wit1", "wit2", "wit3", "ana"]);
+    let body = sweep(6, 3, 2, puddle.keys(&WITNESSES));
+    let game = puddle.open("host", &WITNESSES, body.json(puddle.now()));
+    puddle.awake["ana"].join(&game, 3).expect("joined");
+    let spy = || {
+        let store = Arc::new(open_home(&puddle.folder.path().join("ana")).expect("a home"));
+        let (crew, now) = (Crew::new(&store).expect("a crew"), puddle.now());
+        let engine = Engine::new(store, Clock::of(move || now), crew).expect("an engine");
+        assert!(!engine.acts(), "somebody else holds the pen");
+        engine.tick().expect("a turn");
+        if engine.game(&game).is_some() {
+            engine.follow(&game).expect("a store");
+            engine.tick().expect("a turn");
+        }
+    };
+    // The command runs again and again between any two turns of the page.
+    for _ in 0..100 {
+        if puddle.settled("ana", &game) == 2 {
+            break;
+        }
+        puddle.step();
+        for (name, engine) in puddle.awake.iter().filter(|(name, _)| **name != "ana") {
+            engine
+                .tick()
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+        }
+        puddle.mix();
+        spy();
+    }
+    puddle.step();
+    let news = puddle.awake["ana"].events.latest(10);
+    let checked = news
+        .iter()
+        .filter(|event| event.text.contains("Your computer checked"));
+    assert!(checked.count() > 0, "{} pieces of news", news.len());
+}
+
+/// Ana has a poor answer and Ben's better one is the record. Her computer goes on from his.
+fn a_search_goes_on_from_the_record() {
+    let puddle = Puddle::of(&["host", "wit1", "wit2", "wit3", "ana", "ben"]);
+    let code = family("constant-weight-code");
+    let params =
+        object! {"length" => 18_u64, "distance" => 6_u64, "weight" => 5_u64, "beat" => 1_u64};
+    let body = Body {
+        play: "relay",
+        family: code,
+        params: params.clone(),
+        size: 1,
+        count: 1,
+        reward: object! {"unit" => "credits", "pot" => 500_u64, "start" => 0_u64, "target" => 700_u64},
+        witnesses: puddle.keys(&WITNESSES),
+        rounds: 2,
+    };
+    let game = puddle.open("host", &WITNESSES, body.json(puddle.now()));
+    puddle.step();
+    let mut search = code.find(&params, None, 1, None).expect("a search");
+    let mut good = None;
+    while good
+        .as_ref()
+        .is_none_or(|found: &popperpad_kernels::Found| found.score < 20)
+    {
+        good = search.step(100_000).best.or(good);
+    }
+    let good = good.expect("a code");
+    let mut poor = good.answer.clone();
+    if let Json::Array(words) = &mut poor {
+        words.truncate(2);
+    }
+    let score = code.check(&params, None, &poor, None).expect("a code");
+    assert!(score < good.score);
+    for (name, score, answer) in [("ben", good.score, good.answer), ("ana", score, poor)] {
+        let best = Best {
+            score,
+            by_hand: true,
+            answer,
+        };
+        let engine = &puddle.awake[name];
+        engine.follow(&game).expect("a store");
+        engine.offer(&game, &best).expect("a store");
+    }
+    puddle.until("a settled round", |puddle| {
+        puddle.settled("ana", &game) == 1
+    });
+    let ana = &puddle.awake["ana"];
+    assert_eq!(
+        puddle.view("ana", &game).game.history.record,
+        Some(good.score)
+    );
+    ana.join(&game, 1).expect("joined");
+    let began = Instant::now();
+    let first = loop {
+        assert!(began.elapsed() < PATIENCE);
+        ana.tick().expect("a turn");
+        let look = ana.crew.look();
+        if let Some((score, _)) = look.jobs.iter().find_map(|job| job.best.clone()) {
+            break score;
+        }
+        std::thread::sleep(Duration::from_millis(3));
+    };
+    assert!(first >= good.score, "it began again with {first}");
+}
+
 /// One asks, the other's computer does the work, a promise changes hands and is worked off.
 fn two_friends_swap_work() {
     let puddle = Puddle::of(&["ana", "ben"]);
@@ -569,6 +883,133 @@ fn a_broken_signature_fools_nobody_who_is_strict() {
         ben.book().deals.contains_key(&forged),
         "until they are covered"
     );
+}
+
+/// A line with a valid signature by a key that somebody made up.
+fn craft(me: &Me, at: u64, kind: &str, body: Json) -> popperpad_commons::Entry {
+    let draft = Draft {
+        keys: me.keys,
+        seq: 0,
+        prev: None,
+        at,
+        kind,
+        body,
+    };
+    write(draft, |message| me.sign(message)).expect("a line")
+}
+
+/// Somebody first fills the space that Ana's computer has for one key with contradictions. Then the same key seals an
+/// ordinary answer that everybody else has, so the page of the honest host names it. Ana still reads the game: the host
+/// passes the line on, and a line that a page names always finds room.
+fn a_crowd_of_contradictions_blinds_nobody() {
+    let puddle = Puddle::of(&["host", "wit1", "wit2", "wit3", "ana"]);
+    let eve = Me::for_tests([5; 16]);
+    let reward =
+        object! {"unit" => "credits", "pot" => 900_u64, "start" => 0_u64, "target" => 9_u64};
+    let body = Body {
+        play: "relay",
+        family: family("golomb"),
+        params: family("golomb").example(),
+        size: 1,
+        count: 1,
+        reward,
+        witnesses: puddle.keys(&WITNESSES),
+        rounds: 2,
+    };
+    let game = puddle.open("host", &WITNESSES, body.json(puddle.now()));
+    puddle.awake["ana"].join(&game, 1).expect("joined");
+    puddle.step();
+    let hand = |name: &str, line: &popperpad_commons::Entry| {
+        let taken = puddle.awake[name].store.take([&line.raw[..]], puddle.now());
+        taken.expect("a store").added.len()
+    };
+    let sizes = [15_000, 1_500, 100, 0].iter().flat_map(|size| [*size; 30]);
+    let junk = sizes.enumerate().map(|(n, size)| {
+        let text = format!("{n:05}{}", "x".repeat(size));
+        craft(&eve, puddle.now(), "note", object! {"text" => text})
+    });
+    let taken: usize = junk.map(|line| hand("ana", &line)).sum();
+    assert!(taken < 120, "the space for contradictions is full");
+    let seal = object! {"game" => game, "round" => 0_u64, "commit" => Ref([3; 32])};
+    let seal = craft(&eve, puddle.now(), "seal", seal);
+    for name in ["host", "wit1", "wit2", "wit3"] {
+        assert_eq!(hand(name, &seal), 1);
+    }
+    assert_eq!(hand("ana", &seal), 0, "no room for it yet");
+    // The host hears that this key contradicts itself, as it would from any meeting place.
+    let other = craft(
+        &eve,
+        puddle.now(),
+        "note",
+        object! {"text" => "another story"},
+    );
+    assert_eq!(hand("host", &other), 1);
+    puddle.until("two settled rounds", |puddle| {
+        puddle.settled("host", &game) == 2
+    });
+    puddle.step();
+    puddle.step();
+    puddle.honest("ana", &game);
+    assert_eq!(puddle.settled("ana", &game), 2);
+    let paid: u64 = puddle.view("ana", &game).game.owed.values().sum();
+    assert!(paid > 0, "her own answer was opened and paid");
+    let copies = puddle.awake["host"].store.of_kind("copies");
+    assert_eq!(copies.expect("a store").len(), 1, "once is enough");
+}
+
+/// The helper finds an answer while nothing can be signed, because the clock went back. The answer waits, and the search
+/// does not start again.
+fn an_answer_waits_until_it_can_be_signed() {
+    let puddle = Puddle::of(&["ana", "ben"]);
+    let ana = &puddle.awake["ana"];
+    let folder = tempfile::tempdir().expect("a folder");
+    let store = Arc::new(open_home(&folder.path().join("cleo")).expect("a home"));
+    let crew = Crew::new(&store).expect("a crew");
+    crew.change(&store, |rules| {
+        (rules.on, rules.unwatched, rules.quiet) = (true, true, None)
+    })
+    .expect("settings");
+    crew.page(true);
+    let clock = Arc::new(AtomicU64::new(puddle.now()));
+    let tell = clock.clone();
+    let cleo = Engine::new(store, Clock::of(move || tell.load(Ordering::SeqCst)), crew);
+    let cleo = cleo.expect("an engine");
+    let body = object! {
+        "to" => cleo.me(), "task" => object! {"family" => "golomb", "params" => family("golomb").example(), "shard" => Json::Null},
+        "price" => 5_u64, "issuer" => ana.me(), "due" => ana.now() + 36_000, "text" => "",
+    };
+    let order = ana.ask(body, &[]).expect("a request");
+    let raws = ana.store.raws(&ana.me(), 0, 1 << 20).expect("a store");
+    let taken = cleo
+        .store
+        .take(raws.iter().map(Vec::as_slice), puddle.now());
+    assert_eq!(taken.expect("a store").added.len(), 1);
+    let profile = object! {"name" => "Cleo", "same" => Vec::<Key>::new()};
+    cleo.say("profile", profile, &[], &[]).expect("a line");
+    cleo.tick().expect("a turn");
+    cleo.go_first(&order).expect("a yes");
+    clock.fetch_sub(5_000, Ordering::SeqCst);
+    let (mut starts, mut busy, mut troubles) = (0, false, 0);
+    let began = Instant::now();
+    while troubles < 5 {
+        assert!(began.elapsed() < PATIENCE);
+        troubles += usize::from(cleo.tick().is_err());
+        let now = !cleo.crew.look().jobs.is_empty();
+        starts += usize::from(now && !busy);
+        busy = now;
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let helped = || cleo.store.of_order(&order).expect("a store").len() - 1;
+    assert_eq!(
+        (starts, helped()),
+        (1, 0),
+        "one search, and nothing signed yet"
+    );
+    clock.fetch_add(5_000, Ordering::SeqCst);
+    cleo.tick().expect("a turn");
+    assert_eq!(helped(), 1);
+    cleo.tick().expect("a turn");
+    assert_eq!(helped(), 1, "and only once");
 }
 
 /// The pieces of a kept file are named in public. What is in them is not told, and the owner gets the file back.
@@ -759,7 +1200,7 @@ fn main() {
     if popperpad_helper::child::is_child() {
         popperpad_helper::child::child_main();
     }
-    let tests: [(&str, fn()); 10] = [
+    let tests: [(&str, fn()); 17] = [
         (
             "a_frontier_is_shared_and_everybody_agrees",
             a_frontier_is_shared_and_everybody_agrees,
@@ -769,6 +1210,20 @@ fn main() {
             a_record_run_pays_the_best_answer,
         ),
         ("a_flood_gains_nothing", a_flood_gains_nothing),
+        (
+            "checked_work_earns_a_place_in_sealed_games",
+            checked_work_earns_a_place_in_sealed_games,
+        ),
+        ("half_a_game_names_no_sum", half_a_game_names_no_sum),
+        (
+            "a_host_that_wakes_up_deals_to_whoever_asked",
+            a_host_that_wakes_up_deals_to_whoever_asked,
+        ),
+        ("a_command_takes_no_news_away", a_command_takes_no_news_away),
+        (
+            "a_search_goes_on_from_the_record",
+            a_search_goes_on_from_the_record,
+        ),
         ("two_friends_swap_work", two_friends_swap_work),
         (
             "dealt_work_comes_before_a_record",
@@ -777,6 +1232,14 @@ fn main() {
         (
             "a_broken_signature_fools_nobody_who_is_strict",
             a_broken_signature_fools_nobody_who_is_strict,
+        ),
+        (
+            "a_crowd_of_contradictions_blinds_nobody",
+            a_crowd_of_contradictions_blinds_nobody,
+        ),
+        (
+            "an_answer_waits_until_it_can_be_signed",
+            an_answer_waits_until_it_can_be_signed,
         ),
         (
             "a_kept_file_is_locked_and_comes_back",

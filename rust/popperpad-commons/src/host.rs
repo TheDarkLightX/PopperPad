@@ -49,7 +49,7 @@ pub fn host_move(facts: &Facts, game: &Game, desk: &Desk<'_>, world: &dyn World)
         }
     }
     let n = game.rounds.len() as u64;
-    if n >= terms.clock.rounds {
+    if n >= terms.clock.rounds || game.finished(terms) {
         return None;
     }
     let close = window(terms, n).close;
@@ -80,6 +80,29 @@ fn publish(kind: &'static str, game: Ref, n: u64, value: &Json) -> Option<Move> 
         body: object! {"game" => game, "round" => n, "page" => name},
         page: Some(raw),
     })
+}
+
+/// Who brought whom, among the people of one game. A guest who knows several people sits with one who has a seat, and
+/// of those with the one who has the fewest guests.
+#[must_use]
+pub fn invitations(facts: &Facts, history: &History) -> Invited {
+    let own = Seating::new(&facts.terms, history, Invited::new(), &Elsewhere::new()).own;
+    let mut guests: BTreeMap<Key, usize> = own.iter().map(|who| (*who, 0)).collect();
+    let mut known: BTreeMap<Key, Vec<Key>> = BTreeMap::new();
+    let pairs = facts.vouches.keys();
+    for (by, guest) in pairs.filter(|(by, guest)| facts.invited(*guest, *by)) {
+        known.entry(*guest).or_default().push(*by);
+    }
+    let mut out = Invited::new();
+    for (guest, people) in known {
+        let seated = people.iter().filter(|who| guests.contains_key(who));
+        let by = seated.min_by_key(|who| guests[who]).unwrap_or(&people[0]);
+        if let Some(count) = guests.get_mut(by).filter(|_| !own.contains(&guest)) {
+            *count += 1;
+        }
+        out.insert(guest, *by);
+    }
+    out
 }
 
 // --- deals and locks -----------------------------------------------------------------------------------------------
@@ -113,7 +136,8 @@ fn first_page(
     if terms.dealt() {
         let asks = latest(facts, facts.asks.get(&n), close, reach);
         let (basis, seating) = seats(facts, history, n, asks.keys(), desk, reach, world);
-        let room = admitted(terms, n, history, &seating.seats(asks.keys().copied()));
+        let people = seating.seats(asks.keys().copied());
+        let room = admitted(terms, n, history, &people, &reach.upto);
         let row = |(who, said): (Key, Said<u64>)| (who, (said.what, said.mark.id));
         let asks = asks.into_iter().filter(|(who, _)| room.contains(who));
         return First::Deal(Deal {
@@ -130,7 +154,8 @@ fn first_page(
     }
     let (basis, seating) = seats(facts, history, n, seals.keys(), desk, reach, world);
     if fresh {
-        let room = admitted(terms, n, history, &seating.seats(seals.keys().copied()));
+        let people = seating.seats(seals.keys().copied());
+        let room = admitted(terms, n, history, &people, &reach.upto);
         seals.retain(|who, _| room.contains(who));
     }
     let pledges = facts.pledges.iter();
@@ -170,7 +195,8 @@ fn seats<'a>(
     let seat = |way: &Vec<Key>| way.last().map(ToString::to_string).unwrap_or_default();
     let seated = ways.iter().map(|(who, way)| (*who, seat(way))).collect();
     let (mut invites, mut elsewhere) = (Invited::new(), BTreeMap::new());
-    for who in queue(terms, n, history, &seated).iter().take(MOST_SEATED) {
+    let line = queue(terms, n, history, &seated, &reach.upto);
+    for who in line.iter().take(MOST_SEATED) {
         let way = &ways[who];
         let steps = way.windows(2).map(|step| (step[0], step[1]));
         let new = steps.filter(|(guest, _)| !invites.contains_key(guest));
@@ -242,8 +268,10 @@ impl<'a> Proofs<'a> {
     }
 
     fn has_seat(&mut self, who: &Key) -> bool {
-        let earned = self.history.earned.get(who).copied().unwrap_or(0);
-        earned >= self.facts.terms.bar || self.proven(who, earned)
+        let (terms, history) = (&self.facts.terms, self.history);
+        let earned = history.earned.get(who).copied().unwrap_or(0);
+        let named = terms.host == *who || terms.witnesses.contains(who);
+        !history.resting.contains(who) && (named || earned >= terms.bar || self.proven(who, earned))
     }
 
     fn proven(&mut self, who: &Key, earned: u64) -> bool {

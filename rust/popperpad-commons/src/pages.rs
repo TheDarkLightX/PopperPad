@@ -289,6 +289,46 @@ impl Settle {
     }
 }
 
+/// Every line that a page of a host names, with its author where the page says who that is. A reader needs them all.
+#[must_use]
+pub fn lines_named(page: &Json) -> Vec<(Option<Key>, Ref)> {
+    fn by<T>(rows: &[T], of: impl Fn(&T) -> (Key, Ref)) -> Vec<(Option<Key>, Ref)> {
+        let row = |item| {
+            let (who, line) = of(item);
+            (Some(who), line)
+        };
+        rows.iter().map(row).collect()
+    }
+    let pair = |row: &(Key, Ref)| *row;
+    let nobody = |lines: &[Ref]| -> Vec<(Option<Key>, Ref)> {
+        lines.iter().map(|line| (None, *line)).collect()
+    };
+    let (mut out, upto) = if let Ok(first) = First::read(page) {
+        let mut out = match &first {
+            First::Deal(page) => by(&page.asks, |(who, _, line)| (*who, *line)),
+            First::Lock(page) => [by(&page.seals, pair), by(&page.pledges, pair)].concat(),
+        };
+        let elsewhere = &first.basis().elsewhere;
+        out.extend(elsewhere.iter().flat_map(|(_, lines)| nobody(lines)));
+        (out, first.basis().upto.clone())
+    } else if let Ok(settle) = Settle::read(page) {
+        let mut out = match &settle {
+            Settle::Paid(page) => by(&page.results, |(who, _, line, _)| (*who, *line)),
+            Settle::Scored(page) => {
+                let scores = by(&page.scores, |(who, _, _, line)| (*who, *line));
+                [scores, by(&page.drops, pair)].concat()
+            }
+        };
+        out.extend(by(settle.missed(), pair));
+        out.extend(nobody(settle.missing()));
+        (out, settle.upto().clone())
+    } else {
+        return Vec::new();
+    };
+    out.extend(upto.into_iter().map(|(who, (_, line))| (Some(who), line)));
+    out
+}
+
 fn rows<T>(items: &[T], cells: impl Fn(&T) -> Vec<Json>) -> Json {
     Json::Array(items.iter().map(|item| Json::Array(cells(item))).collect())
 }

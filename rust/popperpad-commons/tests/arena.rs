@@ -345,7 +345,7 @@ impl Arena {
             }
             Role::Player if facts.terms.dealt() => {
                 let wanted = 1 + self.dice.below(4) as u64;
-                out.extend(plan::ask(facts, me, wanted, now).map(plain));
+                out.extend(plan::ask(facts, game, me, wanted, now).map(plain));
                 for task in plan::work(facts, game, me, now) {
                     let raw = right(Some(task.shard), facts.terms.size);
                     let body = object! {
@@ -832,8 +832,9 @@ fn judge(arena: &mut Arena, game: &Terms, honest_host: bool, tale: &mut Tale) {
         .filter(|round| round.settle.is_some())
         .count();
     if honest_host {
-        assert_eq!(
-            settled as u64, game.clock.rounds,
+        assert!(
+            settled as u64 == game.clock.rounds
+                || (whole.finished(game) && settled == whole.rounds.len()),
             "a round was not settled: {:?}",
             whole.needs
         );

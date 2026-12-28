@@ -76,7 +76,14 @@ impl Node {
             return bad("another PopperPad is running with this folder. Close it first");
         }
         let relay = listen
-            .map(|address| Relay::start(store.clone(), address, RelayLimits::default()))
+            .map(|address| {
+                Relay::start_at(
+                    store.clone(),
+                    address,
+                    RelayLimits::default(),
+                    pace.clock.teller(),
+                )
+            })
             .transpose()?;
         let stop = Arc::new(AtomicBool::new(false));
         let mut threads = Vec::new();
@@ -156,6 +163,7 @@ fn exchange(engine: &Engine, store: &Store, sync: &Sync, stop: &AtomicBool, quie
         let row = store.latest().unwrap_or(0);
         let report = sync.once(engine.now());
         let met = report.as_ref().is_ok_and(|report| report.answered > 0);
+        let apart = report.as_ref().ok().and_then(|report| report.apart);
         if report.is_ok_and(|report| report.added > 0 || report.blobs > 0) {
             engine.ring();
         }
@@ -164,12 +172,12 @@ fn exchange(engine: &Engine, store: &Store, sync: &Sync, stop: &AtomicBool, quie
         } else {
             (pause * 2).min(LONGEST.max(quiet))
         };
-        let reached = || {
-            engine.heard();
+        let reached = |apart| {
+            engine.heard(apart);
             let _ = store.set_setting("last-sync", Some(&engine.now().to_string()));
         };
         if met {
-            reached();
+            reached(apart);
         }
         // Sleep until something is said here, a guest of our own meeting place brought something, or the pause is over.
         let own = engine.said();
@@ -183,7 +191,7 @@ fn exchange(engine: &Engine, store: &Store, sync: &Sync, stop: &AtomicBool, quie
                     .min(LOOK.min(quiet)),
             );
             if engine.said() == own && brought() {
-                reached();
+                reached(None);
                 engine.ring();
                 pause = quiet;
                 break;

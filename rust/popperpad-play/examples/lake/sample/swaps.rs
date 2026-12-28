@@ -245,6 +245,7 @@ impl Scene {
         ];
         object! {
             "people" => people, "offers" => offers, "orders" => orders, "circles" => vec![circle], "shelf" => shelf,
+            "hidden" => 1,
         }
     }
 

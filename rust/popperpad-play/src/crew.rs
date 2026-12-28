@@ -65,6 +65,8 @@ struct Inside {
     more: bool,
     /// Searches that ended without a better answer: game -> the round they were for.
     fruitless: BTreeMap<Ref, u64>,
+    /// Answers that were found and are not published yet, by the name of their job.
+    found: BTreeMap<String, (Purpose, Vec<u8>)>,
     /// Dealt work and requests whose search came to its end without a whole answer. It would find nothing again.
     spent: BTreeSet<String>,
     /// Seconds of work before this start.
@@ -147,6 +149,7 @@ impl Crew {
             page_open: false,
             more: false,
             fruitless: BTreeMap::new(),
+            found: BTreeMap::new(),
             spent: BTreeSet::new(),
             seconds,
             closed: false,
@@ -248,10 +251,13 @@ impl Crew {
         lock(&self.0).more = !choices.is_empty();
         self.mind(engine.now(), engine.online());
         let notes = lock(&self.0).workers.poll();
+        // Trouble with one job must not lose the news of another.
+        let mut done = self.hand_in(engine);
         for note in notes {
-            self.hear(engine, note)?;
+            let heard = self.hear(engine, note);
+            done = done.and(heard);
         }
-        self.drop_stale(engine)?;
+        done.and(self.drop_stale(engine))?;
         self.fill(&choices)
     }
 
@@ -282,7 +288,9 @@ impl Crew {
         let (cores, share) = inside.rules.allowed(&inside.sensors);
         let cores = usize::try_from(cores).unwrap_or(1);
         for choice in choices {
-            if inside.jobs.contains_key(&choice.id) || inside.spent.contains(&choice.id) {
+            let known =
+                inside.jobs.contains_key(&choice.id) || inside.found.contains_key(&choice.id);
+            if known || inside.spent.contains(&choice.id) {
                 continue;
             }
             if inside.jobs.len() >= cores {
@@ -428,19 +436,46 @@ impl Crew {
             .set_setting("seconds", Some(&self.effort().0.to_string()))?;
         let Some(job) = job else { return Ok(()) };
         match (job.purpose, job.best) {
-            (Purpose::Shard(task), Some((_, raw))) if engine.now() < task.due => {
-                let body = object! {
-                    "game" => task.game, "round" => task.round, "shard" => task.shard, "answer" => Ref::of(&raw),
-                };
-                engine.say("result", body, &[raw], &[]).map(|_| ())
-            }
-            (Purpose::Order(order), Some((_, raw))) => engine.deliver(&order, Some(raw), None),
             (Purpose::Record { game, until }, _) => {
                 lock(&self.0).fruitless.insert(game, until);
                 Ok(())
             }
+            (purpose, Some((_, raw))) => {
+                lock(&self.0).found.insert(id.to_owned(), (purpose, raw));
+                self.hand_in(engine)
+            }
             _ => Ok(()),
         }
+    }
+
+    /// Publish answers that were found. What cannot be written right now, because the disk is full or the clock is
+    /// wrong, waits here for the next turn, and nobody searches for it again.
+    fn hand_in(&self, engine: &Engine) -> Result<()> {
+        let found: Vec<(String, (Purpose, Vec<u8>))> = {
+            let inside = lock(&self.0);
+            let rows = inside.found.iter();
+            rows.map(|(id, what)| (id.clone(), what.clone())).collect()
+        };
+        let mut done = Ok(());
+        for (id, (purpose, raw)) in found {
+            let said = match purpose {
+                Purpose::Shard(task) if engine.now() < task.due => {
+                    let body = object! {
+                        "game" => task.game, "round" => task.round, "shard" => task.shard, "answer" => Ref::of(&raw),
+                    };
+                    engine.say("result", body, &[raw], &[]).map(|_| ())
+                }
+                Purpose::Order(order) if engine.wants_order(&order) => {
+                    engine.deliver(&order, Some(raw), None)
+                }
+                _ => Ok(()), // nobody needs it any more
+            };
+            if said.is_ok() {
+                lock(&self.0).found.remove(&id);
+            }
+            done = done.and(said);
+        }
+        done
     }
 
     // --- choosing ---------------------------------------------------------------------------------------------------

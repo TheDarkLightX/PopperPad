@@ -365,7 +365,14 @@ impl Scene {
             _ if ASKED.contains(&name) => vec![CURLEW, OWL, ME],
             _ => vec![CURLEW, OWL, FISHER],
         };
+        // On one page the person is new and had no luck with the lot, on another one a place is within reach.
+        let sweep = text(&found, "play") == "sweep";
+        let place = object! {
+            "kind" => if name == "vans" || sweep { "new" } else { "own" }, "places" => if sweep { 4 } else { 256 },
+            "patches" => sweep.then_some(1), "resting" => false, "counts" => true,
+        };
         let own = object! {
+            "place" => place, "no_room" => (name == "vans").then_some(2),
             "readable" => true, "waiting" => name == "even",
             "stranger" => self.timed.iter().any(|timed| timed == name),
             "mine" => (name == "vans").then(|| object! {"score" => 8_412, "by_hand" => true}), "witnesses" => witnesses, "rules" => rules(text(&found, "play")), "steps" => steps(&found), "faults" => Vec::<Json>::new(),

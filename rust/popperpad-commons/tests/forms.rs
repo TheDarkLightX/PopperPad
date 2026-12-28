@@ -10,7 +10,7 @@ use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::pages::{First, Settle};
 use popperpad_commons::replay::{replay, Game};
 use popperpad_commons::rounds::{gather, window};
-use popperpad_commons::terms::{self, Clock, Terms, MAX_BUDGET};
+use popperpad_commons::terms::{self, Clock, Play, Terms, MAX_BUDGET};
 use popperpad_commons::value::{encode, MAX_INT};
 use popperpad_commons::{object, page, Json};
 use std::collections::BTreeMap;
@@ -183,13 +183,10 @@ fn played(setup: Setup) -> (World, Terms) {
             silent: &["wit3"],
             ..ALL
         };
-        relay_round(
-            &mut world,
-            &game,
-            0,
-            cast,
-            &[("ana", 4), ("ben", 4), ("eve", 3)],
-        );
+        // A duel is over after the first proof, so nobody has one before the second round.
+        let first = if game.play == Play::Duel { 0 } else { 4 };
+        let scores = [("ana", first), ("ben", first), ("eve", first.max(1) - 1)];
+        relay_round(&mut world, &game, 0, cast, &scores);
         relay_round(&mut world, &game, 1, ALL, &[("ana", 9), ("ben", 7)]);
     }
     (world, game)

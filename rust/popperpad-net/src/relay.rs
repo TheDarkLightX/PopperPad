@@ -92,6 +92,16 @@ pub struct Relay {
 impl Relay {
     /// Port 0 takes any free one, see [`Relay::address`].
     pub fn start(store: Arc<Store>, listen: SocketAddr, limits: Limits) -> Result<Self> {
+        Self::start_at(store, listen, limits, Arc::new(now))
+    }
+
+    /// The same with another clock, for practice ponds where time runs faster.
+    pub fn start_at(
+        store: Arc<Store>,
+        listen: SocketAddr,
+        limits: Limits,
+        clock: Tell,
+    ) -> Result<Self> {
         let failed = |error: std::io::Error| Error::new("OSError", format!("{listen}: {error}"));
         let listener = Listener::bind(listen).map_err(failed)?;
         listener.set_nonblocking(true).map_err(failed)?;
@@ -108,6 +118,7 @@ impl Relay {
             secret: random()?,
             guests: Mutex::default(),
             meter: Mutex::default(),
+            clock,
         });
         let (stop, stopped) = oneshot::channel();
         let thread = std::thread::Builder::new()
@@ -149,6 +160,9 @@ impl Drop for Relay {
     }
 }
 
+/// Tells the time in seconds since 1970.
+pub type Tell = Arc<dyn Fn() -> u64 + Send + Sync>;
+
 struct Server {
     store: Arc<Store>,
     limits: Limits,
@@ -156,6 +170,7 @@ struct Server {
     secret: [u8; 32],
     guests: Mutex<Guests>,
     meter: Mutex<BTreeMap<IpAddr, Allowance>>,
+    clock: Tell,
 }
 
 // --- who may come in -------------------------------------------------------------------------------------------------
@@ -552,6 +567,7 @@ impl Server {
             "answers" => answers,
             "same" => same,
             "session" => hex::encode(ours),
+            "time" => (self.clock)(),
             "wants" => self.store.missing_of(&feeds, MAX_FILES)?,
         })?;
         reply.cost += 64 * seen / READING;
@@ -587,7 +603,7 @@ impl Server {
     }
 
     fn entries(&self, body: &[u8]) -> Result<Reply> {
-        let taken = self.store.take(lines(body), now())?;
+        let taken = self.store.take(lines(body), (self.clock)())?;
         if taken.refused > 0 {
             return bad("nobody honest passes on a line that fails its own check");
         }

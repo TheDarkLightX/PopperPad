@@ -18,6 +18,7 @@ use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::value::MAX_INT;
 use popperpad_commons::{object, Error, Json};
 use popperpad_net::relay::Relay;
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -26,6 +27,8 @@ pub type Answer = Result<Json, Refuse>;
 pub struct LocalDesk {
     pub engine: Arc<Engine>,
     puzzles: Mutex<puzzles::Table>,
+    /// Everybody with a seat in some game, and the state of the games it was worked out from.
+    seated: Mutex<(u64, Arc<BTreeSet<Key>>)>,
     /// This computer as a meeting place, while it is one.
     relay: Mutex<Option<Relay>>,
     /// Said on every page of a practice pond, so that nobody takes its birds for people.
@@ -193,6 +196,7 @@ impl LocalDesk {
         Self {
             engine,
             puzzles: Mutex::default(),
+            seated: Mutex::default(),
             relay: Mutex::default(),
             practice,
         }
@@ -205,19 +209,29 @@ impl LocalDesk {
     fn person(&self, key: &Key) -> Json {
         object! {
             "id" => *key, "name" => faces::name(&self.engine.store, key), "mark" => faces::mark(key),
-            "me" => *key == self.engine.me(), "seated" => self.seated(key),
+            "me" => *key == self.engine.me(), "seated" => self.seated().contains(key),
         }
     }
 
-    /// Whether somebody earned a seat of their own in any game this computer follows.
-    fn seated(&self, key: &Key) -> bool {
-        self.engine.games().iter().any(|known| {
-            let earned = known
-                .view
-                .as_ref()
-                .and_then(|view| view.game.history.earned.get(key).copied());
-            earned.is_some_and(|units| units >= known.terms.bar)
-        })
+    /// Everybody who earned a seat of their own in any game this computer follows. A page asks for each person on it, so
+    /// it is worked out once and kept until a game changes.
+    fn seated(&self) -> Arc<BTreeSet<Key>> {
+        let now = self.engine.changes();
+        let mut kept = lock(&self.seated);
+        if kept.0 != now {
+            let games = self.engine.games();
+            let views = games
+                .iter()
+                .filter_map(|known| Some((&known.terms, known.view.as_ref()?)));
+            let own = views.flat_map(|(terms, view)| {
+                let earned = view.game.history.earned.iter();
+                earned
+                    .filter(|(_, units)| **units >= terms.bar)
+                    .map(|(who, _)| *who)
+            });
+            *kept = (now, Arc::new(own.collect()));
+        }
+        kept.1.clone()
     }
 }
 

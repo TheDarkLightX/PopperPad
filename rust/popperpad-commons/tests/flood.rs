@@ -169,7 +169,12 @@ fn a_flood_of_requests_takes_nothing_from_a_seat() {
     let (world, game, wild) = asks(CROWD);
     assert_eq!((calm["ana"].len(), wild["ana"].len()), (3, 3));
     let got = world.read(&game);
-    assert!(got.faults.is_empty() && got.needs.is_empty());
+    assert!(
+        got.faults.is_empty() && got.needs.is_empty(),
+        "{:?} {:?}",
+        got.faults,
+        got.needs
+    );
     let First::Deal(page) = world.first(&game, 2) else {
         unreachable!()
     };

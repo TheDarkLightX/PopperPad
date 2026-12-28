@@ -249,6 +249,17 @@ function list(games) {
   ];
 }
 
+/** Anybody can post without end, so only some problems of people the owner does not know are listed. */
+const more = (hidden) =>
+  hidden > 0 &&
+  h(
+    "p",
+    { class: "muted" },
+    hidden === 1
+      ? "One more problem by somebody you don't know is not shown."
+      : `${num(hidden)} more problems by people you don't know are not shown.`,
+  );
+
 export function problems() {
   return [
     view({
@@ -275,7 +286,7 @@ export function problems() {
           h("p", {}, "Five results, some of them wrong. Say how sure you are. About 5 minutes."),
         ),
       ),
-      ready("/api/games", ({ games }) => list(games ?? [])),
+      ready("/api/games", ({ games, hidden }) => [list(games ?? []), more(hidden)]),
     ),
   ];
 }

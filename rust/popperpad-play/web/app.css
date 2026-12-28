@@ -1809,6 +1809,15 @@ legend {
 .told.no {
   color: var(--ink);
 }
+.told + .told {
+  margin-top: 8px;
+}
+.placed {
+  margin-top: 14px;
+}
+.placed + .muted {
+  margin-top: 10px;
+}
 .result > p {
   display: flex;
   gap: 10px;

@@ -10,7 +10,7 @@ use popperpad_play::say::{Desk, Refuse};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub const STATES: [&str; 20] = [
+pub const STATES: [&str; 21] = [
     "off",
     "working",
     "waiting",
@@ -31,9 +31,10 @@ pub const STATES: [&str; 20] = [
     "pond",
     "unsure",
     "copied",
+    "clock",
 ];
 /// Fields that only this desk adds. In the state "bare" the page has to work without them.
-const EXTRA: [&str; 23] = [
+const EXTRA: [&str; 27] = [
     "pay",
     "steps",
     "clock",
@@ -57,6 +58,10 @@ const EXTRA: [&str; 23] = [
     "line",
     "room",
     "blind",
+    "place",
+    "no_room",
+    "hidden",
+    "clock_say",
 ];
 /// What a stranger might send to break the page: marks that turn text around, tags, a bell, a tower of accents.
 const HOSTILE: &str =
@@ -311,7 +316,7 @@ impl Desk for Lake {
         };
         let value = match names(path)[..] {
             ["home"] => scene.home(),
-            ["games"] => object! {"games" => scene.games()},
+            ["games"] => object! {"games" => scene.games(), "hidden" => 12},
             ["games", name] => scene.game(name, asked("all") == "1").ok_or_else(|| {
                 let say = "We don't know this problem yet. It may still be on its way.";
                 refuse(say, Some("Try again in a minute"), "unknown", 404)

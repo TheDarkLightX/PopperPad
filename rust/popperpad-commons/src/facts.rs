@@ -35,8 +35,9 @@ pub struct Window {
     pub start: u64,
     /// Requests or sealed answers have to arrive before this.
     pub close: u64,
-    /// Sealed: most witnesses have to see the lock before this. With a draw it is the middle of the time until `drop`,
-    /// so that everybody who has to drop a value after that can still be confirmed by others.
+    /// Most witnesses have to see the first page before this. Sealed with a draw, it is the middle of the time until
+    /// `drop`, so that everybody who has to drop a value after that can still be confirmed by others. Dealt, it is a
+    /// quarter of the time to work: whoever hears of their work at that moment still has three quarters of it.
     pub shown: u64,
     /// Sealed: pledged values have to arrive before this, and answers open from here on.
     pub drop: u64,
@@ -54,7 +55,7 @@ pub fn window(terms: &Terms, n: u64) -> Window {
             asks_from,
             start,
             close: start,
-            shown: start,
+            shown: start + clock.work.div_ceil(4),
             drop: start,
             due: start + clock.work + clock.open,
         };
@@ -136,6 +137,8 @@ pub struct Facts {
     pub lacking: BTreeSet<Ref>,
     /// The last line of each stamper.
     pub heads: BTreeMap<Key, Mark>,
+    /// When each stamper wrote something.
+    pub wrote: BTreeMap<Key, BTreeSet<u64>>,
     /// Stampers who told two stories. Their word proves nothing.
     pub split: BTreeSet<Key>,
     /// Shards wanted.
@@ -152,8 +155,8 @@ pub struct Facts {
     pub pledges: BTreeMap<Key, Vec<Said<Bytes>>>,
     /// The pages of the host.
     pub host: BTreeMap<(Step, u64), Said<Ref>>,
-    /// (who vouched, for whom)
-    pub vouches: BTreeSet<(Key, Key)>,
+    /// (who vouched, for whom) -> when they first did.
+    pub vouches: BTreeMap<(Key, Key), Mark>,
     /// Settlements by hosts the terms honor: line -> page.
     pub outside: BTreeMap<Ref, Ref>,
 }
@@ -176,6 +179,7 @@ pub fn gather<'a>(
         stamps: BTreeMap::new(),
         lacking: BTreeSet::new(),
         heads: BTreeMap::new(),
+        wrote: BTreeMap::new(),
         split: split.intersection(&stampers).copied().collect(),
         asks: BTreeMap::new(),
         results: BTreeMap::new(),
@@ -186,14 +190,23 @@ pub fn gather<'a>(
         drops: BTreeMap::new(),
         pledges: BTreeMap::new(),
         host: BTreeMap::new(),
-        vouches: BTreeSet::new(),
+        vouches: BTreeMap::new(),
         outside: BTreeMap::new(),
     };
     let mut feeds: BTreeMap<Key, Vec<&Entry>> = BTreeMap::new();
     for entry in entries {
         if entry.kind == "vouch" {
             if let Some(Ok(guest)) = entry.body.get("key").map(key) {
-                facts.vouches.insert((entry.feed, guest));
+                let mark = Mark {
+                    id: entry.id,
+                    by: entry.feed,
+                    seq: entry.seq,
+                    at: entry.at,
+                };
+                let first = facts.vouches.entry((entry.feed, guest)).or_insert(mark);
+                if (mark.at, mark.id) < (first.at, first.id) {
+                    *first = mark;
+                }
             }
         }
         if entry.kind == "settle" && honors.contains(&entry.feed) {
@@ -310,6 +323,7 @@ impl Facts {
         }
         self.lines.insert(entry.id, mark);
         if stampers.contains(&by) {
+            self.wrote.entry(by).or_default().insert(mark.at);
             let head = self.heads.entry(by).or_insert(mark);
             if (head.at, head.seq, head.id) < (mark.at, mark.seq, mark.id) {
                 *head = mark;
@@ -339,7 +353,7 @@ impl Facts {
     /// crowded seat.
     #[must_use]
     pub fn invited(&self, guest: Key, by: Key) -> bool {
-        self.vouches.contains(&(by, guest)) && self.vouches.contains(&(guest, by))
+        self.vouches.contains_key(&(by, guest)) && self.vouches.contains_key(&(guest, by))
     }
 }
 
@@ -452,6 +466,24 @@ impl Facts {
         let stamps = self.stamps.get(line).into_iter().flatten();
         let who = stamps.filter(|mark| mark.at < before && mark.by != self.terms.host);
         who.map(|mark| mark.by).collect::<BTreeSet<_>>().len() >= self.terms.most()
+    }
+
+    /// Whether a deal was shown so late that most witnesses missed it although they were there: each of them wrote
+    /// something after the round began and before the moment, as they all do when they are awake, and none of them
+    /// confirmed the deal by then. Whoever sleeps through that time proves nothing about the host.
+    #[must_use]
+    pub fn dealt_late(&self, deal: &Ref, n: u64, reach: &Reach) -> bool {
+        let span = window(&self.terms, n);
+        let seen: BTreeSet<Key> = self.stamped(deal, span.shown, reach).collect();
+        let missed = |who: &&Key| {
+            let mut wrote = self.wrote.get(who).into_iter();
+            !self.split.contains(who)
+                && !seen.contains(who)
+                && self.past(who, span.shown, reach)
+                && wrote.any(|dates| dates.range(span.close..span.shown).next().is_some())
+        };
+        let missed = self.terms.witnesses.iter().filter(missed);
+        !self.terms.witnesses.is_empty() && missed.count() >= self.terms.most()
     }
 
     fn shown_to(&self, seen: &BTreeSet<Key>, before: u64, reach: &Reach) -> Shown {

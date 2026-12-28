@@ -147,6 +147,7 @@ pub const fn broke(what: Broke) -> &'static str {
         Broke::TooSoon => "a round was closed before most witnesses had been heard",
         Broke::Unheard => "something that few had seen was missed",
         Broke::LateLock => "the list of sealed answers was shown too late",
+        Broke::LateDeal => "the patches were handed out too late",
         Broke::NoDraw => "a promised value for the draw never came",
     }
 }

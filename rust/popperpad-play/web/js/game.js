@@ -323,7 +323,7 @@ function take(it) {
         ),
       ),
     );
-  return section("Take part", {}, it.play === "sweep" ? join(it) : [answer(it), agent(it), search(it)]);
+  return section("Take part", {}, [it.play === "sweep" ? join(it) : [answer(it), agent(it), search(it)], placed(it)]);
 }
 
 /** Taking part without an idea of one's own: this computer looks for a better answer by itself. */
@@ -525,8 +525,45 @@ function answer(it) {
     ),
     result(f),
     waiting(it),
+    noRoom(it),
     h("p", { class: "muted" }, "Trying sends nothing. ", sending(it)),
   );
+}
+
+/** An answer that came in time but found no place. */
+const noRoom = (it) =>
+  open(it) &&
+  it.no_room != null &&
+  h(
+    "p",
+    { class: "told" },
+    icon("ring"),
+    h(
+      "span",
+      {},
+      `There were too many newcomers in round ${num(it.no_room + 1)}, and the lot didn't fall on you. Your answer goes in again by itself.`,
+    ),
+  );
+
+/** Newcomers share some places in each round. Whoever is one should know it, and how to get out of it. */
+function placed(it) {
+  if (!open(it) || it.place?.kind !== "new") return null;
+  const { places, patches, resting, counts } = it.place;
+  const text =
+    it.play === "sweep"
+      ? [
+          `Newcomers share ${num(places)} places a round, and whoever has waited longest goes first. `,
+          resting
+            ? "Most of your last patches didn't come back, so your own place is on hold until some do."
+            : `You get a place of your own after ${many(patches, "more checked patch", "more checked patches")}.`,
+        ]
+      : [
+          `You're new here. If more than ${num(places)} newcomers take part in a round, a lot decides who gets in. `,
+          counts
+            ? "A place of your own comes from checking patches in this host's frontiers, or from a friend who has one."
+            : "A friend who has a place of their own can share it with you.",
+        ];
+  return h("p", { class: "muted placed" }, text);
 }
 
 /** The best answer of one's own that waits here, whether a person or this computer found it. */
@@ -641,7 +678,9 @@ function editor(it) {
     ),
     result(f),
     waiting(it),
+    noRoom(it),
     !over(it) && it.readable !== false && agent(it),
+    placed(it),
     quiet([
       "A practice run uses cases made up here, not the ones that count. ",
       over(it) ? "This one is finished, so nothing is sent any more." : sending(it),

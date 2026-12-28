@@ -141,7 +141,8 @@ what an answer is worth by paying for it, and the page shows the cause.
 - Experience comes from doing something for the first time, from milestones at 1, 2, 4, 8 and so on, and from weeks in
   which you helped. The number of weeks only rises. There is no streak to lose.
 - A track record is computed by each reader from the public lines, per kind of work, with who asked for it. Work that
-  somebody posted for themselves counts for nobody else, as long as both used the same key.
+  somebody posted for themselves counts for nobody else, as long as both used the same key. Of many answers to an open
+  request only the one that was thanked for counts, and copies of a public program or answer count for nothing.
 - Neither changes pay, seats or the odds of anything. The board shows a few people above you and a few below.
 
 ## What older systems taught
@@ -164,5 +165,5 @@ what an answer is worth by paying for it, and the page shows the cause.
 - **Sealed games rest on their witnesses.** More than half of the named witnesses have to be honest and awake now and
   then. If most of them work with the host, an answer can be passed over. The page shows who they are.
 - **A promise is a promise.** If somebody never pays, the record shows it, and that is all that happens.
-- **Newcomers share little.** With many of them, a lobby seat can go to somebody else for a while. An invitation or two
-  checked patches end that.
+- **Newcomers share little.** With many of them, a lobby seat can go to somebody else for a while. Knowing the host, a
+  witness or anybody else with a seat ends that, and so do a few checked patches.

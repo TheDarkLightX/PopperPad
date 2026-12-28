@@ -13,11 +13,12 @@ use popperpad_commons::rounds::World;
 use popperpad_commons::seed::Bytes;
 use popperpad_commons::shelf::{self, Keep, LEAF, PIECE};
 use popperpad_commons::terms::Terms;
-use popperpad_commons::value::bad;
+use popperpad_commons::value::{bad, reference};
 use popperpad_commons::{object, Entry, Json, Result};
 use popperpad_kernels::{read_answer, MAX_ANSWER};
+use popperpad_net::store::Head;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 /// Answers of strangers that are fetched at a time.
@@ -42,13 +43,75 @@ pub struct Books {
     wanted: BTreeSet<Ref>,
     /// Everybody with a part in a request.
     people: BTreeSet<Key>,
-    /// Every line about swaps. The engine sees each line once as it arrives, so none is read from the disk again.
+    /// Everybody who has something open with the owner, or owes them, or is owed by them.
+    partners: BTreeSet<Key>,
+    /// Every line about swaps, so that none is read from the disk again. Of what strangers write among themselves only
+    /// the latest stays.
     lines: BTreeMap<Ref, Arc<Entry>>,
+    /// Lines of strangers that name nobody the owner knows, oldest first, and how much memory they take.
+    strangers: VecDeque<Ref>,
+    weight: usize,
+    /// People of whom something was dropped. It is read again when they have to do with the owner.
+    dropped: BTreeSet<Key>,
     /// Pieces of files that are not kept any more.
     released: BTreeSet<Ref>,
 }
 
+/// Memory for what strangers write among themselves: some ten thousand requests.
+const MOST_STRANGE: usize = 32 << 20;
+
+/// What a line takes up in memory: its bytes, and about twice as much again for its parts.
+fn weight(line: &Entry) -> usize {
+    3 * line.raw.len() + 500
+}
+
+/// Whether a line names somebody the owner has to do with, anywhere in it.
+fn names_any(value: &Json, near: &dyn Fn(&Key) -> bool) -> bool {
+    match value {
+        Json::Str(text) => text.len() == 64 && Key::parse(text).is_ok_and(|who| near(&who)),
+        Json::Array(items) => items.iter().any(|item| names_any(item, near)),
+        Json::Object(map) => map.values().any(|item| names_any(item, near)),
+        _ => false,
+    }
+}
+
 impl Books {
+    /// Keep a line, and drop the oldest ones of strangers when there are too many. `knows` tells whom the owner knows.
+    fn keep(&mut self, line: &Arc<Entry>, knows: &dyn Fn(&Key) -> bool) {
+        if self.lines.insert(line.id, line.clone()).is_some() {
+            return;
+        }
+        let near = |who: &Key| knows(who) || self.partners.contains(who);
+        if near(&line.feed) || names_any(&line.body, &near) {
+            return;
+        }
+        self.strangers.push_back(line.id);
+        self.weight += weight(line);
+        while self.weight > MOST_STRANGE {
+            let Some(oldest) = self.strangers.pop_front() else {
+                break;
+            };
+            if let Some(line) = self.lines.remove(&oldest) {
+                self.weight -= weight(&line);
+                self.dropped.insert(line.feed);
+            }
+        }
+    }
+
+    /// Forget what was written by people whom the disk has forgotten.
+    fn only(&mut self, here: &BTreeSet<Key>) {
+        let gone = |line: &Arc<Entry>| !here.contains(&line.feed);
+        if !self.lines.values().any(gone) {
+            return;
+        }
+        self.lines.retain(|_, line| here.contains(&line.feed));
+        let lines = &self.lines;
+        self.strangers.retain(|id| lines.contains_key(id));
+        let left = self.strangers.iter().filter_map(|id| lines.get(id));
+        self.weight = left.map(|line| weight(line)).sum();
+        self.dropped.retain(|who| here.contains(who));
+    }
+
     /// Work everything out again at the next look.
     pub(crate) fn recount(&mut self) {
         self.stale = true;
@@ -131,15 +194,37 @@ impl Engine {
     pub(crate) fn note_swap(&self, entry: &Arc<Entry>) {
         let mut books = lock(&self.books);
         if credit::KINDS.contains(&entry.kind.as_str()) {
-            books.lines.insert(entry.id, entry.clone());
+            let me = self.me();
+            books.keep(entry, &|who| *who == me || self.is_contact(who));
             books.stale = true;
         }
         books.stale |= entry.kind == "settle" || books.people.contains(&entry.feed);
     }
 
+    /// Read again what was dropped of people who have to do with the owner now.
+    fn read_back_dropped(&self, books: &mut Books) -> Result<()> {
+        if books.dropped.is_empty() {
+            return Ok(());
+        }
+        let near = |who: &&Key| books.partners.contains(who) || self.is_contact(who);
+        let back: Vec<Key> = books.dropped.iter().filter(near).copied().collect();
+        for who in back {
+            for line in self.store.feed(&who, 0, usize::MAX >> 1)? {
+                if credit::KINDS.contains(&line.kind.as_str()) {
+                    books.lines.insert(line.id, line);
+                }
+            }
+            books.dropped.remove(&who);
+        }
+        Ok(())
+    }
+
     /// Everybody's lines about swaps, and when each of them last wrote anything. That date decides what is late.
-    fn swap_feeds(&self, lines: &BTreeMap<Ref, Arc<Entry>>) -> Result<BTreeMap<Key, credit::Feed>> {
-        let heads = self.store.heads()?;
+    fn swap_feeds(
+        &self,
+        lines: &BTreeMap<Ref, Arc<Entry>>,
+        heads: &[Head],
+    ) -> Result<BTreeMap<Key, credit::Feed>> {
         if self.second.strict() {
             // Two stories prove nothing now, and nobody wrote anything after the last line that is covered.
             let seen = heads.iter().filter_map(|head| {
@@ -174,7 +259,12 @@ impl Engine {
         if let Some(book) = books.book.as_ref().filter(|_| !books.stale) {
             return book.clone();
         }
-        let feeds = match self.swap_feeds(&books.lines) {
+        let feeds = self.store.heads().and_then(|heads| {
+            books.only(&heads.iter().map(|head| head.feed).collect());
+            self.read_back_dropped(&mut books)?;
+            self.swap_feeds(&books.lines, &heads)
+        });
+        let feeds = match feeds {
             Ok(feeds) => feeds,
             Err(error) => {
                 // An empty book would look as if nobody owed anybody anything, so the last good one stays.
@@ -213,6 +303,27 @@ impl Engine {
                 .people
                 .extend(ring.debts.iter().map(|debt| debt.debtor)); // everybody in it owes somebody
         }
+        let me = self.me();
+        let with_me =
+            |deal: &&credit::Deal| [Some(deal.order.author), deal.order.to].contains(&Some(me));
+        let mut partners = BTreeSet::new();
+        for deal in book.deals.values().filter(with_me) {
+            let order = &deal.order;
+            partners.extend(
+                [Some(order.author), order.to, order.issuer]
+                    .into_iter()
+                    .flatten(),
+            );
+            partners.extend(deal.helps.iter().map(|help| help.by));
+        }
+        partners.extend(book.balances().filter_map(|(issuer, holder, _)| {
+            [issuer, holder]
+                .contains(&me)
+                .then_some(if issuer == me { holder } else { issuer })
+        }));
+        // Something of them may have been dropped before. Then the book is worked out once more.
+        books.stale |= !books.dropped.is_disjoint(&partners);
+        books.partners = partners;
         books.book = Some(book.clone());
         book
     }
@@ -268,6 +379,30 @@ impl Engine {
                     .map(|name| (name, MAX_ANSWER))
                     .collect::<Vec<_>>(),
             )?;
+        }
+        Ok(())
+    }
+
+    /// Say whose answer helped with a request that I made to anybody. That is the first one here that holds. From then on
+    /// it is kept, also when its author is dropped with other strangers.
+    fn give_thanks(&self, book: &Ledger) -> Result<()> {
+        let me = self.me();
+        let open = |deal: &&credit::Deal| {
+            let order = &deal.order;
+            order.author == me && order.to.is_none() && deal.thanked.is_none()
+        };
+        for deal in book.deals.values().filter(open) {
+            let Some(help) = deal.helps.iter().min_by_key(|help| (help.at, help.line)) else {
+                continue;
+            };
+            let line = self.store.entry(&help.line)?;
+            let Some(answer) = line.as_ref().and_then(|line| line.body.get("answer")) else {
+                continue;
+            };
+            self.store.know(&[help.by], PARTNER, self.now())?;
+            let body =
+                object! {"order" => deal.order.id, "line" => help.line, "answer" => answer.clone()};
+            self.say("thanks", body, &[], &[])?;
         }
         Ok(())
     }
@@ -407,6 +542,7 @@ impl Engine {
             self.ring(); // go on at once
         }
         self.fetch_answers(&book, now)?;
+        self.give_thanks(&book)?;
         self.clear_shelf(&book, now)?;
         // Trouble with one request stops no other.
         let mut done = Ok(());
@@ -422,7 +558,7 @@ impl Engine {
     fn do_duty(&self, duty: &Duty) -> Result<()> {
         match duty.task {
             Task::Work => Ok(()), // the crew does it
-            Task::Show | Task::Answer => self.show_file(duty),
+            Task::Show | Task::Answer | Task::Late => self.show_file(duty),
             Task::Ask => {
                 let mut nonce = [0; 32];
                 getrandom::fill(&mut nonce)
@@ -444,15 +580,46 @@ impl Engine {
                 self.say("circle", body, &[], &[]).map(|_| ())
             }
             // The owner of a kept file has gone quiet. It stays for one more whole window, in case they come back.
-            Task::Stop => {
-                let slot = format!("quiet:{}", duty.id);
-                if self.store.setting(&slot)?.is_none() {
-                    self.store
-                        .set_setting(&slot, Some(&self.now().to_string()))?;
-                }
-                Ok(())
-            }
+            Task::Stop => self.owner_is_quiet(&duty.id),
         }
+    }
+
+    /// A question about a file that this computer keeps has just come in. If its time was over while this computer was
+    /// here all along, its owner sent it too late. Nobody else can tell, and it costs the pay of that window. So the
+    /// file is only kept a little longer, unless a question comes in time again.
+    pub(crate) fn note_question(&self, line: &Entry) -> Result<()> {
+        let Some(id) = line.body.get("order").and_then(|id| reference(id).ok()) else {
+            return Ok(());
+        };
+        if !self.took(&id) {
+            return Ok(());
+        }
+        let book = self.book();
+        let Some(deal) = book.deals.get(&id) else {
+            return Ok(());
+        };
+        let Some(keep) = deal
+            .order
+            .keep
+            .as_ref()
+            .filter(|_| deal.order.author == line.feed)
+        else {
+            return Ok(());
+        };
+        let (now, over) = (self.now(), keep.answer_before(line.at));
+        if now >= over && self.here_since() < over {
+            self.owner_is_quiet(&id)?;
+        }
+        Ok(())
+    }
+
+    fn owner_is_quiet(&self, id: &Ref) -> Result<()> {
+        let slot = format!("quiet:{id}");
+        if self.store.setting(&slot)?.is_none() {
+            let now = self.now().to_string();
+            self.store.set_setting(&slot, Some(&now))?;
+        }
+        Ok(())
     }
 
     /// Give the space of files back whose time is over, or whose owner stayed away.
@@ -521,7 +688,13 @@ impl Engine {
             Ok(data[start..start + shelf::leaf_size(keep.size, i)].to_vec())
         };
         let answer = shelf::answer(&tree, &nonce, duty.window.unwrap_or(0), leaf)?;
-        self.deliver(&duty.id, Some(answer), duty.window)
+        self.deliver(&duty.id, Some(answer), duty.window)?;
+        // A question that came in time says that the owner is back.
+        let slot = format!("quiet:{}", duty.id);
+        if duty.task != Task::Late && self.store.setting(&slot)?.is_some() {
+            self.store.set_setting(&slot, None)?;
+        }
+        Ok(())
     }
 
     /// The bytes of a kept file, if every piece is here.

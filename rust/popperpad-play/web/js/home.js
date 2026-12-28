@@ -492,6 +492,12 @@ export function home() {
   return [
     hero(),
     unsure(it.unsure, it.unsure_waits),
+    it.clock_say &&
+      h(
+        "div",
+        { class: "wide" },
+        h("div", { class: "note", key: "clock" }, h("h2", {}, "Please check the clock"), h("p", {}, it.clock_say)),
+      ),
     panel(),
     asked && h("div", { class: "wide" }, keepTime(asked, { named: true })),
     h(

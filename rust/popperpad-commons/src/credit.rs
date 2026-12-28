@@ -404,7 +404,15 @@ pub fn closed_both_ways(a: &Entry, b: &Entry) -> bool {
 }
 
 /// The kinds of lines that something is computed from here.
-pub const KINDS: [&str; 6] = ["order", "deliver", "challenge", "give", "trust", "circle"];
+pub const KINDS: [&str; 7] = [
+    "order",
+    "deliver",
+    "challenge",
+    "give",
+    "trust",
+    "circle",
+    "thanks",
+];
 
 /// What one of them can say.
 enum Swap {
@@ -422,6 +430,8 @@ enum Swap {
         window: u64,
         nonce: Bytes,
     },
+    /// The answer that helped, in the words of the person who had asked anybody: the order and the line with the answer.
+    Thank(Ref, Ref),
     Propose(Circle),
     Agree(Ref),
     Close(Ref, bool),
@@ -448,6 +458,12 @@ impl Swap {
                     window: body.between("window", 0, MAX_TIMES)?,
                     nonce: bytes32(body.at("nonce").as_str().unwrap_or_default())?,
                 }
+            }
+            "thanks" => {
+                // The name of the answer makes the thankful one keep its bytes.
+                let body = said(line, "thanks", &["order", "line", "answer"])?;
+                body.reference("answer")?;
+                Self::Thank(body.reference("order")?, body.reference("line")?)
             }
             "circle" if line.body.get("edges").is_some() => Self::Propose(Circle::read(line)?),
             "circle" if line.body.get("agree").is_some() => {
@@ -520,6 +536,11 @@ pub struct Deal {
     pub asked: BTreeMap<u64, Question>,
     /// Kept file: window that was asked about -> what came of it.
     pub windows: BTreeMap<u64, State>,
+    /// A request to anybody: the first line with an answer that its author thanked for. An answer is public as soon as it
+    /// is there, and everybody can hand in a copy of it. So only this one says whose work it was.
+    pub thanked: Option<Ref>,
+    /// Kept file: missed windows whose question got a right answer later. Then the file was not lost.
+    pub late: BTreeSet<u64>,
     /// Kept file: windows that count because the owner did not ask.
     pub silent: u64,
     /// Kept file: windows without a question that do not count, because the keeper had failed the question before.
@@ -538,6 +559,8 @@ impl Deal {
             wrong: Vec::new(),
             asked: BTreeMap::new(),
             windows: BTreeMap::new(),
+            thanked: None,
+            late: BTreeSet::new(),
             silent: 0,
             void: 0,
         }
@@ -913,6 +936,8 @@ struct Later {
     tries: BTreeMap<Ref, Vec<Try>>,
     /// (owner, order, window, question)
     questions: Vec<(Key, Ref, u64, Question)>,
+    /// (author, order, the line that helped)
+    thanks: Vec<(Key, Ref, Ref)>,
     /// (who, circle, line, date, what the closer says or `None` for a yes)
     says: Vec<(Key, Ref, Ref, u64, Option<bool>)>,
     /// Lines that may spend promises, in the order of each feed.
@@ -945,6 +970,13 @@ pub fn fold_feeds<'a>(
     }
     for (owner, order, window, question) in later.questions {
         book.question(owner, &order, window, question);
+    }
+    for (author, order, line) in later.thanks {
+        let deal = book.deals.get_mut(&order);
+        let deal = deal.filter(|deal| deal.order.author == author && deal.order.to.is_none());
+        if let Some(deal) = deal {
+            deal.thanked.get_or_insert(line);
+        }
     }
     let mut desk = Desk {
         feeds: &feeds,
@@ -1037,6 +1069,7 @@ impl Ledger {
                 };
                 later.questions.push((who, order, window, question));
             }
+            Swap::Thank(order, line) => later.thanks.push((who, order, line)),
             Swap::Propose(circle) => {
                 later.spends.push((who, id));
                 // A proposal is its author's own yes.
@@ -1143,6 +1176,15 @@ impl Desk<'_> {
                 .rule(to, mine(Some(window)), before, asked.line, check)
                 .note(deal);
             deal.windows.insert(window, state);
+            if state == State::Missed {
+                let after = mine(Some(window)).iter().filter(|mine| mine.at >= before);
+                let mut after = after.filter_map(|mine| mine.answer).take(MAX_TRIES);
+                let right =
+                    |answer| matches!(self.checked(asked.line, answer, check), Some(Some(_)));
+                if after.any(right) {
+                    deal.late.insert(window);
+                }
+            }
         }
         // A question for a window that is over would already be in the owner's feed. Windows without one count from the
         // first time the file was shown until a question fails, and again from the next one that is answered.
@@ -1526,6 +1568,9 @@ pub enum Task {
     Show,
     /// Answer the owner's question in a window: publish `deliver`.
     Answer,
+    /// The time to answer is over. Publish the same `deliver` all the same: whoever can still answer has not lost the file,
+    /// and maybe the question was sent too late.
+    Late,
     /// Ask about a file somebody keeps for me: publish `challenge` with 32 fresh random bytes.
     Ask,
     /// Everybody agreed: publish `circle` with `close`.
@@ -1610,6 +1655,16 @@ pub fn duties(book: &Ledger, me: Key, now: u64) -> Vec<Duty> {
             if deal.windows.get(window) == Some(&State::Open) {
                 let before = keep.answer_before(asked.at);
                 add(Task::Answer, before, Some(*window), Some(asked.nonce));
+            }
+            let open = matches!(deal.windows.get(window), Some(State::Open | State::Missed));
+            let over = keep.answer_before(asked.at);
+            if open && now >= over && !deal.late.contains(window) {
+                add(
+                    Task::Late,
+                    over + keep.every,
+                    Some(*window),
+                    Some(asked.nonce),
+                );
             }
         }
         // Ask in every window, heard from or not: a keeper who was silent can still add a line with an old date.

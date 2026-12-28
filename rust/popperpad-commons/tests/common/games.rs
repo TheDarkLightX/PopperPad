@@ -149,6 +149,7 @@ pub fn sweep_round(
     world.now = start;
     world.check_in(game, cast.witnesses);
     assert!(world.host(game, "host").contains(&format!("deal {n}")));
+    world.stamp(game, cast.witnesses); // they confirm that the work was shown at once
     world.now += 40;
     let dealt = deliver(world, game, n, cast.lazy);
     world.stamp(game, cast.witnesses);

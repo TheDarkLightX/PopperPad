@@ -2,8 +2,8 @@
 //!
 //! Asking twice gives the same answer, so a computer that crashed simply asks again.
 
-use crate::facts::{round_at, window, Facts, Said, Shown, World};
-pub use crate::host::{host_move, Desk};
+use crate::facts::{round_at, window, Facts, Said, Shown, Upto, World};
+pub use crate::host::{host_move, invitations, Desk};
 use crate::name::{Key, Ref};
 use crate::pages::First;
 use crate::replay::Game;
@@ -105,9 +105,16 @@ fn answers(facts: &Facts, game: &Game, now: u64, world: &dyn World) -> Vec<Ref> 
     out
 }
 
-/// The lock of the current round and the values that other witnesses dropped for it.
+/// The first page of the current round, so that everybody knows since when it could be seen, and the values that other
+/// witnesses dropped for a lock.
 fn draws(facts: &Facts, game: &Game, me: Key, now: u64) -> Vec<Ref> {
     let mut out = Vec::new();
+    if facts.terms.dealt() {
+        let last = game.rounds.last();
+        let last = last.filter(|round| now < window(&facts.terms, round.n).shown);
+        out.extend(last.map(|round| round.first_line));
+        return out;
+    }
     let current = game.rounds.last().filter(|round| round.settle.is_none());
     let Some((round, First::Lock(page))) = current.map(|round| (round, &round.first)) else {
         return out;
@@ -133,6 +140,9 @@ fn draws(facts: &Facts, game: &Game, me: Key, now: u64) -> Vec<Ref> {
 fn entries(facts: &Facts, game: &Game, me: Key, now: u64) -> Vec<Ref> {
     let terms = &facts.terms;
     let started = round_at(terms, now);
+    if game.finished(terms) {
+        return Vec::new();
+    }
     if terms.dealt() {
         let n = started.map_or(0, |n| n + 1);
         let open = n < terms.clock.rounds && now >= window(terms, n).asks_from;
@@ -183,7 +193,8 @@ fn worth_it<T>(
         *on_seat.entry(seat).or_insert(0) += 1;
         take(who, MOST_TRIES);
     }
-    for who in queue(&facts.terms, n, &game.history, &seated) {
+    // Which keys of a crowded seat a witness confirms is its own choice, and the host can only let in those.
+    for who in queue(&facts.terms, n, &game.history, &seated, &Upto::new()) {
         let keys = on_seat.entry(&seated[&who]).or_insert(0);
         if mine(&who) == 0 && *keys < MOST_ON_SEAT {
             *keys += 1;
@@ -201,7 +212,8 @@ fn worth_it<T>(
 
 /// Who has a seat as far as a stamper can tell: by work here, by work elsewhere that a page of this game counted, or
 /// as a guest of somebody like that.
-fn known_seats<'a>(
+#[must_use]
+pub fn known_seats<'a>(
     facts: &Facts,
     game: &Game,
     people: impl Iterator<Item = &'a Key>,
@@ -213,10 +225,12 @@ fn known_seats<'a>(
         &BTreeMap::new(),
     )
     .own;
-    own.extend(&game.history.vouched);
+    let awake = |who: &&Key| !game.history.resting.contains(who);
+    own.extend(game.history.vouched.iter().filter(awake));
     let host = |who: &Key| -> Option<Key> {
         let first = (*who, Key([0; 32]));
-        let known = facts.vouches.range(first..).take_while(|(by, _)| by == who);
+        let known = facts.vouches.range(first..).map(|(pair, _)| pair);
+        let known = known.take_while(|(by, _)| by == who);
         let mut friends = known.map(|(_, friend)| *friend);
         friends.find(|friend| own.contains(friend) && facts.invited(*who, *friend))
     };
@@ -246,7 +260,8 @@ pub fn check_in(facts: &Facts, game: &Game, me: Key, now: u64) -> Option<Move> {
     let open = game.rounds.iter().filter(|round| round.settle.is_none());
     let due = open.map(|round| window(terms, round.n).due);
     let next = game.rounds.len() as u64;
-    let close = (next < terms.clock.rounds).then(|| window(terms, next).close);
+    let more = next < terms.clock.rounds && !game.finished(terms);
+    let close = more.then(|| window(terms, next).close);
     let passed = due.chain(close).filter(|at| *at <= now).max()?;
     let nothing = object! {"game" => terms.id, "seen" => Vec::<Ref>::new()};
     (mine < passed).then(|| Move::plain("stamp", nothing))

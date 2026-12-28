@@ -12,7 +12,7 @@ use popperpad_commons::rounds::{
     commitment, deal_page, gather, window, Elsewhere, History, Invited, Seating, Step,
 };
 use popperpad_commons::terms::{Clock, Terms};
-use popperpad_commons::{object, plan, Json, Key, Ref};
+use popperpad_commons::{moves, object, plan, Json, Key, Ref};
 use std::collections::{BTreeMap, BTreeSet};
 
 const THREE: [&str; 3] = ["wit", "wit2", "wit3"];
@@ -496,7 +496,16 @@ fn a_duel_pays_the_first_valid_proof_and_nobody_after_it() {
     let game = world.open("host", &duel());
     relay_round(&mut world, &game, 0, PLAIN, &[("ana", 0)]);
     relay_round(&mut world, &game, 1, PLAIN, &[("ben", 1), ("ana", 1)]);
-    relay_round(&mut world, &game, 2, PLAIN, &[("eve", 1)]);
+    // Nothing is left to win, so nobody seals, confirms or locks any more.
+    let got = world.read(&game);
+    assert!(got.finished(&game));
+    world.now = window(&game, 2).start + 5;
+    assert!(plan::sealing(&world.facts(&game), &got, world.id("eve"), world.now).is_none());
+    seal(&mut world, &game, 2, &[("eve", 1)]);
+    world.now = window(&game, 2).close;
+    assert!(moves::check_in(&world.facts(&game), &got, world.id("wit"), world.now).is_none());
+    world.check_in(&game, &["wit"]);
+    assert!(world.host(&game, "host").is_empty());
     let got = world.read(&game);
     assert_eq!(got.owed.values().sum::<u64>(), 1_000);
     assert!(!got.owed.contains_key(&world.id("eve")) && got.faults.is_empty());

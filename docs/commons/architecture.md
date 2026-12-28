@@ -53,6 +53,16 @@ An answer is sealed as the hash of game, round, player, answer and a secret numb
 anybody else. Players open once most witnesses have confirmed the list. If the list came too late or a draw failed, the
 round is repeated with the same sealed answers and takes no new ones.
 
+## Lines that keep others in the picture
+
+- **`thanks`** names the answer that helped with a request to anybody. An answer is public as soon as it is there, and
+  everybody can hand in a copy. The asker's computer writes this line by itself for the first answer that holds.
+- **`copies`** carries the contradicting lines of somebody else that a host's pages rest on. A reader who refused them
+  for lack of room finds them there.
+
+Whatever a page names and a reader lacks is asked for by name, and finds room even where the limit for contradictions is
+reached.
+
 ## The engine
 
 The engine writes nothing that does not follow from the store. After a crash it looks at the lines and goes on. Secrets
@@ -69,6 +79,12 @@ Checking a stranger's answer can mean running a stranger's program, so three thi
   one whose bytes have not arrived, so nothing is concluded from it and nobody is blamed. Between long turns the engine
   rests as long as it worked. Results are kept, so nothing is checked twice.
 - Swaps between two strangers are not checked at all, and games you only looked at are checked while the page is open.
+
+A signed date cannot be taken back, so a computer that starts, wakes up or finds its clock changed writes nothing by
+itself at first. Computers tell each other the time when they exchange lines. When another one says the same, or after a
+minute, it goes on. If they differ, it waits five minutes, and the page asks its owner to look at the clock.
+
+People who are only named in a problem you looked at keep a place on your disk as long as you follow it, and no longer.
 
 The helper's off switch, the battery and the temperature are watched by a thread of their own, so stopping never waits
 for a check.
@@ -120,9 +136,9 @@ What this does not do:
 - **The switch forgives.** Two stories stop counting as proof, even if they were told long before anybody could break a
   key. So it should stay off until there is a reason. The lines themselves hold enough to tell a real double story, with
   both sides covered, from a forged one (`Cover::proves`), but the store does not keep all of them yet.
-- **It does not keep a forger from being a nuisance.** The store keeps the chain that came first, and beside it only a
-  limited amount of lines that contradict it. It does not look at second signatures when it chooses. Somebody who can
-  forge lines could fill that space, or make a person's own computer stop and ask who else is writing.
+- **It does not keep a forger from being a nuisance.** With the switch on, covered lines find room even if forged ones
+  were there first. But somebody who can forge lines could still make a person's own computer stop and ask who else is
+  writing.
 - **Nothing here is secret.** Lines are public, and many relays are reached over plain http. What travels proves itself,
   so there is no recorded traffic that a later computer could open. There are no zero-knowledge proofs built on
   pairings either, which would fall together with Ed25519.

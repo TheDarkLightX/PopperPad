@@ -19,6 +19,7 @@ use crate::name::{Key, Ref};
 use crate::pages::Settle;
 use crate::replay::{self, Game};
 use crate::rounds::{window, Facts, Said, Table};
+use crate::seats::{LOBBY, MOST_ON_SEAT};
 use crate::shelf::DAY;
 use crate::terms::{Play, Reward, Terms};
 use crate::value::{bad, MAX_INT};
@@ -183,6 +184,12 @@ impl Deeds {
             at,
             line,
         };
+        // Which answer each line opened, and who had opened an answer in the rounds before.
+        let openings = facts.opened.values().flat_map(BTreeMap::values).flatten();
+        let opened: BTreeMap<Ref, Ref> = openings
+            .map(|said| (said.mark.id, said.what.answer))
+            .collect();
+        let mut public: BTreeMap<Ref, BTreeSet<Key>> = BTreeMap::new();
         // One card for each person, with the best they reached.
         let mut cards = BTreeMap::new();
         let mut record = match terms.reward {
@@ -202,10 +209,41 @@ impl Deeds {
                         .collect()
                 }
                 Settle::Scored(page) => {
-                    // An answer that does not beat what is public already helps nobody.
-                    let useful = |score: u64| terms.drawn() || score > record;
-                    let held = page.scores.iter().filter(|row| useful(row.2));
-                    held.map(|(who, _, _, line)| (*who, 1, *line)).collect()
+                    // An answer that does not beat what is public already helps nobody, and neither does a program that
+                    // somebody else has opened in an earlier round.
+                    let copied = |who: &Key, line: &Ref| {
+                        let first = opened.get(line).and_then(|answer| public.get(answer));
+                        first.is_some_and(|who_had| !who_had.contains(who))
+                    };
+                    let useful = |(who, _, score, line): &&(Key, String, u64, Ref)| {
+                        if terms.drawn() {
+                            !copied(who, line)
+                        } else {
+                            *score > record
+                        }
+                    };
+                    // More newcomers with the same score than fit on a seat are most likely one person with many keys.
+                    let crowd = |score: u64| {
+                        let same = page
+                            .scores
+                            .iter()
+                            .filter(|row| row.1 == LOBBY && row.2 == score);
+                        same.count() > MOST_ON_SEAT
+                    };
+                    let mut held: Vec<_> = page.scores.iter().filter(useful).collect();
+                    if !terms.drawn() {
+                        held.retain(|row| row.1 != LOBBY || !crowd(row.2));
+                    }
+                    let held = held
+                        .into_iter()
+                        .map(|(who, _, _, line)| (*who, 1, *line))
+                        .collect();
+                    for (who, _, _, line) in &page.scores {
+                        if let Some(answer) = opened.get(line) {
+                            public.entry(*answer).or_default().insert(*who);
+                        }
+                    }
+                    held
                 }
             };
             for (who, units, line) in &held {
@@ -220,8 +258,11 @@ impl Deeds {
             if let Settle::Scored(page) = settle {
                 if !terms.drawn() && page.record > record {
                     let best = page.scores.iter().map(|row| row.2).max();
-                    for (who, _, _, line) in page.scores.iter().filter(|row| Some(row.2) == best) {
-                        cards.insert(*who, card(terms, *who, (record, page.record), at, *line));
+                    let winners = || page.scores.iter().filter(|row| Some(row.2) == best);
+                    let others = winners().count() - 1;
+                    for (who, _, _, line) in winners() {
+                        let moved = (record, page.record);
+                        cards.insert(*who, card(terms, *who, moved, others, at, *line));
                     }
                 }
                 record = page.record;
@@ -276,7 +317,9 @@ impl Deeds {
             at,
             line,
         };
-        for help in &deal.helps {
+        // Everybody can hand in a copy of an answer to an open request, so only the one that was thanked for is a deed.
+        let helps = deal.helps.iter();
+        for help in helps.filter(|help| order.to.is_some() || deal.thanked == Some(help.line)) {
             // Nobody answers a request before it is made.
             let at = help.at.max(order.at);
             let units = if order.keep.is_some() { 1 } else { help.units };
@@ -321,12 +364,18 @@ impl Deeds {
     }
 }
 
-fn card(terms: &Terms, by: Key, (from, to): (u64, u64), at: u64, line: Ref) -> Find {
-    let text = if terms.play == Play::Duel {
+/// `others` had an answer that is just as good in the same round.
+fn card(terms: &Terms, by: Key, (from, to): (u64, u64), others: usize, at: u64, line: Ref) -> Find {
+    let mut text = if terms.play == Play::Duel {
         "Settled it. One answer was enough, and anybody can check it again.".to_owned()
     } else {
         format!("Moved the record from {from} to {to}.")
     };
+    match others {
+        0 => {}
+        1 => text += " One other key did the same in that round.",
+        _ => text += &format!(" {others} other keys did the same in that round."),
+    }
     Find {
         by,
         host: terms.host,
@@ -342,7 +391,8 @@ fn card(terms: &Terms, by: Key, (from, to): (u64, u64), at: u64, line: Ref) -> F
 /// that `credit::Task::Stop` asks a keeper to wait.
 const SILENCE: u64 = 2;
 
-/// The window in which a keeper who had taken a file in could not show it any more.
+/// The window in which a keeper who had taken a file in could not show it any more. Whoever gave a right answer after
+/// its time still had the file, and maybe the question came too late.
 ///
 /// One lost file is one broken promise, however many questions it fails, and an owner who asks with old dates cannot
 /// make more of it either. Nobody is blamed whose owner had been silent before.
@@ -352,6 +402,7 @@ fn lost_at(deal: &Deal) -> Option<u64> {
     for (window, state) in &deal.windows {
         match state {
             State::Done => since = window + 1,
+            State::Missed if deal.late.contains(window) => since = window + 1,
             State::Missed | State::Refused if window - since < SILENCE => return Some(*window),
             _ => {}
         }

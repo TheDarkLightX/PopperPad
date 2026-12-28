@@ -45,11 +45,28 @@ impl LocalDesk {
                 now < deal.order.due || deal.order.author == me || deal.order.to == Some(me)
             })
             .partition(|deal| deal.order.author == me || deal.order.to == Some(me));
+        // Requests from strangers cost them nothing, so they cannot push anything else out of sight.
+        let contacts = self.engine.contacts();
+        let (mut own, mut strange): (Vec<&Deal>, Vec<&Deal>) = own.into_iter().partition(|deal| {
+            let author = deal.order.author;
+            author == me || contacts.contains(&author) || self.engine.took(&deal.order.id)
+        });
+        let newest = |deal: &&Deal| std::cmp::Reverse((deal.order.at, deal.order.id));
+        strange.sort_by_key(newest);
+        let (mut each, asked) = (BTreeMap::new(), strange.len());
+        strange.retain(|deal| {
+            let count = each.entry(deal.order.author).or_insert(0);
+            *count += 1;
+            *count <= OFFERS_EACH
+        });
+        strange.truncate(MOST_ASKED);
+        let hidden = asked - strange.len();
+        own.extend(strange);
         let open = others
             .into_iter()
             .filter(|deal| deal.order.to.is_none() && deal.state == State::Open);
         let mut orders: Vec<&Deal> = own.into_iter().chain(open.take(MOST_ASKED)).collect();
-        orders.sort_by_key(|deal| std::cmp::Reverse((deal.order.at, deal.order.id)));
+        orders.sort_by_key(newest);
         let kept = book.deals.values().filter(|deal| deal.order.keep.is_some());
         let kept = kept.filter(|deal| {
             deal.order.author == me
@@ -59,7 +76,7 @@ impl LocalDesk {
             "people" => self.swap_people(&book)?,
             "offers" => self.offers(now)?,
             "orders" => orders.into_iter().map(|deal| self.order_json(deal)).collect::<Vec<_>>(),
-            "circles" => self.circles(&book, now),
+            "circles" => self.circles(&book, now), "hidden" => hidden,
             "shelf" => kept.map(|deal| self.shelf_json(deal, now)).collect::<Vec<_>>(),
         })
     }
@@ -275,11 +292,17 @@ impl LocalDesk {
     /// The first request to me that waits for an answer: (request, who asks, what).
     pub(super) fn asked_of_me(&self) -> Result<Option<(Ref, String, String)>, Refuse> {
         let (book, me, now) = (self.engine.book(), self.engine.me(), self.engine.now());
-        let waiting = book.deals.values().find(|deal| {
+        let waiting = book.deals.values().filter(|deal| {
             deal.order.to == Some(me)
                 && deal.state == State::Open
                 && now < deal.order.due
                 && !self.engine.took(&deal.order.id)
+        });
+        // Somebody the owner knows goes first, and of the others whoever asked last.
+        let contacts = self.engine.contacts();
+        let waiting = waiting.max_by_key(|deal| {
+            let order = &deal.order;
+            (contacts.contains(&order.author), order.at, order.id)
         });
         Ok(waiting.map(|deal| {
             let family = popperpad_kernels::get(&deal.order.family);

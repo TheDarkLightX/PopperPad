@@ -31,6 +31,12 @@ impl Clock {
         Self(Arc::new(tell))
     }
 
+    /// The same clock for somebody who only wants to be told the time.
+    #[must_use]
+    pub fn teller(&self) -> Arc<dyn Fn() -> u64 + Send + Sync> {
+        self.0.clone()
+    }
+
     #[must_use]
     pub fn now(&self) -> u64 {
         (self.0)()

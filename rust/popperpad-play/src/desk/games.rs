@@ -3,9 +3,11 @@
 use super::{field, unknown, with, Answer, LocalDesk, Refuse};
 use crate::engine::{best_answer, dealt_to, seal_from, Best, Known, View};
 use crate::events::{broke, grouped};
+use popperpad_commons::moves;
 use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::pages::{First, Scored, Settle, Void};
 use popperpad_commons::rounds::{round_at, window, Step, World};
+use popperpad_commons::seats::MOST_NEW;
 use popperpad_commons::terms::{Play, Reward, Terms};
 use popperpad_commons::{object, Error, Json};
 use popperpad_kernels::{proof, read_answer, write_answer, Family};
@@ -182,6 +184,10 @@ pub(super) fn everybody(view: &View) -> BTreeSet<Key> {
         .collect()
 }
 
+/// Games of people the owner does not know that the list shows, and how many of them one person may have there.
+const STRANGE_GAMES: usize = 60;
+const GAMES_EACH: usize = 3;
+
 impl LocalDesk {
     pub(super) fn game_list(&self) -> Answer {
         let now = self.engine.now();
@@ -199,9 +205,30 @@ impl LocalDesk {
                 known.terms.id,
             )
         });
-        Ok(
-            object! {"games" => games.iter().map(|known| self.brief(known, now)).collect::<Vec<_>>()},
-        )
+        // Anybody can announce games without end. Those of strangers are only shown in part, and nobody fills the list
+        // alone.
+        let contacts = self.engine.contacts();
+        let (mut hosts, mut strange, all) = (BTreeMap::new(), 0, games.len());
+        games.retain(|known| {
+            let host = known.terms.host;
+            if host == self.engine.me()
+                || contacts.contains(&host)
+                || self.engine.follows(&known.terms)
+            {
+                return true;
+            }
+            let of_host = hosts.entry(host).or_insert(0);
+            *of_host += 1;
+            if *of_host > GAMES_EACH || strange >= STRANGE_GAMES {
+                return false;
+            }
+            strange += 1;
+            true
+        });
+        Ok(object! {
+            "games" => games.iter().map(|known| self.brief(known, now)).collect::<Vec<_>>(),
+            "hidden" => all - games.len(),
+        })
     }
 
     pub(super) fn brief(&self, known: &Known, now: u64) -> Json {
@@ -289,8 +316,54 @@ impl LocalDesk {
                 "faults" => self.faults(view), "rounds" => self.past(view), "board" => self.board(view, whole_board),
                 "map" => self.map(view, family), "waiting" => !view.whole(),
                 "mine" => self.engine.best(id).map(|best| object! {"score" => best.score, "by_hand" => best.by_hand}),
+                "place" => self.place(view), "no_room" => self.no_room(view),
             },
         ))
+    }
+
+    /// Which place the owner has: one of their own, one that a friend shares with them, or one for newcomers.
+    fn place(&self, view: &View) -> Json {
+        let me = self.engine.me();
+        let seat = moves::known_seats(&view.facts, &view.game, [me].iter()).remove(&me);
+        let holder = seat.and_then(|seat| Key::parse(&seat).ok());
+        match holder {
+            Some(who) if who == me => object! {"kind" => "own"},
+            Some(who) => object! {"kind" => "friend", "who" => self.person(&who)},
+            None => {
+                let terms = &view.facts.terms;
+                let earned = view.game.history.earned.get(&me).copied().unwrap_or(0);
+                // Patches still to be checked before they have a place of their own. In a sealed game prizes count.
+                let left = terms.bar.saturating_sub(earned).div_ceil(terms.size);
+                let resting = view.game.history.resting.contains(&me);
+                object! {
+                    "kind" => "new", "places" => if terms.dealt() { terms.lobby } else { MOST_NEW as u64 }, "patches" => terms.dealt().then_some(left),
+                    "resting" => resting, "counts" => !terms.honors.is_empty(),
+                }
+            }
+        }
+    }
+
+    /// The last closed round, if the owner's answer arrived for it and all the places were taken.
+    fn no_room(&self, view: &View) -> Option<u64> {
+        let me = self.engine.me();
+        let locked = view
+            .game
+            .rounds
+            .iter()
+            .rev()
+            .find_map(|round| match &round.first {
+                First::Lock(page) => Some(page),
+                First::Deal(_) => None,
+            })?;
+        let close = window(&view.facts.terms, locked.round).close;
+        // Only what most witnesses saw before the close had a claim to a place.
+        let mut sent = view.facts.sealed.values().filter(|said| {
+            said.mark.by == me
+                && said.what.round == locked.round
+                && view.facts.seen_by_most(&said.mark.id, close)
+        });
+        let taken = locked.seals.iter().any(|(who, _)| *who == me);
+        (!taken && sent.next().is_some()).then_some(locked.round)
     }
 
     fn faults(&self, view: &View) -> Vec<Json> {

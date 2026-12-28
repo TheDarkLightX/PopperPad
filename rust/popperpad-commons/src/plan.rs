@@ -20,9 +20,9 @@ pub struct Task {
 
 /// Ask for the next round while its window is open.
 #[must_use]
-pub fn ask(facts: &Facts, me: Key, shards: u64, now: u64) -> Option<Move> {
+pub fn ask(facts: &Facts, game: &Game, me: Key, shards: u64, now: u64) -> Option<Move> {
     let terms = &facts.terms;
-    if !terms.dealt() || shards == 0 {
+    if !terms.dealt() || shards == 0 || game.halted || game.finished(terms) {
         return None;
     }
     let next = round_at(terms, now).map_or(0, |n| n + 1);
@@ -81,7 +81,8 @@ pub fn work(facts: &Facts, game: &Game, me: Key, now: u64) -> Vec<Task> {
 /// the seal of the lock.
 #[must_use]
 pub fn sealing(facts: &Facts, game: &Game, me: Key, now: u64) -> Option<u64> {
-    if facts.terms.dealt() || game.halted || !game.history.carried.is_empty() {
+    let over = game.halted || game.finished(&facts.terms);
+    if facts.terms.dealt() || over || !game.history.carried.is_empty() {
         return None;
     }
     let n = round_at(&facts.terms, now)?;

@@ -3,6 +3,7 @@
 use super::{
     add_line, cost, feed, get, grow, held, names, new_feed, set, Db, Feed, Lane, Store, Unsure,
 };
+use popperpad_commons::bind;
 use popperpad_commons::entry::{self, MAX_BYTES};
 use popperpad_commons::name::{bytes32, Key, Ref};
 use popperpad_commons::Entry;
@@ -169,6 +170,8 @@ impl Store {
         taken: &mut Taken,
     ) -> Db<Vec<&'a [u8]>> {
         let mut feeds: BTreeMap<Key, Option<Feed>> = BTreeMap::new();
+        let mut needed: BTreeMap<Key, bool> = BTreeMap::new();
+        let strict = strict(db)?;
         let mut same =
             db.prepare_cached("SELECT 1 FROM entries WHERE feed = ? AND seq = ? AND raw = ?")?;
         let mut worth = Vec::new();
@@ -194,7 +197,12 @@ impl Store {
                 }
                 let size = raw.len() as u64;
                 let full = match head.split {
-                    Some(_) => apart + size > self.limits.apart,
+                    // Something of theirs may be needed. Which line that is shows only when it is read.
+                    Some(_) => {
+                        let needed = needed.entry(key);
+                        let needed = *needed.or_insert_with(|| !self.sought_of(&key).is_empty());
+                        apart + size > self.limits.apart && !needed && !strict
+                    }
                     // A line with a number that is taken may prove something, however full the feed is.
                     None => seq > head.seq && head.bytes + size > self.limits.feed(head.lane),
                 };
@@ -286,6 +294,10 @@ impl Store {
             return Ok(());
         };
         let (mut split, mut more) = (head.split, 0);
+        let mut needed = self.sought_of(&key);
+        if strict(db)? {
+            needed.extend(covered(&todo));
+        }
         for new in todo {
             let mut here = db.prepare_cached("SELECT 1 FROM entries WHERE ref = ?")?;
             if here.exists([new.id.0])? {
@@ -293,8 +305,14 @@ impl Store {
                 continue;
             }
             let size = more + cost(&new, names(&new.body).len());
-            let fits = apart + size <= self.limits.apart
-                && self.fits_lane(db, head.lane, head.bytes, size)?;
+            let fits = if needed.contains(&new.id) {
+                // As much again as the first chain may take up, however full that is.
+                head.bytes + size <= 2 * self.limits.feed(head.lane)
+                    && self.has_room(db, head.lane, size)?
+            } else {
+                apart + size <= self.limits.apart
+                    && self.fits_lane(db, head.lane, head.bytes, size)?
+            };
             // The first one is the proof, and that has to be kept.
             if split.is_some() && !fits {
                 taken.full.insert(key);
@@ -325,6 +343,33 @@ impl Store {
             .execute(params![split, mark.0, more, now, row])?;
         Ok(())
     }
+}
+
+/// Whether the owner only believes what the second signature covers.
+fn strict(db: &Connection) -> Db<bool> {
+    Ok(get(db, "app/strict")?.is_some())
+}
+
+/// Second signatures of one feed that are looked at in one batch. Each takes a millisecond, and the last ones cover
+/// everything before them.
+const MOST_BINDS: usize = 4;
+
+/// The lines of a batch that the second key of their feed stands behind. Whoever can forge the first signature can
+/// write lines without end, but none of these.
+fn covered(batch: &VecDeque<Entry>) -> BTreeSet<Ref> {
+    let by_name: BTreeMap<Ref, &Entry> = batch.iter().map(|line| (line.id, line)).collect();
+    let mut found = BTreeSet::new();
+    let binds = batch.iter().rev().filter(|line| line.kind == bind::KIND);
+    for last in binds.take(MOST_BINDS) {
+        if found.contains(&last.id) || bind::read(last).is_err() {
+            continue;
+        }
+        let mut next = Some(last);
+        while let Some(line) = next.filter(|line| found.insert(line.id)) {
+            next = line.prev.and_then(|before| by_name.get(&before).copied());
+        }
+    }
+    found
 }
 
 /// Where a line belongs in the first chain of a feed.

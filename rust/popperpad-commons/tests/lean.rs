@@ -8,7 +8,7 @@ use popperpad_commons::entry::{self, Draft, Entry};
 use popperpad_commons::facts::{gather, Facts, Mark, Reach, Shown, World};
 use popperpad_commons::pages::Deal;
 use popperpad_commons::pay::{per_unit, relay, share, Prices};
-use popperpad_commons::rounds::{admitted, History};
+use popperpad_commons::rounds::{admitted, History, Upto};
 use popperpad_commons::seats::{deal, level, LOBBY, MOST_SEATED};
 use popperpad_commons::seed::Bytes;
 use popperpad_commons::shelf::once_in;
@@ -216,7 +216,7 @@ fn twice_as_many_seats_as_fit_can_keep_a_newcomer_out() {
     let mut round = |n: u64, people: Range<usize>| {
         let seats: BTreeMap<Key, String> =
             people.map(|i| (person(i), person(i).to_string())).collect();
-        let page = admitted(&terms, n, &history, &seats);
+        let page = admitted(&terms, n, &history, &seats, &Upto::new());
         history.dealt(&Deal {
             game: terms.id,
             round: n,
