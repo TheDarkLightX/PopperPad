@@ -199,7 +199,11 @@ function story(p) {
     return "No swaps between you yet. Ask for something small, or offer a hand.";
   return [
     asked ? `Kept ${num(p.kept)} of ${many(asked, "promise")}. ` : "No promise has come due yet. ",
-    limit ? `You accept up to ${num(limit)} of theirs.` : "They haven't worked for you yet, so you'd be going first.",
+    limit
+      ? `You accept up to ${num(limit)} of theirs.`
+      : p.owes_me
+        ? "You went first: they haven't worked for you yet."
+        : "They haven't worked for you yet, so you'd be going first.",
   ];
 }
 
@@ -365,7 +369,17 @@ function reply(order, f) {
       repaint();
       return;
     }
-    void send("answer", "answer", { order: order.ref, answer: f.value }, "Sent. They check it on their own computer.");
+    // What the check says about it belongs next to the answer.
+    void act("answer", async () => {
+      try {
+        const got = await post("/api/swaps/answer", { order: order.ref, answer: f.value }, 120);
+        toast(got.say);
+        await refresh("/api/swaps");
+      } catch (error) {
+        if (error.code !== "wrong") throw error;
+        f.wrong = error.message;
+      }
+    });
   };
   return [
     app.home.helper.can_run &&

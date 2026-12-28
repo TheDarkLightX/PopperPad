@@ -3,6 +3,7 @@
 mod games;
 mod home;
 mod library;
+mod own;
 mod people;
 mod post;
 mod puzzles;
@@ -88,7 +89,7 @@ impl Desk for LocalDesk {
         let parts: Vec<&str> = path.trim_start_matches("/api/").split('/').collect();
         match parts[..] {
             ["helper"] => self.set_helper(body),
-            ["games"] => self.post_problem(field(body, "draft")?),
+            ["games"] => self.post_problem(body),
             ["games", id, "join"] => self.join(&name_of(id)?, body),
             ["games", id, "leave"] => self.leave(&name_of(id)?),
             ["games", id, "watch"] => self.watch(&name_of(id)?, body),

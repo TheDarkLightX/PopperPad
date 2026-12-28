@@ -468,3 +468,94 @@ fn five_thousand_new_keys_leave_everybody_we_know_untouched() {
     }
     assert_eq!(ann.store.entry(&own.id), Ok(Some(own)));
 }
+
+/// A small generator, so that a failure can be repeated.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as usize % sides
+    }
+}
+
+/// `POPPERPAD_SEEDS=100` tries that many.
+fn seeds() -> u64 {
+    let more = std::env::var("POPPERPAD_SEEDS").ok();
+    more.and_then(|text| text.parse().ok()).unwrap_or(3)
+}
+
+/// Honest people and keys that branch again and again write at random moments, and meetings happen in a random order.
+#[test]
+fn whatever_the_order_everybody_ends_with_the_same() {
+    for seed in 1..=seeds() {
+        let mut dice = Dice(seed);
+        let all: Vec<Computer> = (0..4).map(|_| Computer::new()).collect();
+        let relays: Vec<_> = all.iter().take(2).map(Computer::relay).collect();
+        // Everybody asks the first relay, some the second too.
+        for (i, computer) in all.iter().enumerate().skip(1) {
+            computer.knows(relays[0].address());
+            if i > 1 {
+                computer.knows(relays[1].address());
+            }
+        }
+        let mut cheats: Vec<Vec<Writer>> = (0..3).map(|i| vec![Writer::new(i)]).collect();
+        let mut people: Vec<_> = all.iter().map(Computer::me).collect();
+        people.extend(cheats.iter().map(|branches| branches[0].me.id));
+        for computer in &all {
+            computer.store.know(&people, "player", NOW).expect("known");
+        }
+        let mut now = NOW;
+        for step in 0..60 {
+            now += 1;
+            let here = &all[dice.roll(4)];
+            match dice.roll(5) {
+                0 => drop(here.say("note", object! {"step" => step})),
+                1 | 2 => {
+                    let branches = &mut cheats[dice.roll(3)];
+                    let which = dice.roll(branches.len());
+                    if branches.len() < 4 && dice.roll(4) == 0 {
+                        let twin = branches[which].twin();
+                        branches.push(twin);
+                    }
+                    let lines: Vec<_> = (0..=dice.roll(30))
+                        .map(|i| {
+                            branches[which].say(
+                                "note",
+                                object! {"step" => step, "branch" => which, "i" => i},
+                            )
+                        })
+                        .collect();
+                    // Only some of them reach this computer, so there are gaps.
+                    give(&here.store, &lines[dice.roll(lines.len())..]);
+                    give(&all[dice.roll(4)].store, &lines);
+                }
+                _ => drop(here.meet_at(now)),
+            }
+        }
+        let mut rounds = 0;
+        while all.iter().any(|computer| computer.all() != all[0].all()) {
+            rounds += 1;
+            assert!(rounds < 12, "seed {seed}: they never agree");
+            for computer in &all {
+                now += 1;
+                let report = computer.meet_at(now);
+                assert_eq!(report.lies, vec![], "seed {seed}");
+            }
+        }
+        let forks = all[0].store.forked().expect("a store");
+        for computer in &all {
+            assert_eq!(computer.store.forked(), Ok(forks.clone()), "seed {seed}");
+            let report = computer.meet_at(now);
+            assert_eq!((report.added, report.given), (0, 0), "seed {seed}");
+        }
+        println!(
+            "seed {seed}: {} lines, {} keys that branched, {rounds} rounds",
+            all[0].all().len(),
+            forks.len()
+        );
+    }
+}

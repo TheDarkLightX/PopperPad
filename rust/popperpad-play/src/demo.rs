@@ -34,7 +34,7 @@ impl Pond {
         let mine = Node::start(&home.join("mine"), pace, None)?;
         for node in others[1..].iter().chain([&mine]) {
             for old in node.engine.store.peers()? {
-                node.engine.store.drop_peer(&old.address)?;      // the host gets another port each time
+                node.engine.store.drop_peer(&old.address.to_string())?;      // the host gets another port each time
             }
             node.engine.store.add_peer(&address, "hand", node.engine.now())?;
         }

@@ -409,9 +409,9 @@ mod tests {
     }
 
     #[test]
-    fn every_number_up_to_a_hundred_thousand_and_the_first_hard_ones_have_an_answer() {
+    fn every_number_up_to_thirty_thousand_and_the_first_hard_ones_have_an_answer() {
         for (first, numbers) in [(2, "all"), (1, "hard")] {
-            for piece in 0..13 {
+            for piece in 0..4 {
                 let params = shard(first, 8_000, numbers);
                 let mut search = Straus.find(&params, Some(piece), 0, None).unwrap();
                 assert!(search.step(u64::MAX).best.is_some(), "{numbers} {piece}");

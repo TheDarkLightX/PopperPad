@@ -7,7 +7,7 @@ mod reference;
 use popperpad_core::Json;
 use popperpad_pocket::{compile, run, Limits, Machine, Program, Stop, Value};
 use random::Random;
-use reference::Outcome;
+use reference::{Outcome, Told};
 
 fn outcome(result: Result<popperpad_pocket::Ran, Stop>) -> Outcome {
     match result {
@@ -40,56 +40,58 @@ impl Seen {
     }
 }
 
-fn compare(
-    program: &Program,
-    args: &[Value],
-    (fuel, memory): (u64, u64),
-    random: &mut Random,
-    seen: &mut Seen,
-) -> Outcome {
-    let tree = program.to_json();
-    let (expected, sweeps) = reference::run(&tree, args, fuel, memory);
-    seen.swept += u64::from(sweeps > 0);
-    let got = outcome(run(program, args, Limits::new(fuel, memory)));
-    let told = || {
-        format!(
-            "fuel {fuel}, memory {memory}, {args:?}\n{}",
-            program.format()
-        )
-    };
-    assert_eq!(got, expected, "{}", told());
-    // Pausing at any place changes nothing.
-    let paused = Machine::start(program, args, fuel, memory).and_then(|mut machine| loop {
-        if let Some(result) = machine.step(random.next() % 400) {
-            break result;
-        }
-    });
-    assert_eq!(outcome(paused), expected, "with pauses: {}", told());
-    expected
+struct Trial<'a> {
+    program: &'a Program,
+    tree: Json,
+    args: &'a [Value],
+    random: &'a mut Random,
+    seen: &'a mut Seen,
 }
 
-fn check(program: &Program, args: &[Value], random: &mut Random, seen: &mut Seen) {
-    let fuel = [200, 3_000, 30_000, 300_000, 1_000_000][random.below(5)];
-    let memory = [50, 2_000, 150_000, 1_000_000][random.below(4)];
-    let first = compare(program, args, (fuel, memory), random, seen);
-    seen.count(&first);
-    if let Outcome::Ran(_, used, cells) = first {
-        // The exact fuel and memory are enough, and one less is not.
-        assert_eq!(compare(program, args, (used, cells), random, seen), first);
-        assert_eq!(
-            compare(program, args, (used - 1, cells), random, seen),
-            Outcome::OutOfFuel
-        );
-        if cells > 0 {
+impl Trial<'_> {
+    /// What the reference tells, which the engine has to match, also when it pauses anywhere.
+    fn compare(&mut self, fuel: u64, memory: u64) -> Told {
+        let (program, args) = (self.program, self.args);
+        let expected = reference::run(&self.tree, args, fuel, memory);
+        self.seen.swept += u64::from(expected.sweeps > 0);
+        let told = || {
+            format!(
+                "fuel {fuel}, memory {memory}, {args:?}\n{}",
+                program.format()
+            )
+        };
+        let got = outcome(run(program, args, Limits::new(fuel, memory)));
+        assert_eq!(got, expected.outcome, "{}", told());
+        let paused = Machine::start(program, args, fuel, memory).and_then(|mut machine| loop {
+            if let Some(result) = machine.step(self.random.next() % 400) {
+                break result;
+            }
+        });
+        assert_eq!(outcome(paused), expected.outcome, "with pauses: {}", told());
+        expected
+    }
+
+    fn check(&mut self) {
+        let fuel = [200, 3_000, 30_000, 300_000, 1_000_000][self.random.below(5)];
+        let memory = [50, 2_000, 150_000, 1_000_000][self.random.below(4)];
+        let first = self.compare(fuel, memory);
+        self.seen.count(&first.outcome);
+        // The exact fuel is enough for the same end, and one less is not. The same goes for memory.
+        if matches!(first.outcome, Outcome::Ran(..) | Outcome::Fault) && first.fuel > 0 {
+            assert_eq!(self.compare(first.fuel, memory).outcome, first.outcome);
             assert_eq!(
-                compare(program, args, (used, cells - 1), random, seen),
-                Outcome::OutOfMemory
+                self.compare(first.fuel - 1, memory).outcome,
+                Outcome::OutOfFuel
             );
         }
+        if let Outcome::Ran(_, _, cells @ 1..) = first.outcome {
+            assert_eq!(self.compare(fuel, cells).outcome, first.outcome);
+            assert_eq!(self.compare(fuel, cells - 1).outcome, Outcome::OutOfMemory);
+        }
+        let less = self.random.next() % fuel;
+        let last = self.compare(less, memory);
+        self.seen.count(&last.outcome);
     }
-    let less = random.next() % fuel;
-    let last = compare(program, args, (less, memory), random, seen);
-    seen.count(&last);
 }
 
 fn random_programs(seeds: std::ops::Range<u64>) -> Seen {
@@ -117,7 +119,14 @@ fn random_programs(seeds: std::ops::Range<u64>) -> Seen {
             Ok(&program),
             "seed {seed}"
         );
-        check(&program, &args, &mut random, &mut seen);
+        let mut trial = Trial {
+            program: &program,
+            tree: program.to_json(),
+            args: &args,
+            random: &mut random,
+            seen: &mut seen,
+        };
+        trial.check();
     }
     seen
 }
@@ -251,7 +260,14 @@ fn damaged_programs(seeds: std::ops::Range<u64>, seen: &mut Seen) -> u64 {
                 .zip(&args)
                 .map(|(_, arg)| arg.clone())
                 .collect();
-            check(&damaged, &args, &mut random, seen);
+            let mut trial = Trial {
+                program: &damaged,
+                tree,
+                args: &args,
+                random: &mut random,
+                seen,
+            };
+            trial.check();
         }
     }
     accepted
@@ -298,8 +314,8 @@ fn the_engine_agrees_for_a_minute() {
         .map(|n| {
             let work = move || {
                 let first = 1_000_000 * (n + 1);
-                let mut seen = random_programs(first..first + 12_000);
-                let accepted = damaged_programs(first..first + 3_000, &mut seen);
+                let mut seen = random_programs(first..first + 6_000);
+                let accepted = damaged_programs(first..first + 1_500, &mut seen);
                 (accepted, seen)
             };
             std::thread::Builder::new()

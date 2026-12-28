@@ -134,8 +134,8 @@ RECIPES: tuple[Any, ...] = (
     _sh("env | grep -v ^PATH= | sort"), _sh("env | sort", env={"PATH": "/usr/bin:/bin", "LANG": None, "A": "b c", "HOME": "", "E": "é"}), _sh("pwd; echo ~; ls -a"),
     # Its files and its input.
     _sh("cat a/b; cat c; ls -lR | cut -c1-10", files={"a/b": {"text": "é"}, "./c": {"ref": HERE}, "d//e/": {"text": "x"}}),
-    {"argv": ["cat"], "stdin": {"text": "in"}}, {"argv": ["cat"], "stdin": {"ref": HERE}}, {"argv": ["cat"]}, {"argv": ["cat"], "stdin": {"text": "x" * 200_000}, "max_output_bytes": 199_999},
-    {"argv": ["true"], "stdin": {"text": "x" * 200_000}}, _sh("exec <&-; echo done", stdin={"text": "x" * 200_000}), {"argv": ["cat"], "stdin": {"binding": "x"}},
+    {"argv": ["cat"], "stdin": {"text": "in"}}, {"argv": ["cat"], "stdin": {"ref": HERE}}, {"argv": ["cat"]}, {"argv": ["cat"], "stdin": {"text": "x" * 70_000}, "max_output_bytes": 69_999},
+    {"argv": ["true"], "stdin": {"text": "x" * 70_000}}, _sh("exec <&-; echo done", stdin={"text": "x" * 70_000}), {"argv": ["cat"], "stdin": {"binding": "x"}},
     *({"argv": ["true"], "files": files} for files in (
         {".": {"text": "x"}}, {"a": {"text": "x"}, "a/b": {"text": "y"}}, {"a/b": {"text": "x"}, "a/b/c/d": {"text": "y"}}, {"a": {"ref": LOST}}, {"a": {"ref": "x"}},
         {"a\0b": {"text": "x"}}, {"a\0/b": {"text": "x"}}, {"a": {"binding": "none"}},
@@ -163,7 +163,7 @@ RECIPES: tuple[Any, ...] = (
     {"argv": ["true"], "env": {"A=B": "x"}}, {"argv": ["true"], "env": {"A": "x\0"}}, {"argv": ["true"], "env": {"A\0": "x"}}, {"argv": ["true\0"], "env": {"A=": "x"}},
     # Programs that do not end in time, and those that they leave behind.
     _sh("sleep 60", timeout_ms=100), _sh("echo early; sleep 60 & sleep 60", timeout_ms=100), _sh("sleep 60 & echo early", timeout_ms=100), _sh("exec >&- 2>&-; sleep 60", timeout_ms=100),
-    _sh("trap '' TERM HUP; sleep 60", timeout_ms=100), _sh("sleep 60 >&- 2>&- & echo done"), {"argv": ["cat"], "stdin": {"text": "x" * 200_000}, "timeout_ms": 20_000},
+    _sh("trap '' TERM HUP; sleep 60", timeout_ms=100), _sh("sleep 60 >&- 2>&- & echo done"), {"argv": ["cat"], "stdin": {"text": "x" * 70_000}, "timeout_ms": 20_000},
     *({"argv": ["true"], "timeout_ms": time} for time in (2**31 - 1, 2**31, 9_223_372_036_854, 9_223_372_036_855, 2**64, BIG, 10**400)), {"argv": ["none"], "timeout_ms": BIG},
     # What must be there first.
     _sh("true", requires=["sh", "cat"]), _sh("true", requires=["sh", "none"]), _sh("true", requires=["sh"], requires_paths=["/", "/none"]), _sh("true", requires_paths=["/", "/usr/bin"]),

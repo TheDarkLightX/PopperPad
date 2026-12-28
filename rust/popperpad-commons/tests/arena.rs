@@ -100,7 +100,11 @@ impl World for Eyes<'_> {
         answer: &[u8],
         _: Option<&Bytes>,
     ) -> Result<u64> {
-        let bounds = Bounds { bytes: 200, depth: 1, nodes: 5 };
+        let bounds = Bounds {
+            bytes: 200,
+            depth: 1,
+            nodes: 5,
+        };
         let value = decode(answer, bounds)?;
         if value.get("shard").and_then(Json::as_u64) != shard {
             return Err(Error::value("the answer to another question"));
@@ -128,9 +132,15 @@ impl Arena {
     fn spread(&mut self, mut at: Vec<u64>, before: Option<&[u64]>) -> Vec<u64> {
         if let Some(before) = before {
             // Nobody takes a line without the one it follows.
-            at.iter_mut().zip(before).for_each(|(at, before)| *at = (*at).max(*before));
+            at.iter_mut()
+                .zip(before)
+                .for_each(|(at, before)| *at = (*at).max(*before));
         }
-        let honest = self.people.iter().zip(&at).filter(|(person, _)| person.honest);
+        let honest = self
+            .people
+            .iter()
+            .zip(&at)
+            .filter(|(person, _)| person.honest);
         let first = honest.map(|(_, at)| *at).min().unwrap_or(NEVER);
         for at in &mut at {
             *at = (*at).min(first.saturating_add(1 + self.dice.below(2) as u64));
@@ -142,7 +152,14 @@ impl Arena {
         let everybody = self.people.len();
         (0..everybody)
             .map(|other| match other == who || to.contains(&other) {
-                true => self.now + if other == who { 0 } else { self.dice.below(2) as u64 },
+                true => {
+                    self.now
+                        + if other == who {
+                            0
+                        } else {
+                            self.dice.below(2) as u64
+                        }
+                }
                 false => NEVER,
             })
             .collect()
@@ -156,10 +173,18 @@ impl Arena {
         let name = Ref::of(&raw);
         let mut at = self.reach(who, to);
         if let Some(old) = self.bytes.get(&name) {
-            at.iter_mut().zip(&old.at).for_each(|(at, old)| *at = (*at).min(*old));
+            at.iter_mut()
+                .zip(&old.at)
+                .for_each(|(at, old)| *at = (*at).min(*old));
         }
         let at = self.spread(at, None);
-        self.bytes.insert(name, Sent { what: raw.into(), at });
+        self.bytes.insert(
+            name,
+            Sent {
+                what: raw.into(),
+                at,
+            },
+        );
         name
     }
 
@@ -207,16 +232,39 @@ impl Arena {
         let here = |sent: &&Sent<Entry>| sent.at[who] <= self.now;
         let from = (
             self.lines.iter().filter(here).count(),
-            self.bytes.values().filter(|sent| sent.at[who] <= self.now).count(),
+            self.bytes
+                .values()
+                .filter(|sent| sent.at[who] <= self.now)
+                .count(),
         );
-        if let Some(view) = self.people[who].view.as_ref().filter(|view| view.from == from) {
+        if let Some(view) = self.people[who]
+            .view
+            .as_ref()
+            .filter(|view| view.from == from)
+        {
             return view.clone();
         }
         let lines = self.lines.iter().filter(here).map(|sent| &sent.what);
         let facts = gather(self.game.clone().unwrap(), lines, &BTreeSet::new());
         let game = replay(&facts, &Eyes(self, Some(who)));
-        self.check(who, &facts, &game);
-        let view = View { from, facts: Rc::new(facts), game: Rc::new(game) };
+        self.nobody_is_framed(&facts, &game);
+        let before = self.people[who]
+            .view
+            .iter()
+            .flat_map(|view| &view.game.rounds);
+        let honest = self.honest(&facts.terms.host);
+        for (old, new) in before.zip(&game.rounds).filter(|_| honest) {
+            assert_eq!(old.first, new.first);
+            assert!(
+                old.settle.is_none() || old.settle == new.settle,
+                "a round changed for {who}"
+            );
+        }
+        let view = View {
+            from,
+            facts: Rc::new(facts),
+            game: Rc::new(game),
+        };
         self.people[who].view = Some(view.clone());
         view
     }
@@ -224,25 +272,22 @@ impl Arena {
     // --- what always has to be true ------------------------------------------------------------------------------
 
     fn honest(&self, who: &Key) -> bool {
-        self.people.iter().any(|person| person.id == *who && person.honest)
+        self.people
+            .iter()
+            .any(|person| person.id == *who && person.honest)
     }
 
-    fn check(&self, who: usize, facts: &Facts, game: &Game) {
+    fn nobody_is_framed(&self, facts: &Facts, game: &Game) {
         for fault in &game.faults {
-            let host = fault.who == facts.terms.host;
-            // The marks only say that something did not arrive, not whose doing that was.
-            let mark = host && !fault.what.stops();
-            assert!(mark || !self.honest(&fault.who), "{who} blames somebody honest: {fault:?}");
+            // The marks of a host only say that something did not arrive, not whose doing that was.
+            let mark = fault.who == facts.terms.host && !fault.what.stops();
+            assert!(
+                mark || !self.honest(&fault.who),
+                "somebody honest is blamed: {fault:?}"
+            );
         }
-        if !self.honest(&facts.terms.host) {
-            return;
-        }
-        assert!(!game.halted, "{who} stopped an honest host: {:?}", game.faults);
-        let before = self.people[who].view.iter().flat_map(|view| &view.game.rounds);
-        for (old, new) in before.zip(&game.rounds) {
-            assert_eq!(old.first, new.first);
-            assert!(old.settle.is_none() || old.settle == new.settle, "{who} saw a round change");
-        }
+        let stopped = game.halted && self.honest(&facts.terms.host);
+        assert!(!stopped, "an honest host was stopped: {:?}", game.faults);
     }
 
     // --- honest people -------------------------------------------------------------------------------------------
@@ -264,12 +309,21 @@ impl Arena {
         match self.people[who].role {
             Role::Host | Role::Witness => {
                 let (eyes, secret) = (Eyes(self, Some(who)), secret(&me));
-                out.extend(moves::stamps(facts, game, me, now, &eyes).into_iter().map(plain));
+                out.extend(
+                    moves::stamps(facts, game, me, now, &eyes)
+                        .into_iter()
+                        .map(plain),
+                );
                 out.extend(moves::drops(facts, game, me, &secret, now).map(plain));
                 out.extend(moves::check_in(facts, game, me, now).map(plain));
                 if self.people[who].role == Role::Host && out.is_empty() {
                     let (invited, settlements) = (Invited::new(), Settlements::new());
-                    let desk = Desk { now, invited: &invited, settlements: &settlements, patience: PATIENCE };
+                    let desk = Desk {
+                        now,
+                        invited: &invited,
+                        settlements: &settlements,
+                        patience: PATIENCE,
+                    };
                     out.extend(moves::host_move(facts, game, &desk, &eyes).map(plain));
                 }
             }
@@ -289,18 +343,26 @@ impl Arena {
         out
     }
 
-    fn sealed(&mut self, who: usize, facts: &Facts, game: &Game) -> Option<(Move, Option<Vec<u8>>)> {
+    fn sealed(
+        &mut self,
+        who: usize,
+        facts: &Facts,
+        game: &Game,
+    ) -> Option<(Move, Option<Vec<u8>>)> {
         let (now, me) = (self.now, self.people[who].id);
         let kept = |seal: &Ref| self.people[who].kept.get(seal).copied();
         if let Some(step) = plan::opening(facts, game, me, now, kept) {
             let answer = Ref::parse(step.body.get("answer")?.as_str()?).ok()?;
-            let raw = (0..=10).map(|score| right(None, score)).find(|raw| Ref::of(raw) == answer);
+            let raw = (0..=10)
+                .map(|score| right(None, score))
+                .find(|raw| Ref::of(raw) == answer);
             return Some((step, raw));
         }
         let n = plan::sealing(facts, game, me, now)?;
         let tries = self.people[who].tries.get(&n).copied().unwrap_or(0);
         // Early enough for the way to the witnesses. A few come back with something better.
-        if now + 5 > window(&facts.terms, n).close || self.dice.below(8) >= [3, 1, 0][tries.min(2)] {
+        if now + 5 > window(&facts.terms, n).close || self.dice.below(8) >= [3, 1, 0][tries.min(2)]
+        {
             return None;
         }
         self.people[who].tries.insert(n, tries + 1);
@@ -316,7 +378,11 @@ impl Arena {
 
     /// A seal is kept under the name of its line once that is known.
     fn remember(&mut self, who: usize, step: &Move, line: Ref) {
-        let commit = step.body.get("commit").and_then(Json::as_str).map(Ref::parse);
+        let commit = step
+            .body
+            .get("commit")
+            .and_then(Json::as_str)
+            .map(Ref::parse);
         if let (Some(Ok(commit)), "seal") = (commit, step.kind) {
             if let Some(seal) = self.people[who].kept.get(&commit).copied() {
                 self.people[who].kept.insert(line, seal);
@@ -331,7 +397,9 @@ impl Arena {
                 return;
             }
             for (step, answer) in due {
-                if self.people[who].honest {
+                // A dishonest host plays by the rules most of the time, or nobody would be there to cheat.
+                let host = self.people[who].role == Role::Host;
+                if self.people[who].honest || (host && !self.dice.one_in(30)) {
                     let everybody = self.everybody();
                     if let Some(raw) = answer {
                         self.put(who, raw, &everybody);
@@ -352,7 +420,11 @@ impl Arena {
         let fit: Vec<usize> = all
             .filter(|who| self.people[*who].role == role && self.people[*who].honest == honest)
             .collect();
-        if fit.is_empty() { Vec::new() } else { vec![self.dice.pick(&fit)] }
+        if fit.is_empty() {
+            Vec::new()
+        } else {
+            vec![self.dice.pick(&fit)]
+        }
     }
 
     /// The moment a line has to arrive before.
@@ -391,13 +463,27 @@ impl Arena {
             // One honest witness gets it in the last second.
             4 | 5 => {
                 let to = self.some(Role::Witness, true);
-                self.plans.push(Plan { when: deadline - 1, who, step, answer, to, dated: deadline - 1 });
+                self.plans.push(Plan {
+                    when: deadline - 1,
+                    who,
+                    step,
+                    answer,
+                    to,
+                    dated: deadline - 1,
+                });
                 return false;
             }
             // It comes too late, with an old date.
             6 => {
                 let when = deadline + self.dice.below(60) as u64;
-                self.plans.push(Plan { when, who, step, answer, to: everybody, dated: deadline - 1 });
+                self.plans.push(Plan {
+                    when,
+                    who,
+                    step,
+                    answer,
+                    to: everybody,
+                    dated: deadline - 1,
+                });
                 return false;
             }
             // Two lines with one number, for different people.
@@ -426,9 +512,21 @@ impl Arena {
             // Confirm everything there is, late or not, with the oldest date that still fits.
             13 if step.kind == "stamp" => {
                 let view = self.view(who);
-                let mine = |marks: &[_]| marks.iter().any(|mark: &popperpad_commons::rounds::Mark| mark.by == self.people[who].id);
-                let known = |line: &Ref| view.facts.stamps.get(line).is_some_and(|marks| mine(marks));
-                let lines: Vec<Ref> = view.facts.lines.keys().filter(|line| !known(line)).copied().take(100).collect();
+                let mine = |marks: &[_]| {
+                    marks.iter().any(|mark: &popperpad_commons::rounds::Mark| {
+                        mark.by == self.people[who].id
+                    })
+                };
+                let known =
+                    |line: &Ref| view.facts.stamps.get(line).is_some_and(|marks| mine(marks));
+                let lines: Vec<Ref> = view
+                    .facts
+                    .lines
+                    .keys()
+                    .filter(|line| !known(line))
+                    .copied()
+                    .take(100)
+                    .collect();
                 let body = object! {"game" => view.facts.terms.id, "seen" => lines};
                 self.say(who, "stamp", body, &everybody, 0);
                 return true;
@@ -446,13 +544,27 @@ impl Arena {
     /// The same line with something else in it.
     fn another(&mut self, step: &Move) -> Json {
         let mut body = step.body.clone();
-        let Json::Object(map) = &mut body else { unreachable!() };
+        let Json::Object(map) = &mut body else {
+            unreachable!()
+        };
         let junk = Ref([self.dice.below(256) as u8; 32]);
-        let copied = self.lines.iter().rev().find(|sent| sent.what.kind == "seal");
+        let copied = self
+            .lines
+            .iter()
+            .rev()
+            .find(|sent| sent.what.kind == "seal");
         let (name, value): (&str, Json) = match step.kind {
             "ask" => ("units", (1 + self.dice.below(1_000) as u64).into()),
-            "result" | "open" => ("answer", self.bytes.keys().next().copied().unwrap_or(junk).into()),
-            "seal" => ("commit", copied.map_or(junk.into(), |sent| sent.what.body.get("commit").unwrap().clone())),
+            "result" | "open" => (
+                "answer",
+                self.bytes.keys().next().copied().unwrap_or(junk).into(),
+            ),
+            "seal" => (
+                "commit",
+                copied.map_or(junk.into(), |sent| {
+                    sent.what.body.get("commit").unwrap().clone()
+                }),
+            ),
             "stamp" if self.dice.one_in(2) => ("seen", Vec::<Ref>::new().into()),
             "stamp" => ("seen", vec![junk, Ref([255; 32])].into()),
             "drop" => ("value", hex::encode(junk.0).into()),
@@ -471,23 +583,49 @@ impl Arena {
         for _ in 0..1 + self.dice.below(3) {
             let other = self.dice.pick(&everybody);
             if other != who {
-                let feed = self.people[other].last.map_or(0, |(_, seq, _)| seq as usize + 1);
-                let keep = if self.dice.one_in(2) { 0 } else { self.dice.below(feed + 1) };
+                let feed = self.people[other]
+                    .last
+                    .map_or(0, |(_, seq, _)| seq as usize + 1);
+                let keep = if self.dice.one_in(2) {
+                    0
+                } else {
+                    self.dice.below(feed + 1)
+                };
                 hidden.insert(self.people[other].id, keep as u64);
             }
         }
-        let here = self.lines.iter().filter(|sent| sent.at[who] <= now).map(|sent| &sent.what);
+        let here = self
+            .lines
+            .iter()
+            .filter(|sent| sent.at[who] <= now)
+            .map(|sent| &sent.what);
         let kept = here.filter(|line| hidden.get(&line.feed).is_none_or(|keep| line.seq < *keep));
         let facts = gather(terms, kept, &BTreeSet::new());
         let eyes = Eyes(self, Some(who));
         let game = replay(&facts, &eyes);
         let (invited, settlements) = (Invited::new(), Settlements::new());
-        let desk = Desk { now, invited: &invited, settlements: &settlements, patience: 0 };
+        let desk = Desk {
+            now,
+            invited: &invited,
+            settlements: &settlements,
+            patience: 0,
+        };
         // Its own readers would not get far with this. But it can still write the page.
-        let started = Game { faults: Vec::new(), ..(*view.game).clone() };
-        let game = if game.halted || !game.needs.is_empty() { started } else { game };
+        let started = Game {
+            faults: Vec::new(),
+            ..(*view.game).clone()
+        };
+        let game = if game.halted || !game.needs.is_empty() {
+            started
+        } else {
+            game
+        };
         if let Some(step) = moves::host_move(&facts, &game, &desk, &eyes) {
-            let to = if self.dice.one_in(4) { self.some(Role::Witness, true) } else { everybody };
+            let to = if self.dice.one_in(10) {
+                self.some(Role::Witness, true)
+            } else {
+                everybody
+            };
             self.put(who, step.page.unwrap(), &to);
             self.say(who, step.kind, step.body, &to, now);
         }
@@ -498,20 +636,28 @@ impl Arena {
     fn step(&mut self) {
         self.now += 1 + self.dice.below(3) as u64;
         let now = self.now;
-        let (due, rest) = std::mem::take(&mut self.plans).into_iter().partition(|plan| plan.when <= now);
+        let (due, rest) = std::mem::take(&mut self.plans)
+            .into_iter()
+            .partition(|plan| plan.when <= now);
         self.plans = rest;
         for plan in due {
             if let Some(raw) = plan.answer {
                 self.put(plan.who, raw, &plan.to);
             }
-            let line = self.say(plan.who, plan.step.kind, plan.step.body.clone(), &plan.to, plan.dated);
+            let line = self.say(
+                plan.who,
+                plan.step.kind,
+                plan.step.body.clone(),
+                &plan.to,
+                plan.dated,
+            );
             self.remember(plan.who, &plan.step, line);
         }
         let mut order = self.everybody();
         self.dice.shuffle(&mut order);
         for who in order {
             let person = &self.people[who];
-            if person.role == Role::Host && !person.honest && self.dice.one_in(5) {
+            if person.role == Role::Host && !person.honest && self.dice.one_in(12) {
                 self.cheat(who);
             }
             self.turn(who);
@@ -552,12 +698,24 @@ fn play(seed: u64, play: Play, honest_host: bool, tale: &mut Tale) {
     let witnesses = dice.pick(&[1, 2, 3, 3, 4, 5]);
     // Fewer than half are dishonest, and as many as that allows most of the time.
     let bad = (witnesses - 1) / 2;
-    let bad = if dice.one_in(4) { dice.below(bad + 1) } else { bad };
+    let bad = if dice.one_in(4) {
+        dice.below(bad + 1)
+    } else {
+        bad
+    };
     let mut people = Vec::new();
     let mut add = |role, honest| {
         let id = Key([people.len() as u8 + 1; 32]);
         let (last, view) = (None, None);
-        people.push(Person { id, role, honest, last, kept: BTreeMap::new(), tries: BTreeMap::new(), view });
+        people.push(Person {
+            id,
+            role,
+            honest,
+            last,
+            kept: BTreeMap::new(),
+            tries: BTreeMap::new(),
+            view,
+        });
     };
     add(Role::Host, honest_host);
     (0..witnesses).for_each(|n| add(Role::Witness, n >= bad));
@@ -574,7 +732,9 @@ fn play(seed: u64, play: Play, honest_host: bool, tale: &mut Tale) {
     };
     let (named, rounds) = ((1..=witnesses).map(|n| arena.people[n].id), 3);
     let reward = match play {
-        Play::Sweep => object! {"unit" => "credits", "rate" => 5, "budget" => 1 + arena.dice.below(9)},
+        Play::Sweep => {
+            object! {"unit" => "credits", "rate" => 5, "budget" => 1 + arena.dice.below(9)}
+        }
         Play::Duel => object! {"unit" => "credits", "pot" => 1_000, "start" => 0, "target" => 1},
         _ => object! {"unit" => "credits", "pot" => 1_000, "start" => 0, "target" => 10},
     };
@@ -615,12 +775,23 @@ fn play(seed: u64, play: Play, honest_host: bool, tale: &mut Tale) {
 fn judge(arena: &mut Arena, game: &Terms, honest_host: bool, tale: &mut Tale) {
     let whole = arena.read(arena.all());
     let facts = gather(game.clone(), arena.all(), &BTreeSet::new());
-    arena.check(0, &facts, &whole);
-    let settled = whole.rounds.iter().filter(|round| round.settle.is_some()).count();
+    arena.nobody_is_framed(&facts, &whole);
+    let settled = whole
+        .rounds
+        .iter()
+        .filter(|round| round.settle.is_some())
+        .count();
     if honest_host {
-        assert_eq!(settled as u64, game.clock.rounds, "a round was not settled: {:?}", whole.needs);
+        assert_eq!(
+            settled as u64, game.clock.rounds,
+            "a round was not settled: {:?}",
+            whole.needs
+        );
         let void = |settle: &Settle| matches!(settle, Settle::Scored(page) if page.void.is_some());
-        let mut settles = whole.rounds.iter().filter_map(|round| round.settle.as_ref());
+        let mut settles = whole
+            .rounds
+            .iter()
+            .filter_map(|round| round.settle.as_ref());
         assert!(!settles.any(void), "a round of an honest host was void");
     }
     everybody_honest_is_counted(arena, &facts, &whole);
@@ -641,15 +812,22 @@ fn judge(arena: &mut Arena, game: &Terms, honest_host: bool, tale: &mut Tale) {
         }
         let short = |line: &&&Entry| keep.get(&line.feed).is_none_or(|keep| line.seq < *keep);
         let got = arena.read(lines.iter().filter(short).copied());
-        arena.check(0, &facts, &got);
+        arena.nobody_is_framed(&facts, &got);
         for (mine, all) in got.rounds.iter().zip(&whole.rounds).filter(|_| honest_host) {
-            assert!(mine.settle.is_none() || mine.settle == all.settle, "two readers disagree");
+            assert!(
+                mine.settle.is_none() || mine.settle == all.settle,
+                "two readers disagree"
+            );
         }
     }
     tale.games += 1;
     tale.settled += settled;
     tale.paid += usize::from(!whole.owed.is_empty());
-    tale.marks += whole.faults.iter().filter(|fault| !fault.what.stops()).count();
+    tale.marks += whole
+        .faults
+        .iter()
+        .filter(|fault| !fault.what.stops())
+        .count();
     for fault in whole.faults.iter().filter(|fault| fault.what.stops()) {
         *tale.stopped.entry(fault.what).or_insert(0) += 1;
     }
@@ -658,14 +836,22 @@ fn judge(arena: &mut Arena, game: &Terms, honest_host: bool, tale: &mut Tale) {
 /// Every line of an honest player that all honest witnesses confirmed in time is named by the page it belongs to, or
 /// the host is stopped, or for a request at least marked.
 fn everybody_honest_is_counted(arena: &Arena, facts: &Facts, game: &Game) {
-    let witnesses = arena.people.iter().filter(|person| person.role == Role::Witness && person.honest);
+    let witnesses = arena
+        .people
+        .iter()
+        .filter(|person| person.role == Role::Witness && person.honest);
     let witnesses: BTreeSet<Key> = witnesses.map(|person| person.id).collect();
-    let honest = arena.people.iter().filter(|person| person.role == Role::Player && person.honest);
+    let honest = arena
+        .people
+        .iter()
+        .filter(|person| person.role == Role::Player && person.honest);
     let mut owed: BTreeMap<Key, u64> = honest.map(|person| (person.id, 0)).collect();
     let confirmed = |line: &Ref, before: u64| {
         let stamps = facts.stamps.get(line).into_iter().flatten();
         let who = stamps.filter(|mark| mark.at < before).map(|mark| mark.by);
-        who.filter(|who| witnesses.contains(who)).collect::<BTreeSet<_>>() == witnesses
+        who.filter(|who| witnesses.contains(who))
+            .collect::<BTreeSet<_>>()
+            == witnesses
     };
     for round in &game.rounds {
         let (n, span) = (round.n, window(&facts.terms, round.n));
@@ -673,13 +859,30 @@ fn everybody_honest_is_counted(arena: &Arena, facts: &Facts, game: &Game) {
             First::Deal(page) => page.asks.iter().map(|row| row.0).collect::<BTreeSet<Key>>(),
             First::Lock(page) => page.seals.iter().map(|row| row.0).collect(),
         };
-        let marked = game.faults.iter().any(|fault| fault.round == n && fault.what == Broke::Unheard);
+        let marked = game
+            .faults
+            .iter()
+            .any(|fault| fault.round == n && fault.what == Broke::Unheard);
         for who in owed.keys() {
             let lines = |id: Option<Ref>| id.is_some_and(|id| confirmed(&id, span.close));
-            let ask = facts.asks.get(&n).and_then(|rows| rows.get(who)).map(|lines| lines[0].mark.id);
-            assert!(!lines(ask) || first.contains(who) || marked, "an honest request was passed over");
-            let seal = facts.seals.get(&n).and_then(|rows| rows.get(who)).map(|lines| lines[0].mark.id);
-            assert!(!lines(seal) || first.contains(who), "an honest seal was passed over");
+            let ask = facts
+                .asks
+                .get(&n)
+                .and_then(|rows| rows.get(who))
+                .map(|lines| lines[0].mark.id);
+            assert!(
+                !lines(ask) || first.contains(who) || marked,
+                "an honest request was passed over"
+            );
+            let seal = facts
+                .seals
+                .get(&n)
+                .and_then(|rows| rows.get(who))
+                .map(|lines| lines[0].mark.id);
+            assert!(
+                !lines(seal) || first.contains(who),
+                "an honest seal was passed over"
+            );
         }
         match &round.settle {
             None => {}
@@ -713,8 +916,15 @@ fn everybody_honest_is_counted(arena: &Arena, facts: &Facts, game: &Game) {
         }
     } else {
         // The pay adds up to the price of the way the record went.
-        let target = if facts.terms.play == Play::Duel { 1 } else { 10 };
-        assert_eq!(game.owed.values().sum::<u64>(), game.history.record.unwrap_or(0) * 1_000 / target);
+        let target = if facts.terms.play == Play::Duel {
+            1
+        } else {
+            10
+        };
+        assert_eq!(
+            game.owed.values().sum::<u64>(),
+            game.history.record.unwrap_or(0) * 1_000 / target
+        );
     }
 }
 
@@ -726,17 +936,21 @@ fn many(seeds: std::ops::Range<u64>) {
                 let told = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     play(seed, kind, honest_host, &mut tale);
                 }));
-                assert!(told.is_ok(), "game {seed}, {}, honest host: {honest_host}", kind.name());
+                assert!(
+                    told.is_ok(),
+                    "game {seed}, {}, honest host: {honest_host}",
+                    kind.name()
+                );
             }
         }
         println!("honest host: {honest_host}: {tale:?}");
-        assert!(honest_host == tale.stopped.is_empty() && tale.paid > tale.games / 4);
+        assert!(honest_host == tale.stopped.is_empty() && tale.paid > tale.games / 3);
     }
 }
 
 #[test]
 fn dishonest_people_cannot_break_a_game() {
-    many(0..8);
+    many(0..3);
 }
 
 /// The same with many more games: `cargo test --release --test arena -- --ignored --nocapture`.

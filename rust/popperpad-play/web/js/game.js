@@ -134,7 +134,27 @@ function stage(it) {
   if (map.kind === "field")
     return (
       map.replay &&
-      h("div", { class: "best" }, h("h2", {}, "The last replay"), picture({ ...map.replay, note: map.note }))
+      h(
+        "div",
+        { class: "best" },
+        h("h2", {}, map.replay.kind === "text" ? "The best program so far" : "The last replay"),
+        picture({ ...map.replay, note: map.note }),
+        map.replay.kind === "text" &&
+          open(it) &&
+          button(
+            "Start from this one",
+            () => {
+              const f = form(it.ref);
+              f.text = map.replay.text;
+              f.result = null;
+              repaint();
+              const box = document.getElementById("program");
+              if (box) box.value = f.text;
+              box?.focus();
+            },
+            { kind: "plain" },
+          ),
+      )
     );
   return null;
 }
@@ -283,12 +303,6 @@ function search(it) {
         ? "It tries to find a better answer within your limits, and seals its best one in each round."
         : "It searches within your limits, and seals the best answer it finds before each round closes.",
     ),
-    it.mine &&
-      h(
-        "p",
-        {},
-        `Your best so far: ${num(it.mine.score)}${it.map?.label ? " " + it.map.label : ""}${it.mine.by_hand ? ", found by hand" : ""}. A better one replaces it until the round closes.`,
-      ),
     app.home.helper.state === "off" &&
       h("p", { class: "muted" }, "Helping is off. Nothing runs until you turn it on at Home."),
     h(
@@ -407,7 +421,6 @@ function answer(it) {
     void act("answer", async () => {
       f.result = await post(`${path(it.ref)}/${kind}`, { answer: value }, 120);
       if (kind === "enter") {
-        f.sent = true;
         await refresh("/api/games");
       }
       say(f.result.say);
@@ -462,12 +475,31 @@ function answer(it) {
       "div",
       { class: "row" },
       button("Try it here", run("try"), { kind: "main", busy: "answer" }),
-      open(it) && f.result?.ok && button("Send it in", run("enter"), { kind: "plain", busy: "answer" }),
+      open(it) &&
+        f.result?.ok &&
+        f.result.sent === undefined &&
+        button("Send it in", run("enter"), { kind: "plain", busy: "answer" }),
     ),
     result(f),
+    waiting(it),
     h("p", { class: "muted" }, "Trying sends nothing. ", sending(it)),
   );
 }
+
+/** The best answer of one's own that waits here, whether a person or this computer found it. */
+const waiting = (it) =>
+  it.mine &&
+  (it.play === "field" || it.mine.score > (it.record ?? 0)) &&
+  h(
+    "p",
+    { class: "told" },
+    icon("check"),
+    h(
+      "span",
+      {},
+      `Your best so far: ${num(it.mine.score)}${it.map?.label ? " " + it.map.label : ""}${it.mine.by_hand ? "" : ", found by your computer"}. It is sealed, and a better one can replace it until the round closes.`,
+    ),
+  );
 
 const result = (f) =>
   h(
@@ -481,12 +513,14 @@ const result = (f) =>
 
 function editor(it) {
   const f = form(it.ref);
-  f.text ||= it.map?.starter ?? "";
+  const starter = (it.map?.starter ?? "").replace(/^\s*\n/, "");
+  f.text ||= starter;
   const lines = Math.max(8, f.text.split("\n").length);
   const run = (kind) => () =>
     act("answer", async () => {
-      f.result = await post(`${path(it.ref)}/${kind}`, { source: f.text }, 120);
+      f.result = { ...(await post(`${path(it.ref)}/${kind}`, { source: f.text }, 120)), picture: null };
       say(f.result.say);
+      if (kind === "enter") await refresh("/api/games");
     });
   const typed = (event) => {
     f.text = event.target.value;
@@ -539,13 +573,16 @@ function editor(it) {
       "div",
       { class: "row" },
       button("Practice run", run("try"), { kind: "main", busy: "answer" }),
-      open(it) && f.result?.ok && button("Send it in", run("enter"), { kind: "plain", busy: "answer" }),
-      it.map?.starter &&
-        f.text !== it.map.starter &&
+      open(it) &&
+        f.result?.ok &&
+        f.result.sent === undefined &&
+        button("Send it in", run("enter"), { kind: "plain", busy: "answer" }),
+      starter &&
+        f.text !== starter &&
         button(
           "Start over",
           () => {
-            f.text = it.map.starter;
+            f.text = starter;
             f.result = null;
             repaint();
             const box = document.getElementById("program");
@@ -555,6 +592,7 @@ function editor(it) {
         ),
     ),
     result(f),
+    waiting(it),
     quiet(["A practice run uses parcels made up here, not the ones that count. ", sending(it)]),
   );
 }
@@ -707,6 +745,7 @@ function board(it) {
   if (!rows.length) return null;
   const scored = it.play === "field" || it.play === "relay",
     earned = it.play !== "field" || it.pay?.pot > 0,
+    counted = it.play !== "duel",
     name = it.play === "field" ? "Score" : scored ? "Best" : "Checked";
   return section(
     f.all ? "Everyone in it" : "People near you",
@@ -728,7 +767,7 @@ function board(it) {
           "tr",
           {},
           h("th", { scope: "col" }, "Who"),
-          h("th", { scope: "col" }, name),
+          counted && h("th", { scope: "col" }, name),
           earned && h("th", { scope: "col" }, "Earned"),
         ),
       ),
@@ -740,7 +779,7 @@ function board(it) {
             "tr",
             { class: row.who.me ? "me" : "", key: row.who.id },
             h("th", { scope: "row" }, who(row.who)),
-            h("td", {}, scored && row.best == null ? "none yet" : num(scored ? row.best : row.units)),
+            counted && h("td", {}, scored && row.best == null ? "none yet" : num(scored ? row.best : row.units)),
             earned && h("td", {}, num(row.paid)),
           ),
         ),
@@ -776,9 +815,15 @@ function past(it) {
             h(
               "span",
               {},
-              row.by ? [who(row.by), ` reached ${num(row.best)}. `] : null,
+              row.by && [
+                who(row.by),
+                row.sharing > 1 && ` and ${many(row.sharing - 1, "other")}`,
+                it.play === "duel"
+                  ? " settled it. "
+                  : ` reached ${num(row.best)}${it.measure ? " " + it.measure : ""}. `,
+              ],
               row.note && `${row.note}. `,
-              row.paid > 0 ? `${num(row.paid)} units earned.` : "Nothing was paid.",
+              row.paid > 0 ? `${many(row.paid, "unit")} earned.` : it.pay?.pot !== 0 && "Nothing was paid.",
             ),
             h("span", { class: "muted" }, when(row.close)),
           ),

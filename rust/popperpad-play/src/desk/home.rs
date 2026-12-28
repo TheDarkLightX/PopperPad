@@ -10,6 +10,8 @@ use popperpad_helper::policy::{unable, Rules, Unable, UNTIL_I_SAY};
 const EVENTS: usize = 12;
 /// Somebody counts as here while their last line is younger than this.
 const HERE: u64 = 15 * 60;
+/// Letters of a description on the card for one suggestion: about three lines on a phone.
+const CARD: usize = 160;
 /// Faces shown along the shore.
 const FACES: usize = 8;
 /// A computer runs out of tries at a problem by hand before it runs out of machine time, so a suggestion that needs a
@@ -82,6 +84,11 @@ impl LocalDesk {
                 "kind" => kind, "id" => id, "title" => title, "text" => text, "action" => action, "minutes" => minutes,
             }
         };
+        // Somebody waits for this one.
+        if let Some((order, who, text)) = self.asked_of_me()? {
+            let title = format!("{who} asks for a hand");
+            return Ok(card("swap", order.to_string(), title, text, "Look at it", 2));
+        }
         let solved = self.solved()?;
         if solved == 0 {
             return Ok(card(
@@ -92,10 +99,6 @@ impl LocalDesk {
                 "Try it",
                 2,
             ));
-        }
-        if let Some((order, who, text)) = self.asked_of_me()? {
-            let title = format!("{who} asks for a hand");
-            return Ok(card("swap", order.to_string(), title, text, "Look at it", 2));
         }
         let kept = engine.store.setting("words-seen")?.is_some();
         if !kept && solved >= BACKUP_AFTER {
@@ -109,7 +112,7 @@ impl LocalDesk {
             ));
         }
         if let Some(known) = engine.games().iter().find(|known| self.worth_joining(&known.terms.id)) {
-            let text = known.terms.about.lines().next().unwrap_or_default().chars().take(200).collect();
+            let text = opening(known.terms.about.lines().next().unwrap_or_default());
             return Ok(card("game", known.terms.id.to_string(), known.terms.title.clone(), text, "Have a look", 5));
         }
         if engine.store.heads()?.len() < 2 {
@@ -169,6 +172,16 @@ impl LocalDesk {
         }
         self.engine.ring();
         Ok(object! {"helper" => self.helper()})
+    }
+}
+
+/// The first sentences of a description, as many as fit on a card. One that is longer alone is cut.
+fn opening(text: &str) -> String {
+    let fits = text.match_indices(". ").map(|(at, _)| at + 1).take_while(|end| *end <= CARD).last();
+    match fits {
+        _ if text.len() <= CARD => text.to_owned(),
+        Some(end) => text[..end].to_owned(),
+        None => text.chars().take(CARD).chain(['…']).collect(),
     }
 }
 

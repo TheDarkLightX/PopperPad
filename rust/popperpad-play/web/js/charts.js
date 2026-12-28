@@ -13,7 +13,7 @@ export const single = () => matchMedia("(max-width: 1000px)").matches;
 export function recordLine(map, game) {
   const slim = narrow(),
     W = slim ? 380 : 980,
-    H = slim ? 300 : 360,
+    H = !map.points?.length ? 200 : slim ? 300 : 360,
     left = 10,
     right = W - 14,
     top = 54,
@@ -24,7 +24,7 @@ export function recordLine(map, game) {
   const x = (round) => left + 26 + (right - left - 60) * (round / Math.max(last, 1)),
     y = (score) => floor - ((floor - top) * (Math.min(score, map.target) - map.start)) / span;
   const points = map.points ?? [];
-  const pic = drawing({ points, slim, last, target: map.target }, () => {
+  const pic = drawing({ points, slim, last, target: map.target, H }, () => {
     let line = `M${left} ${f(y(map.start))}`;
     for (const point of points)
       line += `H${f(x(point.round) - 9)}C${f(x(point.round) - 2)} ${f(y(point.score) + 14)} ${f(x(point.round) - 5)} ${f(y(point.score))} ${f(x(point.round) + 6)} ${f(y(point.score))}`;

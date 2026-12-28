@@ -3,12 +3,12 @@ import Commons.Pay
 /-!
 # A relay: the best entry of a round is paid for the whole rise of the record
 
-The definitions are those of `Prices.at` and `relay` in `core/pay.py`, on natural numbers.
+The definitions are those of `Prices.at` and `relay` in `pay.rs`, on natural numbers.
 -/
 namespace Commons.Relay
 open Commons.Pay
 
-/-- `Prices` in `core/pay.py`. -/
+/-- `Prices` in `pay.rs`. -/
 structure Prices where
   start : ℕ
   target : ℕ
@@ -104,7 +104,7 @@ theorem best_eq (p : Prices) (record : ℕ) (entries : List (Entry K S)) {top : 
 
 variable [DecidableEq S]
 
-/-- `relay` in `core/pay.py`: the pay of one round and the new record. -/
+/-- `relay` in `pay.rs`: the pay of one round and the new record. -/
 def relay (p : Prices) (record : ℕ) (entries : List (Entry K S)) : List (K × ℕ) × ℕ :=
   if best p record entries ≤ record then ([], record)
   else (share (p.at (best p record entries) - p.at record) (winners p (best p record entries) entries), best p record entries)

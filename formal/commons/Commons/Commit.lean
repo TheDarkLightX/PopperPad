@@ -3,7 +3,7 @@ import Mathlib
 /-!
 # Sealed answers
 
-`commitment` in `core/rounds.py` puts the game, the round, the player, the answer and a random salt
+`commitment` in `rounds.rs` puts the game, the round, the player, the answer and a random salt
 through a hash. A seal shows only the hash. To open it a player shows answer and salt, and everybody
 computes the hash again with that player's own name in it.
 

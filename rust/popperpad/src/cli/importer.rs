@@ -82,7 +82,8 @@ fn import_export(import: &Import, shell: &mut Shell) -> Result<(Vec<Json>, Strin
         size.len() <= MAX_EXPORT_BYTES as u64,
         "export exceeds 32 MiB",
     )?;
-    let is_bound = || -> Result<bool> { Ok(sha256_bytes(&files::read(&artifact)?) == import.artifact_sha256) };
+    let is_bound =
+        || -> Result<bool> { Ok(sha256_bytes(&files::read(&artifact)?) == import.artifact_sha256) };
     require(is_bound()?, "artifact digest mismatch")?;
 
     let arguments = Arguments {
@@ -98,6 +99,7 @@ fn import_export(import: &Import, shell: &mut Shell) -> Result<(Vec<Json>, Strin
         output: &mut output,
         errors: shell.errors,
         clock: Rc::clone(&shell.clock),
+        screen: shell.screen,
     };
     let code = super::run(arguments, &mut inner)?;
     require(code == 0, "PopperPad rejected the import")?;
@@ -170,6 +172,7 @@ fn id(text: &str) -> Result<String, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rich::Screen;
     use std::io;
 
     #[test]
@@ -209,6 +212,7 @@ mod tests {
             output: &mut output,
             errors: &mut errors,
             clock: Rc::new(clock),
+            screen: Screen::new(|_| None, false, None),
         };
         let code = run(import.expect("arguments"), &mut shell).expect("a receipt");
         let shown = loads_utf8(&output).expect("JSON");

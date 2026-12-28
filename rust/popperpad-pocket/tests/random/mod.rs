@@ -250,9 +250,17 @@ impl Writer<'_> {
             6 => {
                 let (a, b) = (self.expr(Number, 2), self.expr(Number, 2));
                 let (x, y) = (self.new_name(Number), self.new_name(Number));
-                let line = match self.random.below(3) {
+                let list = self.name(List).unwrap_or("[1, 2]".into());
+                let index = self.index(&list);
+                let line = match self.random.below(6) {
                     0 => format!("{x}, {y} = [{a}, {b}]"),
-                    1 => format!("{x}, {y} = divmod({a}, {b})"),
+                    1 => format!("{x}, {y}, {x} = [{a}, {b}, {}]", self.expr(Number, 1)),
+                    2 => format!("{x}, {y}, {x} = {a}, {b}, {}", self.expr(Number, 1)),
+                    3 if list != "[1, 2]" => format!("if {list}: {list}[{index}], {x} = {a}, {b}"),
+                    4 if list != "[1, 2]" => {
+                        format!("if {list}: {x}, {list}[{index}] = [{a}, {b}]")
+                    }
+                    5 => format!("{x}, {y} = divmod({a}, {b})"),
                     _ => format!("{x}, {y} = {a}, {b}"),
                 };
                 self.line(&line);
@@ -427,8 +435,19 @@ impl Writer<'_> {
             if let Some(name) = self.name(Number).filter(|_| !self.random.one_in(3)) {
                 return name;
             }
+            // Numbers where the engine changes to another way of writing a step, among others.
+            let edges = [
+                "32767",
+                "32768",
+                "-32769",
+                "2147483647",
+                "2147483648",
+                "-2147483649",
+                "9223372036854775807",
+                "(-9223372036854775807 - 1)",
+            ];
             return match self.random.below(24) {
-                0 => "9223372036854775807".into(),
+                0 => self.random.pick(&edges).into(),
                 1 => "2 ** 40".into(),
                 2 => "True".into(),
                 3 => "300".into(),
@@ -641,8 +660,13 @@ impl Writer<'_> {
             let inside = if plain { Number } else { from.inside() };
             let name = ["i", "j", "v1"][self.random.below(3)].to_owned();
             if self.random.one_in(6) {
-                loops += &format!(" for {name}, k in enumerate({items})");
                 self.names.push(("k".into(), inside));
+                if self.random.one_in(3) {
+                    loops += &format!(" for {name}, k, w in zip(range(5), {items}, {items})");
+                    self.names.push(("w".into(), inside));
+                } else {
+                    loops += &format!(" for {name}, k in enumerate({items})");
+                }
                 self.names.retain(|known| known.0 != name);
                 self.names.push((name, Number));
                 continue;

@@ -1,6 +1,6 @@
 //! The library: what finished work says, and checking it again on this computer.
 
-use super::games::pay_text;
+use super::games::{everybody, pay_text};
 use super::{unknown, Answer, LocalDesk, Refuse};
 use crate::engine::{best_answer, Known, View};
 use crate::events::grouped;
@@ -46,13 +46,17 @@ impl LocalDesk {
                 (state, format!("{} of {} patches checked", grouped(done), grouped(terms.count)))
             }
             Play::Duel => match best_answer(view).filter(|(_, score, _)| *score > 0) {
-                Some(_) => ("settled", "an answer that every computer can check".to_owned()),
-                None => ("stands so far", "nobody has settled it yet".to_owned()),
+                Some(_) => ("settled", "One answer settles it, and every computer can check that answer".to_owned()),
+                None => match everybody(view).len() {
+                    0 => return None,                  // nobody has looked, so there is nothing to tell
+                    1 => ("stands so far", "One person looked and found nothing against it".to_owned()),
+                    tried => ("stands so far", format!("{tried} people looked and found nothing against it")),
+                },
             },
             Play::Relay | Play::Field => {
                 let (_, score, _) = best_answer(view)?;
                 let words = popperpad_kernels::get(&terms.family)?.words(&terms.params, score);
-                ("best so far", format!("an answer with {words}"))
+                ("best so far", format!("The best answer has {words}"))
             }
         };
         let item = object! {
@@ -133,7 +137,8 @@ impl LocalDesk {
         });
         let holds = popperpad_kernels::score(terms, None, &raw, drawn.as_ref()).ok() == Some(score);
         if holds {
-            (true, format!("Checked again here. It holds, with {}.", grouped(score)))
+            let words = popperpad_kernels::get(&terms.family).map(|family| family.words(&terms.params, score));
+            (true, format!("Checked again here. It holds: {}.", words.unwrap_or_else(|| grouped(score))))
         } else {
             (false, "It does not hold here. Don't build on this.".into())
         }

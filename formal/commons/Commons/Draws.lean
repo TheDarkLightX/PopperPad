@@ -51,11 +51,6 @@ def All (good : List X → Finset X) : List X → List X → Prop
   | _, [] => True
   | seen, x :: rest => x ∈ good seen ∧ All good (x :: seen) rest
 
-/-- At least one draw is good. -/
-def Some (good : List X → Finset X) : List X → List X → Prop
-  | _, [] => False
-  | seen, x :: rest => x ∈ good seen ∨ Some good (x :: seen) rest
-
 open scoped Classical in
 /-- If at most `g` of the draws are good each time, whatever came before, at most `g ^ n` tapes are
 good throughout. -/
@@ -72,51 +67,5 @@ theorem all_good (draws : Finset X) (good : List X → Finset X) (g : ℕ) (few 
           sum_le_sum fun x _ => by split_ifs; exacts [ih _, le_rfl]
       _ = (draws.filter (· ∈ good seen)).card * g ^ n := by rw [← sum_filter, sum_const, smul_eq_mul]
       _ ≤ g ^ (n + 1) := by rw [pow_succ, Nat.mul_comm (g ^ n)]; exact Nat.mul_le_mul_right _ (few seen)
-
-open scoped Classical in
-/-- The union bound: if at most `g` of the draws are good each time, whatever came before, the share
-of tapes with a good draw somewhere is at most `n` times `g` over the number of draws. -/
-theorem some_good (draws : Finset X) (good : List X → Finset X) (g : ℕ) (few : ∀ seen, (draws.filter (· ∈ good seen)).card ≤ g)
-    (n : ℕ) (seen : List X) : ((tapes draws n).filter (Some good seen)).card * draws.card ≤ n * g * draws.card ^ n := by
-  induction n generalizing seen with
-  | zero => simp [tapes, Some, filter_singleton]
-  | succ n ih =>
-    rw [count_by_first, sum_mul]
-    have one : ∀ x ∈ draws, ((tapes draws n).filter fun t => Some good seen (x :: t)).card * draws.card
-        ≤ (if x ∈ good seen then draws.card ^ n * draws.card else 0) + n * g * draws.card ^ n := by
-      intro x _
-      by_cases c : x ∈ good seen
-      · have : (tapes draws n).filter (fun t => Some good seen (x :: t)) = tapes draws n := by simp [Some, c]
-        rw [this, count_tapes, if_pos c]; omega
-      · have : (tapes draws n).filter (fun t => Some good seen (x :: t)) = (tapes draws n).filter (Some good (x :: seen)) := by
-          simp [Some, c]
-        rw [this, if_neg c, Nat.zero_add]; exact ih _
-    refine (sum_le_sum one).trans ?_
-    rw [sum_add_distrib, ← sum_filter, sum_const, sum_const, smul_eq_mul, smul_eq_mul]
-    calc (draws.filter (· ∈ good seen)).card * (draws.card ^ n * draws.card) + draws.card * (n * g * draws.card ^ n)
-        ≤ g * (draws.card ^ n * draws.card) + draws.card * (n * g * draws.card ^ n) :=
-          Nat.add_le_add_right (Nat.mul_le_mul_right _ (few seen)) _
-      _ = (n + 1) * g * draws.card ^ (n + 1) := by ring
-
-open scoped Classical in
-/-- When the same draws are good every time, the count is exact: a tape has a good draw unless every
-draw is one of the others. -/
-theorem some_good_exact (draws good : Finset X) (sub : good ⊆ draws) (n : ℕ) (seen : List X) :
-    ((tapes draws n).filter (Some (fun _ => good) seen)).card + (draws.card - good.card) ^ n = draws.card ^ n := by
-  have none : ∀ (n : ℕ) (seen : List X),
-      ((tapes draws n).filter fun t => ¬ Some (fun _ => good) seen t).card = (draws.card - good.card) ^ n := by
-    intro n
-    induction n with
-    | zero => intro seen; simp [tapes, Some, filter_singleton]
-    | succ n ih =>
-      intro seen
-      rw [count_by_first]
-      calc ∑ x ∈ draws, ((tapes draws n).filter fun t => ¬ Some (fun _ => good) seen (x :: t)).card
-          = ∑ x ∈ draws, if x ∉ good then (draws.card - good.card) ^ n else 0 :=
-            sum_congr rfl fun x _ => by by_cases c : x ∈ good <;> simp [Some, c, ← ih (x :: seen)]
-        _ = (draws \ good).card * (draws.card - good.card) ^ n := by
-            rw [← sum_filter, sum_const, smul_eq_mul, sdiff_eq_filter]
-        _ = _ := by rw [card_sdiff_of_subset sub, pow_succ, Nat.mul_comm]
-  rw [← none n seen, card_filter_add_card_filter_not, count_tapes]
 
 end Commons.Draws

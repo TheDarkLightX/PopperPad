@@ -516,10 +516,28 @@ mod tests {
     }
 
     #[test]
-    fn a_harder_claim_needs_a_larger_table() {
-        // x = (y ◇ x) ◇ y does not force x ◇ y = y ◇ x, but no table of 2 shows it.
-        let params = claim("x = (y ◇ x) ◇ y", "x ◇ y = y ◇ x");
-        let found = finish(&Magma, &params, None).unwrap();
-        assert!(found.answer.as_array().unwrap().len() >= 3);
+    fn the_climb_finds_tables_too_large_to_list() {
+        let (first, second) = laws(&claim("x ◇ (y ◇ z) = (x ◇ y) ◇ z", "x ◇ y = y ◇ x")).unwrap();
+        let mut tables = Tables {
+            first,
+            second,
+            rng: Rng::new(3),
+            size: 4,
+            next: None,
+            found: None,
+            done: 0,
+        };
+        let climbs = (1..=400).find(|_| {
+            tables.climb();
+            tables.found.is_some()
+        });
+        let (table, size) = tables.found.expect("a table within 400 climbs");
+        assert!(size > LISTED, "{climbs:?}");
+        assert_eq!(
+            Magma
+                .check(&Magma.example(), None, &grid(&table, size), None)
+                .unwrap(),
+            1
+        );
     }
 }

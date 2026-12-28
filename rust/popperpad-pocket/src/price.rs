@@ -1,4 +1,4 @@
-//! What every step costs, in fuel. One unit is about one nanosecond of a home computer.
+//! What every step costs, in fuel. One unit takes a home computer one to three nanoseconds in most programs.
 //!
 //! Prices are part of the language: two people who run the same program must count the same fuel. Changing one changes
 //! results that others have published, so `tests/vectors.json` notices.

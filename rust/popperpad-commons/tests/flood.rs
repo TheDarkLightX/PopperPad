@@ -32,7 +32,12 @@ fn upto() -> Upto {
 /// Everybody with a seat came as a guest of somebody else, whose own seat rests on three settlements elsewhere.
 fn basis() -> Basis {
     let guest = |n| (key(n), key(1_000_000 + n));
-    let proof = |n| (key(1_000_000 + n), (0..3).map(|i| line(3 * n + i)).collect());
+    let proof = |n| {
+        (
+            key(1_000_000 + n),
+            (0..3).map(|i| line(3 * n + i)).collect(),
+        )
+    };
     Basis {
         upto: upto(),
         invites: (0..MOST_SEATED).map(guest).collect(),
@@ -52,7 +57,9 @@ fn largest_deal() -> First {
         round: 9_999,
         dealt: dealt.filter(|(_, own)| !own.is_empty()).collect(),
         asks: (0..EVERYBODY).map(|n| (key(n), 1 << 20, line(n))).collect(),
-        seats: (0..EVERYBODY).map(|n| (key(n), key(n).to_string())).collect(),
+        seats: (0..EVERYBODY)
+            .map(|n| (key(n), key(n).to_string()))
+            .collect(),
         basis: basis(),
     })
 }
@@ -103,12 +110,18 @@ fn the_largest_pages_fit() {
     let mut sizes = Vec::new();
     for first in [largest_deal(), largest_lock()] {
         let (name, raw) = page::write(&first.json()).expect("a page that fits");
-        assert_eq!(First::read(&page::read(&raw, &name).unwrap()).unwrap(), first);
+        assert_eq!(
+            First::read(&page::read(&raw, &name).unwrap()).unwrap(),
+            first
+        );
         sizes.push(raw.len());
     }
     for settle in largest_settlements() {
         let (name, raw) = page::write(&settle.json()).expect("a page that fits");
-        assert_eq!(Settle::read(&page::read(&raw, &name).unwrap()).unwrap(), settle);
+        assert_eq!(
+            Settle::read(&page::read(&raw, &name).unwrap()).unwrap(),
+            settle
+        );
         sizes.push(raw.len());
     }
     println!("deal, lock, paid, scored: {sizes:?} of {}", page::MAX_PAGE);
@@ -140,7 +153,10 @@ fn asks(crowd: usize) -> (World, Terms, Dealt) {
     }
     let dealt = sweep_round(&mut world, &game, 2, PLAIN, &[("ana", 3), ("ben", 1)]);
     for (name, before) in ["host", "wit"].into_iter().zip(before) {
-        assert!(stamped(&world, name) - before <= 1_024 + 8, "{name} is flooded");
+        assert!(
+            stamped(&world, name) - before <= 1_024 + 8,
+            "{name} is flooded"
+        );
     }
     finish(&mut world, &game, 2);
     (world, game, dealt)

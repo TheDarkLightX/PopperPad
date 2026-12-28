@@ -399,19 +399,12 @@ impl Swaps {
             self.tight[u as usize] -= 1;
             if self.tight[u as usize] == 0 && !self.inside[u as usize] {
                 self.refree(u);
-            } else if self.tight[u as usize] == 1 && self.inside_close(u) {
-                self.queue.push(u);
             }
         }
         if self.tight[v as usize] == 0 {
             self.refree(v);
         }
         work
-    }
-
-    /// Whether a word outside the code is now kept out by a single word.
-    fn inside_close(&self, u: u32) -> bool {
-        !self.inside[u as usize]
     }
 
     fn unfree(&mut self, v: u32) {

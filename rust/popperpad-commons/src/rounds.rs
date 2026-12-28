@@ -42,6 +42,10 @@ pub struct History {
     pub low: u64,
     /// Shard -> the unsettled round it is dealt in.
     pub out: BTreeMap<u64, u64>,
+    /// Shards that were dealt before and came back without a checked result.
+    pub back: BTreeSet<u64>,
+    /// No shard from here on was ever dealt.
+    pub fresh: u64,
     /// Sealed: the public best.
     pub record: Option<u64>,
     /// Witnesses who did not show a pledged value in time.
@@ -77,8 +81,11 @@ impl History {
         let seats: BTreeMap<Key, &String> =
             page.seats.iter().map(|(who, seat)| (*who, seat)).collect();
         for (who, shards) in &page.dealt {
-            let round = |shard: &u64| (*shard, page.round);
-            self.out.extend(shards.iter().map(round));
+            for shard in shards {
+                self.out.insert(*shard, page.round);
+                self.back.remove(shard);
+                self.fresh = self.fresh.max(shard + 1);
+            }
             for name in [player(who), seats[who].clone()] {
                 self.served.insert(name, page.round + 1);
             }
@@ -89,11 +96,19 @@ impl History {
     pub fn settled(&mut self, first: &First, settle: &Settle) {
         match settle {
             Settle::Paid(page) => {
-                self.out.retain(|_, round| *round != page.round);
                 for (who, shard, _, units) in &page.results {
                     *self.earned.entry(*who).or_insert(0) += units;
                     if *units > 0 && *shard >= self.low {
                         self.done.insert(*shard);
+                    }
+                }
+                let First::Deal(deal) = first else {
+                    return;
+                };
+                for shard in deal.dealt.iter().flat_map(|(_, shards)| shards) {
+                    self.out.remove(shard);
+                    if !self.done.contains(shard) {
+                        self.back.insert(*shard);
                     }
                 }
                 while self.done.remove(&self.low) {
@@ -211,9 +226,9 @@ pub fn deal_page(
         terms.lobby,
         |seat| history.last(n, None, seat),
     );
-    // Lowest numbers first, leaving out what is done or still outside in a round that is not settled.
-    let mut free = (history.low..terms.count)
-        .filter(|i| !history.done.contains(i) && !history.out.contains_key(i));
+    // Lowest numbers first: what came back, then what is new.
+    let back = history.back.iter().copied();
+    let mut free = back.chain(history.fresh..terms.count);
     let mut dealt = Vec::new();
     for (who, _, units) in &grants {
         let units = usize::try_from(*units).unwrap_or(usize::MAX);
@@ -369,10 +384,12 @@ impl Facts {
         seal: &Said<Seal>,
     ) -> impl Iterator<Item = (&'a Said<Opened>, u64)> + 'a {
         let place = (seal.mark.by, seal.mark.id);
-        (seal.what.round..=n).flat_map(move |m| {
-            let due = window(&self.terms, m).due;
-            let lines = self.opened.get(&m).and_then(|rows| rows.get(&place));
-            lines.into_iter().flatten().map(move |said| (said, due))
+        let rounds = self.opened_in.get(&place);
+        let rounds = rounds.map(|rounds| rounds.range(seal.what.round.min(n)..=n));
+        rounds.into_iter().flatten().flat_map(move |m| {
+            let due = window(&self.terms, *m).due;
+            let lines = self.opened[m][&place].iter();
+            lines.map(move |said| (said, due))
         })
     }
 }

@@ -262,12 +262,13 @@ impl LocalDesk {
             other => Some(key(other)?),
         };
         let task = field(body, "task")?;
-        let (family, params) = (text_of(task, "family")?, field(task, "params")?);
+        let family = text_of(task, "family")?;
+        let params = super::own::settings(&family, field(task, "params")?)?;
         let kernel = popperpad_kernels::get(&family).ok_or_else(|| Refuse::new("family", "We can't check that kind of thing."))?;
-        kernel.admit(params)?;
+        kernel.admit(&params)?;
         let price = if to.is_some() { number_of(body, "price")? } else { 0 };
         let line = object! {
-            "to" => to, "task" => object! {"family" => family, "params" => params.clone(), "shard" => Json::Null},
+            "to" => to, "task" => object! {"family" => family, "params" => params, "shard" => Json::Null},
             "price" => price, "issuer" => self.issuer(to, price), "due" => number_of(body, "due")?,
             "text" => text_of(body, "text")?,
         };

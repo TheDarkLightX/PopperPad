@@ -394,7 +394,14 @@ impl Search for Run {
                 // What the search gives has to pass the check like any other answer.
                 if let Ok(ran) = result {
                     let answer = Json::from(&ran.value);
-                    if let Ok(score) = self.plain.score(self.shard, &answer) {
+                    let sendable = crate::write_answer(&answer).is_ok();
+                    if let Ok(score) = self.plain.score(self.shard, &answer).and_then(|s| {
+                        if sendable {
+                            Ok(s)
+                        } else {
+                            bad("")
+                        }
+                    }) {
                         self.found = Some(Found { answer, score });
                     }
                 }

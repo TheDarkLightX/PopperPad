@@ -4,7 +4,7 @@ import Mathlib
 # What a pay rule can and cannot do when keys are free
 
 `f n` is what one key is paid for `n` checked units. The first part holds for any such rule. The
-second part is the rule in `core/pay.py`: `per_unit`, and `share` for equal bests in a relay.
+second part is the rule in `pay.rs`: `per_unit`, and `share` for equal bests in a relay.
 -/
 namespace Commons.Pay
 open Finset
@@ -90,7 +90,7 @@ variable {R K : Type*} [DecidableEq K]
 def checked (done : Finset R) (units : R → ℕ) (author : R → K) (k : K) : ℕ :=
   ∑ r ∈ done with author r = k, units r
 
-/-- `per_unit` in `core/pay.py`. A key that is owed nothing is left out there and is 0 here. -/
+/-- `per_unit` in `pay.rs`. A key that is owed nothing is left out there and is 0 here. -/
 def perUnit (work rate : ℕ) : ℕ := work * rate
 
 /-- What a set of keys earns depends on which results they handed in, not on how the results are
@@ -130,7 +130,7 @@ theorem a_result_counted_twice_pays_twice :
 
 /-! ## `share` -/
 
-/-- `_even` in `core/pay.py`: what part `i` of `parts` gets. The first `amount % parts` get one more. -/
+/-- `even` in `pay.rs`: what part `i` of `parts` gets. The first `amount % parts` get one more. -/
 def even (amount parts i : ℕ) : ℕ := amount / parts + if i < amount % parts then 1 else 0
 
 /-- Nothing is lost and nothing is made up. -/
@@ -150,7 +150,7 @@ theorem even_total_needs_somebody : ∑ i ∈ range 0, even 5 0 i ≠ 5 := by de
 theorem even_is_even (amount parts i j : ℕ) : even amount parts i ≤ even amount parts j + 1 := by
   unfold even; split_ifs <;> omega
 
-/-- The names in the order in which they first appear, as a Python dict keeps them. -/
+/-- The names in the order in which they first appear, as `share` finds them. -/
 def firsts {S : Type*} [DecidableEq S] : List S → List S
   | [] => []
   | s :: rest => s :: (firsts rest).filter (· ≠ s)
@@ -179,7 +179,7 @@ def seatsOf (claims : List (K × S)) : List (List K) :=
 def spread {α : Type*} (amount : ℕ) (parts : List α) : List (α × ℕ) :=
   parts.zipIdx.map fun (a, i) => (a, even amount parts.length i)
 
-/-- `share` in `core/pay.py`: evenly between the seats, then between the keys on one seat. A key that
+/-- `share` in `pay.rs`: evenly between the seats, then between the keys on one seat. A key that
 gets nothing is left out there and has a 0 here. -/
 def share (amount : ℕ) (claims : List (K × S)) : List (K × ℕ) :=
   (spread amount (seatsOf claims)).flatMap fun (keys, part) => spread part keys

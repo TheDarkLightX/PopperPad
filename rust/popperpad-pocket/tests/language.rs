@@ -77,6 +77,8 @@ fn expressions_give_what_python_gives() {
         ("range(10)[-3:]", "[7,8,9]"),
         ("range(5)[3:-99:-1]", "[3,2,1,0]"),
         ("range(5)[9:1]", "[]"),
+        ("range(5)[::9223372036854775807] + range(5)[::-9223372036854775807]", "[0,4]"),
+        ("[a + b * c for a, b, c in zip([1, 2], [3, 4], [5, 6]) if a]", "[16,26]"),
         ("[range(3), range(2, 5), range(5, 0, -2), range(0, 5, -1)]", "[[0,1,2],[2,3,4],[5,3,1],[]]"),
         ("range(9223372036854775800, 9223372036854775807, 5)", "[9223372036854775800,9223372036854775805]"),
         ("[x * y for x in range(4) if x % 2 for y in (1, 10)]", "[1,10,3,30]"),
@@ -509,6 +511,30 @@ fn fuel_and_memory_are_exact_limits() {
 }
 
 #[test]
+fn a_fault_with_the_last_unit_is_still_a_fault() {
+    // The last line costs more than there is, because of the part after the fault, so the engine goes step by step.
+    // Meanwhile the new lists make a sweep necessary.
+    let source = "
+def main(n):
+    xs = [0] * n
+    if n: return xs[0] + len(range(9)) + (1 >> range(9)) + n ** 2 + n ** 2 + n ** 2
+";
+    let program = compile(source).unwrap();
+    for n in [100, 65_501, 65_508, 65_520, 65_530, 65_540] {
+        let end = |fuel| run(&program, &[Value::Int(n)], Limits::new(fuel, 1 << 20));
+        let (call, first) = (5 + 2, 1 + (16 + 1) + 1 + (16 + n as u64));
+        let second = 1 + 1 + 1 + (16 + 9) + 1 + 1 + (16 + 9) + 1;
+        let price = call + first + second;
+        assert!(
+            matches!(end(price), Err(Stop::Fault { line: 4, .. })),
+            "{n}: {:?}",
+            end(price)
+        );
+        assert_eq!(end(price - 1), Err(Stop::OutOfFuel), "{n}");
+    }
+}
+
+#[test]
 fn a_huge_request_costs_nothing_but_the_refusal() {
     for expression in [
         "range(9223372036854775807)",
@@ -548,6 +574,170 @@ def main(turns):
     .unwrap();
     assert_eq!(ran.value, read("[20,19000000]"));
     assert!(ran.memory < 110_000, "{}", ran.memory);
+}
+
+#[test]
+fn a_sweep_keeps_everything_in_use() {
+    for (source, expected) in [
+        // Only the name of the value that was given leads to the list.
+        (
+            "
+def main():
+    return first([7] * 70000)
+
+def first(xs):
+    return xs[0] + len(xs)
+",
+            "70007",
+        ),
+        // Only the last name does, from one turn to the next.
+        (
+            "
+def main():
+    s = 0
+    i = 0
+    while i < 30:
+        i += 1
+        if i > 1:
+            s += xs[0]
+        xs = [i] * 9000
+    return s
+",
+            "435",
+        ),
+        // Only the unfinished expressions of three calls do.
+        (
+            "
+def main():
+    return [[1, 2], [3] + dust([4])] + [[5]] + dust([6])
+
+def dust(xs):
+    for i in range(10):
+        ys = [xs] * 9000
+    return [7] + ys[8999] + xs
+",
+            "[[1,2],[3,7,4,4],[5],7,6,6]",
+        ),
+        // Only the loops do, and the best item so far.
+        (
+            "
+def main():
+    s = 0
+    for a, b in [[[1], [2]], [[3], [4]]]:
+        for c in [a + b, b + a]:
+            s = s * 10 + max(c + dust(x) for x in [c, a])[0] + a[0]
+    return s
+
+def dust(x):
+    for i in range(10):
+        ys = [i] * 9000
+    return [x[0]]
+",
+            "2367",
+        ),
+    ] {
+        assert_eq!(eval(source, "[]"), Ok(read(expected)), "{source}");
+    }
+}
+
+#[test]
+fn a_sweep_happens_at_exactly_its_count() {
+    // Each turn makes one cell of garbage, so the most cells in use are one more than the count that is waited for:
+    // twice the 4 cells that were kept, and 65,536.
+    let source = "def main(n):\n    xs = []\n    for i in range(n):\n        xs.append(i)\n        xs.pop()\n";
+    let most = |n| {
+        let ran = run(
+            &compile(source).unwrap(),
+            &[Value::Int(n)],
+            Limits::new(u64::MAX, 1 << 20),
+        );
+        ran.unwrap().memory
+    };
+    assert_eq!(most(100), 104);
+    assert_eq!(most(65_000), 65_004);
+    assert_eq!(most(300_000), 2 * 4 + 65_536 + 1);
+}
+
+#[test]
+fn a_part_that_was_skipped_gave_nothing_a_value() {
+    for test in [
+        "c and y",
+        "c == 0 or y",
+        "y if c else 0",
+        "0 if c == 0 else y",
+        "1 < c < y",
+        "[y for i in range(c)]",
+        "[i for i in range(c) if y]",
+        "any(y for i in range(c))",
+        "not (c and y)",
+    ] {
+        for use_it in [
+            format!("x = {test}"),
+            format!("if {test}: pass"),
+            format!("while c and ({test}): c = 0"),
+        ] {
+            let source = format!("def main(c):\n    if c: y = 5\n    {use_it}\n    return y\n");
+            assert_eq!(eval(&source, "[2]"), Ok(Value::Int(5)), "{source}");
+            assert_eq!(
+                fault(eval(&source, "[0]")),
+                (4, "y has no value yet".into()),
+                "{source}"
+            );
+        }
+    }
+    // The same for a name that only some ways through the program give a value.
+    for lines in [
+        "if c: y = 1\nelse: x = 1",
+        "if c: pass\nelif c == 0: x = 1\nelse: y = 1",
+        "while c:\n    y = 1\n    c = 0",
+        "for y in range(c): pass",
+        "for i in range(3):\n    if c == 0: break\n    y = 1",
+        "for i in range(3):\n    if c == 0: continue\n    y = 1",
+    ] {
+        let source = format!(
+            "def main(c):\n    {}\n    return y\n",
+            lines.replace('\n', "\n    ")
+        );
+        assert!(
+            fault(eval(&source, "[0]")).1.contains("y has no value yet"),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn lists_can_be_nested_to_an_exact_depth() {
+    let source = |last: &str| {
+        format!(
+            "def main(n):\n    x = [1]\n    y = [1]\n    for i in range(n):\n        x = [x]\n        y = [y]\n    {last}\n"
+        )
+    };
+    for (last, most) in [
+        ("return x == y", 63),
+        ("return x <= y", 63),
+        ("return x in [y]", 63),
+        ("return len(sorted([x, y]))", 62),
+        ("return len(set([x, y]))", 62),
+        ("return len(x)", 1_000),
+        ("return [] == x", 1_000),
+    ] {
+        let end = |n: i64| eval(&source(last), &format!("[{n}]"));
+        assert!(end(most).is_ok(), "{last} {most}");
+        if most < 1_000 {
+            assert!(
+                fault(end(most + 1)).1.contains("more than 64 lists"),
+                "{last}"
+            );
+        }
+    }
+    let given = eval(&source("return x"), "[63]").unwrap();
+    assert_eq!(
+        Json::from(&given),
+        loads(&format!("{}1{}", "[".repeat(64), "]".repeat(64))).unwrap()
+    );
+    assert!(fault(eval(&source("return x"), "[64]"))
+        .1
+        .contains("more than 64 lists"));
 }
 
 #[test]

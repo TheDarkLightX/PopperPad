@@ -121,8 +121,8 @@ const STEPS: usize = 64;
 fn invitations(db: &Connection, players: Vec<i64>, ids: &mut BTreeSet<i64>) -> Db<()> {
     let sql = "SELECT mine.id, theirs.id, theirs.feed FROM \
                (SELECT id, whom, feed FROM entries WHERE feed = ?1 AND whom IS NOT NULL ORDER BY seq LIMIT ?2) mine \
-               JOIN feeds ON feeds.key = mine.whom JOIN entries theirs ON theirs.feed = feeds.id \
-               AND theirs.whom = (SELECT key FROM feeds WHERE id = mine.feed)";
+               JOIN feeds ON feeds.key = mine.whom JOIN entries theirs ON theirs.id = (SELECT min(id) FROM entries \
+               WHERE feed = feeds.id AND whom = (SELECT key FROM feeds WHERE id = mine.feed))";
     let mut find = db.prepare_cached(sql)?;
     let mut met: BTreeSet<i64> = players.iter().copied().collect();
     for player in players {

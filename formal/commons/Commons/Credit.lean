@@ -3,10 +3,10 @@ import Mathlib
 /-!
 # Promises that can be passed on
 
-One issuer's promises, as in `core/credit.py`. Every holder's feed lists what they gave away, in
+One issuer's promises, as in `credit.rs`. Every holder's feed lists what they gave away, in
 order. An item counts only while what is known to have come in covers it, and the first item that is
 not covered holds back everything after it. `accepted` is the smallest outcome that is closed under
-this rule, which is what `_cover` computes.
+this rule, which is what `Ledger::cover` computes.
 -/
 namespace Commons.Credit
 open Finset
@@ -175,7 +175,7 @@ def gone (k : Known H) (v : H → ℕ) (h : H) : ℕ := (((k.row h).take (v h)).
 def back (k : Known H) (v : H → ℕ) (h : H) : ℕ :=
   ((((k.row h).take (v h)).filter fun o => o.dest = none).map Out.moves).sum
 
-/-- `owes` in `core/credit.py`: what the issuer still owes `h`. -/
+/-- `owes` in `credit.rs`: what the issuer still owes `h`. -/
 def balance (k : Known H) (v : H → ℕ) (h : H) : ℕ := income k v h - gone k v h
 
 /-- Nobody gives away more than came in, so the subtraction in `balance` is a real one. -/
@@ -256,7 +256,7 @@ structure Book (P : Type*) where
   worked : P → ℕ
   held : P → ℕ
 
-/-- `line` in `core/credit.py`: how many of a key's promises I am willing to hold. -/
+/-- `line` in `credit.rs`: how many of a key's promises I am willing to hold. -/
 def line (limit : P → ℕ) (share : ℕ) (b : Book P) (p : P) : ℕ := min (limit p) (b.worked p * share / 100)
 
 /-- What can happen. I take new promises only while they fit the line. -/

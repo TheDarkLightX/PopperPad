@@ -856,6 +856,7 @@ fn a_crowd_that_vouches_for_itself_does_not_slow_a_game_down() {
             let (next, last) = ((i + step) % 300, (i + 300 - step) % 300);
             raws.push(one.say("vouch", object! {"key" => keys[next]}, 6));
             raws.push(one.say("vouch", object! {"key" => keys[last]}, 6));
+            raws.push(one.say("vouch", object! {"key" => keys[0]}, 6));
         }
     }
     take(&store, &raws);

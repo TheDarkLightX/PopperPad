@@ -3,7 +3,7 @@
 use super::super::{again, door::Door, find_running, open, open_running};
 use super::*;
 use std::fs::{self, Permissions};
-use std::net::TcpListener;
+use std::net::{SocketAddr, TcpListener};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
@@ -39,11 +39,8 @@ fn a_page_is_only_on_this_computer() {
     let port = site.port();
     assert_eq!(site.app.url(), format!("http://127.0.0.1:{port}/"));
     // Another address of this computer stands for the network.
-    let other = TcpStream::connect(("127.0.0.2", port));
-    assert_eq!(
-        other.expect_err("nobody is there").kind(),
-        ErrorKind::ConnectionRefused
-    );
+    let other = SocketAddr::from(([127, 0, 0, 2], port));
+    assert!(TcpStream::connect_timeout(&other, millis(500)).is_err());
 }
 
 #[test]

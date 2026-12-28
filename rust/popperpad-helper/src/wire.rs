@@ -97,7 +97,7 @@ fn open(raw: &[u8], most: usize) -> Result<(Json, &[u8])> {
     if raw.len() > most {
         return bad("too large");
     }
-    // The parser follows brackets with its own stack, so they are counted before it starts.
+    // The parser needs more of the stack of its thread for every level, so they are counted before it starts.
     let (mut depth, mut quoted, mut escaped) = (0_usize, false, false);
     for byte in raw {
         match byte {

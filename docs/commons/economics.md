@@ -52,7 +52,7 @@ either not looked or keeps a list of identities. What can be done is this:
 | Frontier (`sweep`) | check patches of a large search | the posted rate for each checked unit |
 | Record run (`relay`) | send your best answer, sealed | the price of the distance the best answer moves the record |
 | Break it (`duel`) | send a proof or a counterexample, sealed | the pot, shared by the valid answers of the first round that has one |
-| Level Field (`field`) | write a program | standing. There is no pot unless the host insists |
+| Level Field (`field`) | write a program | the pot, for the best program of each round, or standing if there is none |
 | Lend a hand (`order`) | do one job for one person | a promise, or thanks |
 | Shelf (`keep`) | keep a file for somebody | a promise for every window in which you still have it |
 
@@ -64,7 +64,13 @@ the record. Over the whole game the payments add up to the price of the distance
 answer into small steps gains nothing either.
 
 A record run still favours whoever can search most. It is the right game when the answer matters more than who finds it,
-and the page says so. Where fairness between players matters more, host a frontier or a level field.
+and the page says so. Where fairness between players matters more, host a frontier or a level field. Both can carry a
+pot: once a program was opened by the rules it is always scored, so a host cannot read the answers and call the round
+off ([fairness models](fairness-models.md)).
+
+Equal bests share by seat, and all newcomers without a seat count as one. So somebody with a seat and a fresh key can
+hand in the same answer twice and gets one part more in a tie, however many keys they have. Giving newcomers nothing in
+a tie would close that gap and shut out the people we want most, so it stays open.
 
 ## Lending and barter
 

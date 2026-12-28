@@ -842,3 +842,123 @@ fn lines_are_accepted_only_as_their_exact_bytes() {
     )
     .is_err());
 }
+
+// --- waiting -------------------------------------------------------------------------------------------------------
+
+/// There is work for one a round. A rival comes with a new key every time, as a guest on the seat it earned last. New
+/// names must not go ahead of somebody who waits, so Ana gets her turn again and again.
+#[test]
+fn a_fresh_name_does_not_jump_the_queue() {
+    let mut world = World::new();
+    let reward = object! {"unit" => "credits", "rate" => 2, "budget" => 1};
+    let clock = Clock {
+        rounds: 40,
+        ..sweep().clock
+    };
+    let setup = Setup {
+        reward,
+        clock,
+        ..sweep()
+    };
+    let game = world.open("host", &setup);
+    let (mut served, mut seat): (Vec<bool>, Option<String>) = (Vec::new(), None);
+    for n in 0..40 {
+        let rival = format!("rival{n}");
+        if let Some(seat) = &seat {
+            vouch(&mut world, &rival, seat);
+            vouch(&mut world, seat, &rival);
+            let pair = (world.id(&rival), world.id(seat));
+            world.invited.extend([pair]);
+        }
+        let wanted = [("ana", 1), (rival.as_str(), 1)];
+        let dealt = sweep_round(&mut world, &game, n, PLAIN, &wanted);
+        let who = dealt.keys().next().expect("work for somebody").clone();
+        served.push(who == "ana");
+        // The result of the round before this one is due by now, so its seat counts from the next round on.
+        world.now = window(&game, n).start + 60;
+        world.check_in(&game, &["wit"]);
+        world.host(&game, "host");
+        if who != "ana" {
+            seat = Some(who);
+        }
+    }
+    assert!(world.read(&game).faults.is_empty());
+    let turns: Vec<usize> = (0..40).filter(|n| served[*n]).collect();
+    let longest = turns
+        .windows(2)
+        .map(|pair| pair[1] - pair[0])
+        .max()
+        .unwrap();
+    assert!(
+        turns[0] <= 2 && longest <= 3 && turns.len() >= 13,
+        "{turns:?}"
+    );
+}
+
+/// One witness saw the lock, one is asleep, and the third says it did not see it. Nobody can tell whether most of them
+/// saw it in time, so nobody opens, and the round is tried again. That changes nothing for the players.
+#[test]
+fn an_unclear_lock_is_tried_again_unless_somebody_has_opened() {
+    for opened in [false, true] {
+        for setup in [relay(), field()] {
+            let mut world = World::new();
+            let game = world.open(
+                "host",
+                &Setup {
+                    witnesses: THREE.to_vec(),
+                    ..setup
+                },
+            );
+            if game.drawn() {
+                world.pledge(&game, &THREE);
+            }
+            let (span, two) = (window(&game, 0), ["wit", "wit3"]);
+            world.now = span.start;
+            let sealed = seal(&mut world, &game, 0, &[("ana", 8)]);
+            world.stamp(&game, &THREE);
+            world.now = span.close;
+            world.check_in(&game, &THREE);
+            world.host(&game, "host");
+            world.stamp(&game, &["wit"]);
+            world.now = span.shown;
+            world.drop(&game, &THREE);
+            world.stamp(&game, &two);
+            world.now = span.drop;
+            if opened {
+                open_all(&mut world, &game, 0, &sealed);
+                world.stamp(&game, &two);
+            }
+            world.now = span.due + 500;
+            world.check_in(&game, &two);
+            let done = world.host(&game, "host");
+            if opened {
+                // Whether that answer counts has to wait for the witness who sleeps.
+                assert!(done.is_empty());
+                world.check_in(&game, &["wit2"]);
+                assert_eq!(world.host(&game, "host"), ["settle 0"]);
+            } else {
+                assert_eq!(done, ["settle 0"]);
+            }
+            let got = world.read(&game);
+            assert_eq!(scored(&got, 0).void, Some(Void::Lock));
+            assert!(got.owed.is_empty() && !got.halted);
+        }
+    }
+}
+
+/// A host who makes one round void has to pay the same in the next.
+#[test]
+fn a_void_round_gains_a_host_nothing() {
+    let owed = [false, true].map(|late| {
+        let mut world = World::new();
+        let game = world.open("host", &relay());
+        let cast = Cast {
+            hide_lock: late,
+            ..PLAIN
+        };
+        relay_round(&mut world, &game, 0, cast, &[("ana", 8), ("ben", 5)]);
+        relay_round(&mut world, &game, 1, PLAIN, &[("eve", 10)]);
+        world.read(&game).owed[&world.id("ana")]
+    });
+    assert_eq!(owed, [800, 800]);
+}

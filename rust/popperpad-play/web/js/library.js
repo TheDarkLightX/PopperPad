@@ -115,7 +115,8 @@ function claim(item) {
         { class: "muted" },
         "From ",
         who(item.by),
-        `, ${when(item.at)}. Checked by ${many(item.checks, "person", "people")}.`,
+        `, ${when(item.at)}.`,
+        item.checks > 0 && ` Checked by ${many(item.checks, "person", "people")}.`,
       ),
       done &&
         h(

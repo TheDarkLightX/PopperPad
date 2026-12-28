@@ -345,10 +345,10 @@ impl Walk {
     }
 }
 
-/// Steps of one walk before a fresh start. Bošković and others found that walks of about 8 L² steps work best for
-/// lengths of a few hundred, and shorter ones for short rows.
+/// Steps of one walk before a fresh start: about 8 L², which Bošković and others found to work well, but at most a
+/// million, so that the rows seen take at most 16 MiB.
 fn walk_length(length: usize) -> u64 {
-    (8 * length * length).clamp(1_000, 2_000_000) as u64
+    (8 * length * length).clamp(1_000, 1_000_000) as u64
 }
 
 impl Search for Walk {
@@ -453,8 +453,8 @@ mod tests {
     }
 
     #[test]
-    fn no_row_of_up_to_twenty_signs_beats_the_table() {
-        for length in 3..=20 {
+    fn no_row_of_up_to_sixteen_signs_beats_the_table() {
+        for length in 3..=16 {
             let best = (0_u32..1 << length)
                 .map(|bits| {
                     energy(

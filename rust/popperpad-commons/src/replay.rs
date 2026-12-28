@@ -94,8 +94,8 @@ impl Game {
     /// The first round that is not settled yet.
     #[must_use]
     pub fn next_round(&self) -> u64 {
-        let next = self.rounds.iter().position(|round| round.settle.is_none());
-        next.unwrap_or(self.rounds.len()) as u64
+        // They are settled in order.
+        self.rounds.partition_point(|round| round.settle.is_some()) as u64
     }
 
     fn mark(&mut self, who: Key, what: Broke, round: u64, lines: Vec<Ref>) {
@@ -444,13 +444,14 @@ impl Judge<'_> {
         if shown == Shown::Unclear && page.void != Some(Void::Lock) {
             return Err(Stop::TooSoon);
         }
-        let drawn = heard.drops.len() >= facts.terms.few() || !facts.terms.drawn();
+        let drawn = facts.terms.drawn() && !heard.unlocked;
+        let void = drawn && heard.drops.len() < facts.terms.few();
         let seals = lock
             .seals
             .iter()
             .filter_map(|(_, seal)| facts.sealed.get(seal));
         // An answer that is open counts, unless the lock was late or there was no draw.
-        for seal in seals.filter(|_| shown != Shown::Late && drawn) {
+        for seal in seals.filter(|_| shown != Shown::Late && !void) {
             let lines = || facts.openings(n, seal);
             if let Some((said, due)) = lines().find(|(said, _)| named.contains(&said.mark.id)) {
                 if !facts.arrived(&said.mark.id, due, &self.reach) {
@@ -583,7 +584,6 @@ fn opened(
         Err(why) => return game.stop(why, terms.host, Broke::WrongStart, n, line),
     };
     if let First::Lock(page) = &first {
-        // The seal of every entry is here, because the page could not be checked without it.
         if terms.drawn() && page.pledges.len() < terms.most() {
             // Too few witnesses are left for a draw nobody controls.
             game.halted = true;

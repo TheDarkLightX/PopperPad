@@ -146,6 +146,8 @@ pub struct Facts {
     pub sealed: BTreeMap<Ref, Said<Seal>>,
     /// By (player, seal).
     pub opened: Table<(Key, Ref), Opened>,
+    /// The rounds in which somebody opened a seal.
+    pub opened_in: BTreeMap<(Key, Ref), BTreeSet<u64>>,
     pub drops: Table<Key, Bytes>,
     pub pledges: BTreeMap<Key, Vec<Said<Bytes>>>,
     /// The pages of the host.
@@ -180,6 +182,7 @@ pub fn gather<'a>(
         seals: BTreeMap::new(),
         sealed: BTreeMap::new(),
         opened: BTreeMap::new(),
+        opened_in: BTreeMap::new(),
         drops: BTreeMap::new(),
         pledges: BTreeMap::new(),
         host: BTreeMap::new(),
@@ -266,7 +269,9 @@ impl Facts {
                     salt: bytes(&said, "salt")?,
                 };
                 let place = (by, said.reference("seal")?);
-                put(&mut self.opened, round(&said)?, place, mark, what);
+                let round = round(&said)?;
+                put(&mut self.opened, round, place, mark, what);
+                self.opened_in.entry(place).or_default().insert(round);
             }
             kind @ ("deal" | "lock" | "settle") if by == self.terms.host => {
                 let said = Fields::of(body, &["game", "round", "page"], kind)?;

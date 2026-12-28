@@ -1,170 +1,205 @@
-import Commons.Draws
+import Commons.Witnesses
 
 /-!
 # Randomness nobody can choose
 
-A round's draw mixes values that pledgers fixed before the game. Somebody who keeps a value back sees
-what the draw would have been, and may not like it. In `core/seed.py` and `core/rounds.py` that voids
-the round, strikes whoever kept the value back, and the same entries are drawn again without them.
+For a level field every witness promises its values before the game. After the lock each shows its value for
+the round, and the seed mixes the values that count (`mix` in `seed.rs`, `scored_page` in `rounds.rs`). A
+round needs at least `few` of them. A dishonest witness sees the others first and may keep its own back, so
+the question is how much that choice is worth.
 
-What is assumed here and not proved: an honest pledger is left in every draw and is never struck, its
-value is unknown until the round is locked, and the hash that mixes the values acts like a random
-function. Then each new draw is uniform and independent of everything seen before.
+`mixed set values` is the seed when exactly the values of `set` count.
 -/
 namespace Commons.Seed
-open Finset Commons.Draws
+open Finset Commons.Witnesses
 
-variable {P X : Type*} [DecidableEq P] [DecidableEq X]
+variable {W V X : Type*} [Fintype W] [DecidableEq W] [Fintype V] [DecidableEq V] [Fintype X] [DecidableEq X]
 
-/-- The dishonest pledgers who are left play against the tape of draws. After seeing a draw they keep
-back the values of `hide`, which may depend on every draw so far. If nobody left does, the draw stands
-and they have won when it is a good one for them. Otherwise it is void and those are struck. -/
-def Wins (hide : List X → Finset P) (good : List X → Finset X) : Finset P → List X → List X → Prop
-  | _, _, [] => False
-  | left, seen, x :: rest =>
-    if hide (x :: seen) ∩ left = ∅ then x ∈ good seen else Wins hide good (left \ hide (x :: seen)) (x :: seen) rest
+/-- What a mixing function must do: whoever knows every value but that of `w` knows nothing about the seed.
+Every seed comes from equally many values of `w`. Nothing is asked about how two different sets relate. -/
+def Hides (mixed : Finset W → (W → V) → X) (set : Finset W) (w : W) : Prop :=
+  ∀ values x, (univ.filter fun v => mixed set (Function.update values w v) = x).card * Fintype.card X = Fintype.card V
 
-/-- The draw that stands, if the tape is long enough to get there. -/
-def stands (hide : List X → Finset P) : Finset P → List X → List X → Option X
-  | _, _, [] => none
-  | left, seen, x :: rest =>
-    if hide (x :: seen) ∩ left = ∅ then some x else stands hide (left \ hide (x :: seen)) (x :: seen) rest
+omit [Fintype W] [DecidableEq V] in
+/-- **One unknown value is enough.** Somebody who knows all other values, and has chosen some of them, still
+finds that a good seed comes up exactly as often as if it were drawn with a fair die. -/
+theorem one_unknown_value_is_enough (mixed : Finset W → (W → V) → X) (set : Finset W) (w : W) (hides : Hides mixed set w)
+    (values : W → V) (good : Finset X) :
+    (univ.filter fun v => mixed set (Function.update values w v) ∈ good).card * Fintype.card X = good.card * Fintype.card V := by
+  have split : (univ.filter fun v => mixed set (Function.update values w v) ∈ good).card
+      = ∑ x ∈ good, (univ.filter fun v => mixed set (Function.update values w v) = x).card := by
+    rw [card_eq_sum_card_fiberwise (f := fun v => mixed set (Function.update values w v)) (t := good)
+      (fun v hv => by simpa using hv)]
+    refine sum_congr rfl fun x hx => ?_
+    congr 1
+    ext v
+    simp only [mem_filter, mem_univ, true_and]
+    exact ⟨fun h => h.2, fun h => ⟨h ▸ hx, h⟩⟩
+  rw [split, sum_mul, sum_congr rfl fun x _ => hides values x, sum_const, smul_eq_mul]
 
-/-- How many rounds of a whole game are void, when the game goes on after a draw that stands. -/
-def voids (hide : List X → Finset P) : Finset P → List X → List X → ℕ
-  | _, _, [] => 0
-  | left, seen, x :: rest =>
-    if hide (x :: seen) ∩ left = ∅ then voids hide left (x :: seen) rest else voids hide (left \ hide (x :: seen)) (x :: seen) rest + 1
+omit [Fintype W] in
+/-- Such functions exist. Adding the values up, in any finite group, hides each of them. A real hash is only
+believed to do so for everybody who cannot try all values. -/
+theorem adding_up_hides {G : Type*} [AddCommGroup G] [Fintype G] [DecidableEq G] (set : Finset W) (w : W) (hw : w ∈ set) :
+    Hides (fun set (values : W → G) => ∑ u ∈ set, values u) set w := by
+  intro values x
+  have one : (univ.filter fun v => ∑ u ∈ set, Function.update values w v u = x) = {x - ∑ u ∈ set.erase w, values u} := by
+    ext v
+    rw [mem_filter, mem_singleton, ← add_sum_erase set _ hw, Function.update_self]
+    have : ∑ u ∈ set.erase w, Function.update values w v u = ∑ u ∈ set.erase w, values u :=
+      sum_congr rfl fun u hu => Function.update_of_ne (ne_of_mem_erase hu) _ _
+    rw [this, eq_sub_iff_add_eq]
+    simp
+  simp [one]
 
-omit [DecidableEq X] in
-theorem fewer_left (h left : Finset P) (c : ¬ h ∩ left = ∅) : (left \ h).card < left.card := by
-  refine card_lt_card ⟨sdiff_subset, fun back => c ?_⟩
-  rw [← disjoint_iff_inter_eq_empty]
-  exact disjoint_of_subset_right back disjoint_sdiff
+/-- All the ways the honest values can fall, when the others have fixed theirs before. -/
+def draws (honest : Finset W) (fixed : W → V) : Finset (W → V) := univ.filter fun values => ∀ w ∉ honest, values w = fixed w
 
-omit [DecidableEq X] in
-/-- `k` dishonest pledgers see at most `k + 1` draws before one stands. -/
-theorem a_draw_stands (hide : List X → Finset P) (left : Finset P) (seen tape : List X) (long : left.card < tape.length) :
-    ∃ i, ∃ h : i < tape.length, i ≤ left.card ∧ stands hide left seen tape = some tape[i] := by
-  induction tape generalizing left seen with
-  | nil => simp at long
-  | cons x rest ih =>
-    by_cases c : hide (x :: seen) ∩ left = ∅
-    · exact ⟨0, by simp, Nat.zero_le _, by simp [stands, c]⟩
-    · have fewer := fewer_left _ _ c
-      obtain ⟨i, hi, le, e⟩ := ih (left \ hide (x :: seen)) (x :: seen) (by simp only [List.length_cons] at long; omega)
-      exact ⟨i + 1, by simpa using hi, by omega, by simp [stands, c, e]⟩
+/-- One set of values that count: the share of draws with a good seed is the share of good seeds. -/
+theorem share_of_one_set (mixed : Finset W → (W → V) → X) (honest set : Finset W) (fixed : W → V) (w : W) (hw : w ∈ honest)
+    (hides : Hides mixed set w) (good : Finset X) :
+    ((draws honest fixed).filter fun values => mixed set values ∈ good).card * Fintype.card X * Fintype.card V
+      = (draws honest fixed).card * good.card * Fintype.card V := by
+  have swap : ∑ p ∈ draws honest fixed ×ˢ (univ : Finset V), (if mixed set (Function.update p.1 w p.2) ∈ good then 1 else 0)
+      = ∑ p ∈ draws honest fixed ×ˢ (univ : Finset V), if mixed set p.1 ∈ good then 1 else 0 := by
+    refine sum_nbij' (fun p => (Function.update p.1 w p.2, p.1 w)) (fun p => (Function.update p.1 w p.2, p.1 w)) ?_ ?_ ?_ ?_ ?_
+    · intro p hp
+      simp only [draws, mem_product, mem_filter, mem_univ, true_and, and_true] at hp ⊢
+      intro u hu
+      rw [Function.update_of_ne (fun e => hu (by rw [e]; exact hw))]; exact hp u hu
+    · intro p hp
+      simp only [draws, mem_product, mem_filter, mem_univ, true_and, and_true] at hp ⊢
+      intro u hu
+      rw [Function.update_of_ne (fun e => hu (by rw [e]; exact hw))]; exact hp u hu
+    · intro p _; simp
+    · intro p _; simp
+    · intro p _; rfl
+  rw [sum_product, sum_product] at swap
+  have left : ∀ values : W → V, (∑ v : V, if mixed set (Function.update values w v) ∈ good then 1 else 0)
+      = (univ.filter fun v => mixed set (Function.update values w v) ∈ good).card := fun values => (card_filter _ _).symm
+  have right : ∀ values : W → V, (∑ _v : V, if mixed set values ∈ good then 1 else 0)
+      = (if mixed set values ∈ good then 1 else 0) * Fintype.card V := fun values => by
+    rw [sum_const, smul_eq_mul, card_univ, Nat.mul_comm]
+  simp only [left, right] at swap
+  rw [← sum_mul, ← card_filter] at swap
+  have scaled := congrArg (· * Fintype.card X) swap
+  simp only [sum_mul, one_unknown_value_is_enough mixed set w hides, sum_const, smul_eq_mul] at scaled
+  calc _ = ((draws honest fixed).filter fun values => mixed set values ∈ good).card * Fintype.card V * Fintype.card X := by ring
+    _ = (draws honest fixed).card * (good.card * Fintype.card V) := scaled.symm
+    _ = _ := by ring
 
-omit [DecidableEq X] in
-/-- Over a whole game, however many rounds it has, at most `k` rounds are void. -/
-theorem few_voids (hide : List X → Finset P) (left : Finset P) (seen tape : List X) : voids hide left seen tape ≤ left.card := by
-  induction tape generalizing left seen with
-  | nil => simp [voids]
-  | cons x rest ih =>
-    unfold voids
-    split_ifs with c
-    · exact ih _ _
-    · have := fewer_left _ _ c
-      have := ih (left \ hide (x :: seen)) (x :: seen)
-      omega
+/-- **What a choice is worth.** The others see all values and then decide which set counts, out of the sets
+in `may`. If each of those sets has the value of an honest witness in it, the share of draws in which they
+find a good seed is at most the number of sets times the share of good seeds. -/
+theorem choice_bound [Nonempty V] (mixed : Finset W → (W → V) → X) (honest : Finset W) (fixed : W → V) (may : Finset (Finset W))
+    (hides : ∀ set ∈ may, ∃ w ∈ honest, Hides mixed set w) (good : Finset X) :
+    ((draws honest fixed).filter fun values => ∃ set ∈ may, mixed set values ∈ good).card * Fintype.card X
+      ≤ may.card * good.card * (draws honest fixed).card := by
+  have cover : ((draws honest fixed).filter fun values => ∃ set ∈ may, mixed set values ∈ good)
+      ⊆ may.biUnion fun set => (draws honest fixed).filter fun values => mixed set values ∈ good := by
+    intro values h
+    obtain ⟨a, set, hs, hg⟩ := mem_filter.mp h
+    exact mem_biUnion.mpr ⟨set, hs, mem_filter.mpr ⟨a, hg⟩⟩
+  have each : ∀ set ∈ may, ((draws honest fixed).filter fun values => mixed set values ∈ good).card * Fintype.card X
+      = (draws honest fixed).card * good.card := by
+    intro set hs
+    obtain ⟨w, hw, h⟩ := hides set hs
+    exact Nat.eq_of_mul_eq_mul_right Fintype.card_pos (share_of_one_set mixed honest set fixed w hw h good)
+  calc _ ≤ (∑ set ∈ may, ((draws honest fixed).filter fun values => mixed set values ∈ good).card) * Fintype.card X :=
+        Nat.mul_le_mul_right _ ((card_le_card cover).trans card_biUnion_le)
+    _ = ∑ set ∈ may, (draws honest fixed).card * good.card := by rw [sum_mul]; exact sum_congr rfl each
+    _ = _ := by rw [sum_const, smul_eq_mul]; ring
 
-omit [DecidableEq X] in
-theorem wins_needs_luck (hide : List X → Finset P) (good : List X → Finset X) (left : Finset P) (seen tape : List X)
-    (w : Wins hide good left seen tape) : Some good seen tape := by
-  induction tape generalizing left seen with
-  | nil => exact w
-  | cons x rest ih =>
-    unfold Wins at w
-    split_ifs at w
-    · exact Or.inl w
-    · exact Or.inr (ih _ _ w)
+/-! ## Which sets there are to choose from -/
 
-open scoped Classical in
-/-- **Keeping values back buys one more draw each.** Whatever the `k` dishonest pledgers do, and even
-if what is good for them changes with every draw, the share of tapes on which a good draw stands is at
-most `(k + 1)` times the share `g / |draws|` of good draws. -/
-theorem withholding_bound (hide : List X → Finset P) (good : List X → Finset X) (dishonest : Finset P) (draws : Finset X) (g : ℕ)
-    (few : ∀ seen, (draws.filter (· ∈ good seen)).card ≤ g) :
-    ((tapes draws (dishonest.card + 1)).filter (Wins hide good dishonest [])).card * draws.card
-      ≤ (dishonest.card + 1) * g * (tapes draws (dishonest.card + 1)).card := by
-  rw [count_tapes]
-  refine le_trans (Nat.mul_le_mul_right _ (card_le_card fun t ht => ?_)) (some_good draws good g few (dishonest.card + 1) [])
-  rw [mem_filter] at ht ⊢
-  exact ⟨ht.1, wins_needs_luck _ _ _ _ _ ht.2⟩
+/-- The sets that can count when every honest value does. -/
+def withAllHonest (honest : Finset W) : Finset (Finset W) := univ.filter fun set => honest ⊆ set
 
-open scoped Classical in
-/-- The same as a chance. -/
-theorem withholding_chance (hide : List X → Finset P) (good : List X → Finset X) (dishonest : Finset P) (draws : Finset X) (g : ℕ)
-    (some_draw : draws.Nonempty) (few : ∀ seen, (draws.filter (· ∈ good seen)).card ≤ g) :
-    (((tapes draws (dishonest.card + 1)).filter (Wins hide good dishonest [])).card : ℚ) / (tapes draws (dishonest.card + 1)).card
-      ≤ (dishonest.card + 1) * (g / draws.card) := by
-  have pos : (0 : ℚ) < draws.card := by exact_mod_cast some_draw.card_pos
-  have all : (0 : ℚ) < (tapes draws (dishonest.card + 1)).card := by rw [count_tapes]; push_cast; positivity
-  have := withholding_bound hide good dishonest draws g few
-  rw [div_le_iff₀ all, ← mul_le_mul_iff_left₀ pos]
-  calc _ ≤ (((dishonest.card + 1) * g * (tapes draws (dishonest.card + 1)).card : ℕ) : ℚ) := by exact_mod_cast this
-    _ = _ := by push_cast; field_simp
+/-- All sets that are large enough for a round. -/
+def largeEnough (W : Type*) [Fintype W] [DecidableEq W] : Finset (Finset W) :=
+  univ.filter fun set => few (Fintype.card W) ≤ set.card
 
-/-- The plan that uses every chance: while a draw is bad, the next of `k` pledgers keeps back. -/
-def oneByOne {k : ℕ} (good : Finset X) : List X → Finset (Fin k)
-  | [] => ∅
-  | x :: seen => if x ∈ good then ∅ else univ.filter fun i => i.val = seen.length
+/-- `k` dishonest witnesses choose among `2 ^ k` seeds, as long as every honest value counts. -/
+theorem choices_with_all_honest (honest : Finset W) : (withAllHonest honest).card = 2 ^ honestᶜ.card := by
+  rw [← card_powerset]
+  refine card_nbij' (fun set => set \ honest) (fun set => set ∪ honest) ?_ ?_ ?_ ?_
+  · intro set _
+    simp only [mem_coe, mem_powerset]
+    exact fun w hw => mem_compl.mpr (mem_sdiff.mp hw).2
+  · intro set _
+    simp [withAllHonest]
+  · intro set h
+    simp only [withAllHonest, coe_filter, mem_univ, true_and, Set.mem_setOf_eq] at h
+    exact sdiff_union_of_subset h
+  · intro set h
+    simp only [mem_coe, mem_powerset] at h
+    ext w
+    simp only [mem_sdiff, mem_union]
+    constructor
+    · rintro ⟨a | a, b⟩
+      · exact a
+      · exact absurd a b
+    · intro a; exact ⟨Or.inl a, mem_compl.mp (h a)⟩
 
-theorem one_by_one_wins {k : ℕ} (good : Finset X) (seen tape : List X) (len : seen.length + tape.length ≤ k + 1) :
-    Wins (oneByOne good) (fun _ => good) (univ.filter fun i : Fin k => seen.length ≤ i.val) seen tape ↔ Some (fun _ => good) seen tape := by
-  induction tape generalizing seen with
-  | nil => simp [Wins, Some]
-  | cons x rest ih =>
-    simp only [List.length_cons] at len
-    unfold Wins Some oneByOne
-    by_cases c : x ∈ good
-    · simp [c]
-    · simp only [c, if_false, false_or]
-      by_cases last : seen.length < k
-      · have some : ¬ (univ.filter fun i : Fin k => i.val = seen.length) ∩ (univ.filter fun i : Fin k => seen.length ≤ i.val) = ∅ := by
-          exact Nonempty.ne_empty ⟨⟨seen.length, last⟩, by simp⟩
-        have next : (univ.filter fun i : Fin k => seen.length ≤ i.val) \ (univ.filter fun i : Fin k => i.val = seen.length)
-            = univ.filter fun i : Fin k => (x :: seen).length ≤ i.val := by
-          ext i; simp; omega
-        rw [if_neg some, next]
-        exact ih (x :: seen) (by simp only [List.length_cons]; omega)
-      · have none : (univ.filter fun i : Fin k => i.val = seen.length) ∩ (univ.filter fun i : Fin k => seen.length ≤ i.val) = ∅ := by
-          ext i; have := i.isLt; simp; omega
-        have : rest = [] := by
-          rw [← List.length_eq_zero_iff]; omega
-        simp [none, this, Some]
+/-- **A round of a level field.** Most witnesses are honest, and every honest value counts. Then `k`
+dishonest ones find a seed they like in at most `2 ^ k` times the share of seeds they like. -/
+theorem withholding_bound [Nonempty V] (some : 0 < Fintype.card W) (mixed : Finset W → (W → V) → X) (honest : Finset W)
+    (majority : most (Fintype.card W) ≤ honest.card) (fixed : W → V) (hides : ∀ set, ∀ w ∈ set, Hides mixed set w) (good : Finset X) :
+    ((draws honest fixed).filter fun values => ∃ set ∈ withAllHonest honest, mixed set values ∈ good).card * Fintype.card X
+      ≤ 2 ^ honestᶜ.card * good.card * (draws honest fixed).card := by
+  rw [← choices_with_all_honest honest]
+  refine choice_bound mixed honest fixed _ (fun set hs => ?_) good
+  obtain ⟨w, hw⟩ : honest.Nonempty := card_pos.mp (by unfold most at majority; omega)
+  exact ⟨w, hw, hides set w ((mem_filter.mp hs).2 hw)⟩
 
-open scoped Classical in
-/-- The bound is honest: that plan really gets `k + 1` tries, and wins unless all of them are bad. -/
-theorem withholding_exact (k : ℕ) (draws good : Finset X) (sub : good ⊆ draws) :
-    ((tapes draws (k + 1)).filter (Wins (oneByOne (k := k) good) (fun _ => good) univ [])).card + (draws.card - good.card) ^ (k + 1)
-      = draws.card ^ (k + 1) := by
-  rw [← some_good_exact draws good sub (k + 1) []]
-  congr 2
-  refine filter_congr fun t ht => ?_
-  have := one_by_one_wins (k := k) good [] t (by rw [(mem_tapes.mp ht).1]; simp)
-  simpa using this
+/-- The same if honest values can be left out too. A round still needs `few` values, so one honest value is
+among them, and the bound is the number of sets of that size or larger. -/
+theorem withholding_bound_worst [Nonempty V] (some : 0 < Fintype.card W) (mixed : Finset W → (W → V) → X) (honest : Finset W)
+    (majority : most (Fintype.card W) ≤ honest.card) (fixed : W → V) (hides : ∀ set, ∀ w ∈ set, Hides mixed set w) (good : Finset X) :
+    ((draws honest fixed).filter fun values => ∃ set ∈ largeEnough W, mixed set values ∈ good).card * Fintype.card X
+      ≤ (largeEnough W).card * good.card * (draws honest fixed).card := by
+  refine choice_bound mixed honest fixed _ (fun set hs => ?_) good
+  obtain ⟨w, hw, h⟩ := (few_include_an_honest_one some honest).mpr majority set (mem_filter.mp hs).2
+  exact ⟨w, h, hides set w hw⟩
 
-/-! ## The other rule: mix whatever is shown -/
+theorem count_large_enough : (largeEnough W).card
+    = ∑ i ∈ (range (Fintype.card W + 1)).filter (few (Fintype.card W) ≤ ·), (Fintype.card W).choose i := by
+  rw [largeEnough, card_eq_sum_card_fiberwise (f := card) (t := (range (Fintype.card W + 1)).filter (few (Fintype.card W) ≤ ·))
+    (fun set h => by simpa [Nat.lt_succ_iff, card_le_univ] using h)]
+  refine sum_congr rfl fun i hi => ?_
+  rw [← card_univ, ← card_powersetCard]
+  congr 1
+  ext set
+  simp only [mem_filter, mem_univ, true_and, mem_powersetCard, subset_univ]
+  exact ⟨fun h => h.2, fun h => ⟨h ▸ (mem_filter.mp hi).2, h⟩⟩
 
-/-- **If a missing value does not void the round, `k` pledgers choose among `2 ^ k` draws.** Every set
-`S` of values kept back gives its own draw, and once the honest values are out the dishonest pledgers
-can work out all of them. Only when all `2 ^ k` draws are bad have they nothing to choose. -/
-theorem choosing_exact [Fintype X] (dishonest : Finset P) (good : Finset X) :
-    (univ.filter fun draw : {S // S ∈ dishonest.powerset} → X => ∃ S, draw S ∈ good).card
-        + (Fintype.card X - good.card) ^ 2 ^ dishonest.card
-      = Fintype.card X ^ 2 ^ dishonest.card := by
-  have count : Fintype.card {S // S ∈ dishonest.powerset} = 2 ^ dishonest.card := by
-    rw [Fintype.card_coe, card_powerset]
-  have none : (univ.filter fun draw : {S // S ∈ dishonest.powerset} → X => ¬ ∃ S, draw S ∈ good).card
-      = (Fintype.card X - good.card) ^ 2 ^ dishonest.card := by
-    have : (univ.filter fun draw : {S // S ∈ dishonest.powerset} → X => ¬ ∃ S, draw S ∈ good) = Fintype.piFinset fun _ => goodᶜ := by
+/-- In numbers, for 1, 3, 5, 7 and 8 witnesses. -/
+theorem choices_worst : (largeEnough (Fin 1)).card = 1 ∧ (largeEnough (Fin 3)).card = 4 ∧ (largeEnough (Fin 5)).card = 16 ∧
+    (largeEnough (Fin 7)).card = 64 ∧ (largeEnough (Fin 8)).card = 163 := by
+  simp only [count_large_enough, Fintype.card_fin]
+  decide
+
+omit [Fintype X] [DecidableEq X] in
+/-- **Without a floor the others can know the seed.** If a round could count fewer than `few` values, it
+could count dishonest ones alone. Those are fixed before the game, so no draw of the honest values matters. -/
+theorem without_a_floor_the_seed_is_known (mixed : Finset W → (W → V) → X) (honest set : Finset W) (alone : Disjoint set honest)
+    (only : ∀ a b : W → V, (∀ w ∈ set, a w = b w) → mixed set a = mixed set b) (fixed : W → V) :
+    ∀ values ∈ draws honest fixed, mixed set values = mixed set fixed := by
+  intro values h
+  exact only _ _ fun w hw => (mem_filter.mp h).2 w (disjoint_left.mp alone hw)
+
+/-- With half of an even number dishonest that can happen in spite of the floor: they are `few` themselves. -/
+theorem half_can_fix_the_seed : ∃ set ∈ largeEnough (Fin 4), Disjoint set {0, 1} := by decide
+
+/-- The bound is no idle worry. When all choices give independent fair draws, the others find a good seed
+unless every one of them is bad. -/
+theorem choosing_exact {I : Type*} [Fintype I] [DecidableEq I] (good : Finset X) :
+    (univ.filter fun draw : I → X => ∃ i, draw i ∈ good).card + (Fintype.card X - good.card) ^ Fintype.card I
+      = Fintype.card X ^ Fintype.card I := by
+  have none : (univ.filter fun draw : I → X => ¬ ∃ i, draw i ∈ good).card = (Fintype.card X - good.card) ^ Fintype.card I := by
+    have : (univ.filter fun draw : I → X => ¬ ∃ i, draw i ∈ good) = Fintype.piFinset fun _ => goodᶜ := by
       ext draw; simp
-    rw [this, Fintype.card_piFinset, prod_const, card_univ, card_compl, count]
-  rw [← none, card_filter_add_card_filter_not, card_univ, Fintype.card_fun, count]
-
-/-- In numbers, for the host and three of eight witnesses, and a draw that is good for them one time in
-a hundred: at most five in a hundred with this rule, more than fourteen with the other. -/
-theorem four_pledgers : ((4 : ℚ) + 1) * (1 / 100) = 5 / 100 ∧ 14 / 100 < 1 - ((99 : ℚ) / 100) ^ 2 ^ 4 := by norm_num
+    rw [this, Fintype.card_piFinset, prod_const, card_univ, card_compl]
+  rw [← none, card_filter_add_card_filter_not, card_univ, Fintype.card_fun]
 
 end Commons.Seed

@@ -5,20 +5,22 @@
 
 mod bundle;
 mod claims;
+mod dashboard;
 mod discovery;
 pub mod importer;
 mod market;
 mod objects;
 
 use crate::pad::Pad;
-use crate::{clock, files};
+use crate::rich::Screen;
+use crate::{clock, files, tui};
 use clap::builder::{OsStringValueParser, TypedValueParser};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use num_bigint::BigInt;
 use popperpad_core::json::{decode_utf8, dumps, Layout};
 use popperpad_core::{pytext, Json, Result};
 use std::ffi::OsString;
-use std::io::{self, Read, Write};
+use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -30,6 +32,8 @@ pub struct Shell<'a> {
     pub errors: &'a mut dyn Write,
     /// Tells the time as a log writes it.
     pub clock: Rc<dyn Fn() -> String>,
+    /// Where the output is shown.
+    pub screen: Screen,
 }
 
 /// Append-only falsification-first knowledge ledger for LLM/agent swarms
@@ -56,6 +60,10 @@ enum Command {
     Claims(claims::Command),
     #[command(flatten)]
     Discovery(discovery::Command),
+    /// Launch the interactive TUI
+    Tui,
+    /// Print a rich dashboard summary
+    Dashboard,
     /// Export, check and import portable copies of a pad's contents
     #[command(subcommand)]
     Bundle(bundle::Command),
@@ -108,11 +116,15 @@ pub fn run(arguments: Arguments, shell: &mut Shell) -> Result<u8> {
         Command::Objects(command) => objects::run(command, &mut pad, shell),
         Command::Claims(command) => claims::run(command, &mut pad, shell),
         Command::Discovery(command) => discovery::run(command, &mut pad, shell),
+        Command::Tui => tui::run(&mut pad).map(|()| 0),
+        Command::Dashboard => dashboard::print(&pad, shell),
         Command::Bundle(command) => bundle::run(command, &mut pad, shell),
         Command::Adapter(command) => bundle::run_adapter(command, &mut pad, shell),
         Command::Market(command) => market::run(command, &mut pad, shell),
         Command::Play(options) => popperpad_play::cli::play(&options, shell.output).map(|()| 0),
-        Command::Commons(command) => popperpad_play::cli::commons(&command, shell.output).map(|()| 0),
+        Command::Commons(command) => {
+            popperpad_play::cli::commons(&command, shell.output).map(|()| 0)
+        }
     };
     match done {
         Err(error) if error.is_value_error() || error.is_os_error() => {
@@ -144,6 +156,7 @@ pub fn run_program(work: impl FnOnce(&mut Shell) -> Result<u8>) -> ExitCode {
         output: &mut io::stdout(),
         errors: &mut io::stderr(),
         clock: Rc::new(clock::utc_now),
+        screen: screen(),
     };
     match work(&mut shell) {
         Ok(code) => code.into(),
@@ -153,6 +166,19 @@ pub fn run_program(work: impl FnOnce(&mut Shell) -> Result<u8>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The screen of the standard output. Its width is that of the first standard stream which is a terminal.
+fn screen() -> Screen {
+    let streams = [
+        rustix::termios::tcgetwinsize(io::stdin()),
+        rustix::termios::tcgetwinsize(io::stdout()),
+        rustix::termios::tcgetwinsize(io::stderr()),
+    ];
+    let size = streams.into_iter().find_map(std::result::Result::ok);
+    let width = size.map(|size| size.ws_col.into());
+    let variable = |name: &str| std::env::var(name).ok();
+    Screen::new(variable, io::stdout().is_terminal(), width)
 }
 
 impl Shell<'_> {

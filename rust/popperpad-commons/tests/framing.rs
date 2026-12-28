@@ -381,7 +381,12 @@ fn a_host_cannot_call_a_round_off_after_an_answer_is_open() {
                 set(page, "record", 0);
             });
             let got = world.read(&game);
-            assert_eq!(broke(&got), [Broke::TooSoon], "{:?} in round {bad}", game.play);
+            assert_eq!(
+                broke(&got),
+                [Broke::TooSoon],
+                "{:?} in round {bad}",
+                game.play
+            );
             assert!(got.halted && got.owed.is_empty());
         }
     }

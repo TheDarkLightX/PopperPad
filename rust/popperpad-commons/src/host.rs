@@ -350,7 +350,9 @@ fn paid(facts: &Facts, n: u64, deal: &Deal, reach: &Reach, world: &dyn World) ->
                 answer: said.what,
             }),
             Err(Bytes::Wait) => return None,
-            Err(Bytes::Missing(line)) => drop(missing.insert(line)),
+            Err(Bytes::Missing(line)) => {
+                missing.insert(line);
+            }
             Err(Bytes::Nothing) => {}
         }
     }
@@ -391,12 +393,12 @@ fn scored(
             }
         }
     }
-    let drawn = !terms.drawn() || heard.drops.len() >= terms.few();
+    let void = !heard.unlocked && terms.drawn() && heard.drops.len() < terms.few();
     let seals = lock
         .seals
         .iter()
         .filter_map(|(_, seal)| facts.sealed.get(seal));
-    for seal in seals.filter(|_| shown != Shown::Late && drawn) {
+    for seal in seals.filter(|_| shown != Shown::Late && !void) {
         let lines: Vec<_> = facts.openings(n, seal).collect();
         let here = |opened: &Opened| world.blob(&opened.answer).is_some();
         match pick(facts, lines.into_iter(), reach, here) {
@@ -404,7 +406,9 @@ fn scored(
             _ if shown == Shown::Unclear && opened(facts, n, seal, reach) => return None,
             Ok(said) => heard.opened.push((*seal, *said)),
             Err(Bytes::Wait) => return None,
-            Err(Bytes::Missing(line)) => drop(heard.missing.insert(line)),
+            Err(Bytes::Missing(line)) => {
+                heard.missing.insert(line);
+            }
             Err(Bytes::Nothing) => {}
         }
     }

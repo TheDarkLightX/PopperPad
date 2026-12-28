@@ -26,6 +26,7 @@ mod robust_prefix;
 mod runner;
 mod session;
 mod strict_json;
+mod tui;
 mod validate;
 mod verifier;
 
@@ -48,7 +49,9 @@ pub fn run(name: &str, arguments: &[Json]) -> Answer {
         "literature" => literature::run(call, arguments),
         "log" => log::run(call, arguments),
         "market" => market::run(call, arguments),
-        "bundle" | "cli" | "doctor" | "ipfs" | "market_book" => market_book::run(call, arguments),
+        "bundle" | "cli" | "dashboard" | "doctor" | "ipfs" | "market_book" => {
+            market_book::run(call, arguments)
+        }
         "market_events" => market_events::run(call, arguments),
         "mechanism" => mechanism::run(call, arguments),
         "outbox" => outbox::run(call, arguments),
@@ -59,6 +62,7 @@ pub fn run(name: &str, arguments: &[Json]) -> Answer {
         "robust_prefix" => robust_prefix::run(call, arguments),
         "runner" => runner::run(call, arguments),
         "strict_json" => strict_json::run(call, arguments),
+        "tui" => tui::run(call, arguments),
         "validate" => validate::run(call, arguments),
         "verifier" => verifier::run(call, arguments),
         _ => panic!("no such call: {name}"),

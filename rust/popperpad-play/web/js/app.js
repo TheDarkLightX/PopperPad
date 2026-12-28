@@ -131,6 +131,7 @@ export const drop = (id) => {
 export async function act(key, work, quiet = false) {
   if (app.busy.has(key)) return null;
   app.busy.add(key);
+  app.notes = app.notes.filter((item) => item.from !== key); // a new try, so the last trouble with it is old news
   repaint();
   try {
     return await work();
@@ -138,7 +139,8 @@ export async function act(key, work, quiet = false) {
     if (!(error instanceof Trouble)) throw error;
     note(error);
     if (quiet) throw error;
-    if (error.code !== "gone") toast(error.message, { tone: "bad", more: error.act, code: error.code, stay: true });
+    if (error.code !== "gone")
+      toast(error.message, { tone: "bad", more: error.act, code: error.code, stay: true, from: key });
     return null;
   } finally {
     app.busy.delete(key);

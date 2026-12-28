@@ -63,7 +63,8 @@ impl LocalDesk {
 
     pub(super) fn invite(&self) -> Answer {
         let link = invite::make(&self.engine.store, self.engine.now())?;
-        Ok(object! {"link" => link})
+        let until = invite::Invite::read(&link)?.until;
+        Ok(object! {"link" => link, "until" => until})
     }
 
     pub(super) fn accept(&self, body: &Json) -> Answer {

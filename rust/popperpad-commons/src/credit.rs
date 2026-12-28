@@ -92,6 +92,8 @@ pub fn checked(
     let mut out: BTreeMap<Key, Feed> = heads.into_iter().map(|(who, at)| (who, feed(at))).collect();
     for line in lines {
         if let Some(feed) = out.get_mut(&line.feed) {
+            // It may have come in after the heads were read.
+            feed.at = feed.at.max(line.at);
             feed.lines.push(line);
         }
     }

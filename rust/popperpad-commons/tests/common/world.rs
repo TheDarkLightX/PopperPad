@@ -138,7 +138,7 @@ impl World {
 
     pub fn name_of(&self, id: &Key) -> String {
         let found = self.people.iter().find(|(_, person)| person.id == *id);
-        found.expect("somebody in this world").0.clone()
+        found.map_or_else(|| id.to_string(), |(name, _)| name.clone())
     }
 
     pub fn say(&mut self, name: &str, kind: &str, body: Json) -> Ref {

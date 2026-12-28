@@ -234,7 +234,8 @@ impl Machine {
                 };
                 let value = check!($with(&mut meter));
                 (left, reserve) = (meter.left, meter.reserve);
-                if heap.due && !meter.careful {
+                // Setting the fuel aside brings the next run to the outer loop, which sweeps. A careful run ends before.
+                if heap.due && !CAREFUL && !meter.careful {
                     (left, reserve) = (0, left + reserve);
                 }
                 (value, meter.careful)
@@ -291,23 +292,23 @@ impl Machine {
             }
             match ops[at] {
                 Op::Rest => next!(),
-                Op::Number { a, n } => {
+                Op::Number(a, n) => {
                     at!(a) = Cell::Int(n.into());
                     next!();
                 }
-                Op::Large { a, at: large } => {
+                Op::Large(a, large) => {
                     at!(a) = Cell::Int(code.large[large as usize]);
                     next!();
                 }
-                Op::Empty { a } => {
+                Op::Empty(a) => {
                     at!(a) = Cell::Empty;
                     next!();
                 }
-                Op::Copy { a, b } => {
+                Op::Copy(a, b) => {
                     at!(a) = at!(b);
                     next!();
                 }
-                Op::Has { a, name } => {
+                Op::Has(a, name) => {
                     if matches!(at!(a), Cell::Empty) {
                         let name = &code.texts[name as usize];
                         leave!(Exit::Halt(Halt::Fault(
@@ -317,35 +318,35 @@ impl Machine {
                     next!();
                 }
 
-                Op::Add { a, b, c } => math!(Math::Add, a, at!(b), at!(c), i64::checked_add),
-                Op::AddN { a, b, n } => {
+                Op::Add(a, b, c) => math!(Math::Add, a, at!(b), at!(c), i64::checked_add),
+                Op::AddN(a, b, n) => {
                     math!(Math::Add, a, at!(b), Cell::Int(n.into()), i64::checked_add)
                 }
-                Op::Sub { a, b, c } => math!(Math::Sub, a, at!(b), at!(c), i64::checked_sub),
-                Op::SubN { a, b, n } => {
+                Op::Sub(a, b, c) => math!(Math::Sub, a, at!(b), at!(c), i64::checked_sub),
+                Op::SubN(a, b, n) => {
                     math!(Math::Sub, a, at!(b), Cell::Int(n.into()), i64::checked_sub)
                 }
-                Op::Mul { a, b, c } => math!(Math::Mul, a, at!(b), at!(c), i64::checked_mul),
-                Op::MulN { a, b, n } => {
+                Op::Mul(a, b, c) => math!(Math::Mul, a, at!(b), at!(c), i64::checked_mul),
+                Op::MulN(a, b, n) => {
                     math!(Math::Mul, a, at!(b), Cell::Int(n.into()), i64::checked_mul)
                 }
-                Op::Div { a, b, c } => math!(Math::Div, a, at!(b), at!(c), quotient),
-                Op::DivN { a, b, n } => math!(Math::Div, a, at!(b), Cell::Int(n.into()), quotient),
-                Op::Mod { a, b, c } => math!(Math::Mod, a, at!(b), at!(c), remainder),
-                Op::ModN { a, b, n } => math!(Math::Mod, a, at!(b), Cell::Int(n.into()), remainder),
-                Op::And { a, b, c } => math!(Math::And, a, at!(b), at!(c), |x, y| Some(x & y)),
-                Op::AndN { a, b, n } => {
+                Op::Div(a, b, c) => math!(Math::Div, a, at!(b), at!(c), quotient),
+                Op::DivN(a, b, n) => math!(Math::Div, a, at!(b), Cell::Int(n.into()), quotient),
+                Op::Mod(a, b, c) => math!(Math::Mod, a, at!(b), at!(c), remainder),
+                Op::ModN(a, b, n) => math!(Math::Mod, a, at!(b), Cell::Int(n.into()), remainder),
+                Op::And(a, b, c) => math!(Math::And, a, at!(b), at!(c), |x, y| Some(x & y)),
+                Op::AndN(a, b, n) => {
                     math!(Math::And, a, at!(b), Cell::Int(n.into()), |x, y| Some(
                         x & y
                     ))
                 }
-                Op::Or { a, b, c } => math!(Math::Or, a, at!(b), at!(c), |x, y| Some(x | y)),
-                Op::Xor { a, b, c } => math!(Math::Xor, a, at!(b), at!(c), |x, y| Some(x ^ y)),
-                Op::Shl { a, b, c } => math!(Math::Shl, a, at!(b), at!(c), left_by),
-                Op::Shr { a, b, c } => math!(Math::Shr, a, at!(b), at!(c), right_by),
-                Op::ShrN { a, b, n } => math!(Math::Shr, a, at!(b), Cell::Int(n.into()), right_by),
-                Op::Pow { a, b, c } => math!(Math::Pow, a, at!(b), at!(c), |_, _| None),
-                Op::Grow { a, b } => {
+                Op::Or(a, b, c) => math!(Math::Or, a, at!(b), at!(c), |x, y| Some(x | y)),
+                Op::Xor(a, b, c) => math!(Math::Xor, a, at!(b), at!(c), |x, y| Some(x ^ y)),
+                Op::Shl(a, b, c) => math!(Math::Shl, a, at!(b), at!(c), left_by),
+                Op::Shr(a, b, c) => math!(Math::Shr, a, at!(b), at!(c), right_by),
+                Op::ShrN(a, b, n) => math!(Math::Shr, a, at!(b), Cell::Int(n.into()), right_by),
+                Op::Pow(a, b, c) => math!(Math::Pow, a, at!(b), at!(c), |_, _| None),
+                Op::Grow(a, b) => {
                     if let (Cell::Int(x), Cell::Int(y)) = (&at!(a), &at!(b)) {
                         if let Some(sum) = x.checked_add(*y) {
                             at!(a) = Cell::Int(sum);
@@ -355,57 +356,57 @@ impl Machine {
                     let (x, y) = (at!(a), at!(b));
                     set!(a, |meter: &mut Meter| heap.grow(x, y, meter))
                 }
-                Op::Opposite { a, b } => {
+                Op::Opposite(a, b) => {
                     math!(Math::Sub, a, Cell::Int(0), at!(b), i64::checked_sub)
                 }
-                Op::Flip { a, b } => math!(Math::Xor, a, at!(b), Cell::Int(-1), |x, y| Some(x ^ y)),
-                Op::Not { a, b } => {
+                Op::Flip(a, b) => math!(Math::Xor, a, at!(b), Cell::Int(-1), |x, y| Some(x ^ y)),
+                Op::Not(a, b) => {
                     at!(a) = Cell::Int((!heap.truth(at!(b))).into());
                     next!();
                 }
-                Op::Compare { by, a, b, c } => {
+                Op::Compare(by, a, b, c) => {
                     let (x, y) = (at!(b), at!(c));
                     set!(a, |meter: &mut Meter| heap
                         .compare(by, x, y, meter)
                         .map(|holds| Cell::Int(holds.into())))
                 }
 
-                Op::Jump { to } => enter!(to as usize),
-                Op::If { a, to } => enter!(if heap.truth(at!(a)) {
+                Op::Jump(to) => enter!(to as usize),
+                Op::If(a, to) => enter!(if heap.truth(at!(a)) {
                     to as usize
                 } else {
                     at + 1
                 }),
-                Op::Unless { a, to } => enter!(if heap.truth(at!(a)) {
+                Op::Unless(a, to) => enter!(if heap.truth(at!(a)) {
                     at + 1
                 } else {
                     to as usize
                 }),
-                Op::IfEq { a, b, to } => branch!(Order::Eq, at!(a), at!(b), i64::eq, to),
-                Op::IfNe { a, b, to } => branch!(Order::Ne, at!(a), at!(b), i64::ne, to),
-                Op::IfLt { a, b, to } => branch!(Order::Lt, at!(a), at!(b), i64::lt, to),
-                Op::IfLe { a, b, to } => branch!(Order::Le, at!(a), at!(b), i64::le, to),
-                Op::IfEqN { a, n, to } => {
+                Op::IfEq(a, b, to) => branch!(Order::Eq, at!(a), at!(b), i64::eq, to),
+                Op::IfNe(a, b, to) => branch!(Order::Ne, at!(a), at!(b), i64::ne, to),
+                Op::IfLt(a, b, to) => branch!(Order::Lt, at!(a), at!(b), i64::lt, to),
+                Op::IfLe(a, b, to) => branch!(Order::Le, at!(a), at!(b), i64::le, to),
+                Op::IfEqN(a, n, to) => {
                     branch!(Order::Eq, at!(a), Cell::Int(n.into()), i64::eq, to)
                 }
-                Op::IfNeN { a, n, to } => {
+                Op::IfNeN(a, n, to) => {
                     branch!(Order::Ne, at!(a), Cell::Int(n.into()), i64::ne, to)
                 }
-                Op::IfLtN { a, n, to } => {
+                Op::IfLtN(a, n, to) => {
                     branch!(Order::Lt, at!(a), Cell::Int(n.into()), i64::lt, to)
                 }
-                Op::IfLeN { a, n, to } => {
+                Op::IfLeN(a, n, to) => {
                     branch!(Order::Le, at!(a), Cell::Int(n.into()), i64::le, to)
                 }
-                Op::IfGtN { a, n, to } => {
+                Op::IfGtN(a, n, to) => {
                     branch!(Order::Gt, at!(a), Cell::Int(n.into()), i64::gt, to)
                 }
-                Op::IfGeN { a, n, to } => {
+                Op::IfGeN(a, n, to) => {
                     branch!(Order::Ge, at!(a), Cell::Int(n.into()), i64::ge, to)
                 }
 
-                Op::New { a } => set!(a, |_: &mut Meter| heap.new_list()),
-                Op::Push { a, b } => {
+                Op::New(a) => set!(a, |_: &mut Meter| heap.new_list()),
+                Op::Push(a, b) => {
                     if let &Cell::List(list) = &at!(a) {
                         if heap.used < heap.trip {
                             heap.used += 1;
@@ -418,7 +419,7 @@ impl Machine {
                     debug_assert!(!careful, "a push has a fixed price");
                     next!();
                 }
-                Op::Pop { a, b } => {
+                Op::Pop(a, b) => {
                     if let Cell::List(list) = at!(b) {
                         if let Some(cell) = heap.lists[list as usize].pop() {
                             at!(a) = cell;
@@ -432,7 +433,7 @@ impl Machine {
                         meter
                     ))
                 }
-                Op::Get { a, b, c } => {
+                Op::Get(a, b, c) => {
                     if let (&Cell::List(list), &Cell::Int(index)) = (&at!(b), &at!(c)) {
                         if let Some(cell) = item(&heap.lists[list as usize], index) {
                             at!(a) = *cell;
@@ -442,7 +443,7 @@ impl Machine {
                     at!(a) = check!(heap.get(at!(b), at!(c)));
                     next!();
                 }
-                Op::GetN { a, b, n } => {
+                Op::GetN(a, b, n) => {
                     if let &Cell::List(list) = &at!(b) {
                         if let Some(cell) = item(&heap.lists[list as usize], n.into()) {
                             at!(a) = *cell;
@@ -452,7 +453,7 @@ impl Machine {
                     at!(a) = check!(heap.get(at!(b), Cell::Int(n.into())));
                     next!();
                 }
-                Op::Put { a, b, c } => {
+                Op::Put(a, b, c) => {
                     if let (&Cell::List(list), &Cell::Int(index)) = (&at!(a), &at!(b)) {
                         let items = &mut heap.lists[list as usize];
                         if let Some(cell) =
@@ -465,11 +466,11 @@ impl Machine {
                     check!(heap.put(at!(a), at!(b), at!(c)));
                     next!();
                 }
-                Op::Len { a, b } => {
+                Op::Len(a, b) => {
                     at!(a) = check!(heap.length(at!(b)));
                     next!();
                 }
-                Op::Slice { a, b } => {
+                Op::Slice(a, b) => {
                     let [list, from, to, step] = [0, 1, 2, 3].map(|n| at!(b.wrapping_add(n)));
                     set!(a, |meter: &mut Meter| heap.slice(
                         list,
@@ -477,19 +478,19 @@ impl Machine {
                         meter
                     ))
                 }
-                Op::Apart { a, b, n } => {
+                Op::Apart(a, b, n) => {
                     let items = check!(heap.apart(at!(b), n.into()));
                     let first = usize::from(a);
                     p[first..first + items.len()].copy_from_slice(items);
                     next!();
                 }
-                Op::Pair { a, b, c } => {
+                Op::Pair(a, b, c) => {
                     let items = check!(heap.apart(at!(c), 2));
                     at!(a) = items[0];
                     at!(b) = items[1];
                     next!();
                 }
-                Op::Best { least, a, b } => {
+                Op::Best(least, a, b) => {
                     if let (&Cell::Int(x), &Cell::Int(y)) = (&at!(a), &at!(b)) {
                         at!(a) = Cell::Int(if least { x.min(y) } else { x.max(y) });
                         next!();
@@ -497,7 +498,7 @@ impl Machine {
                     let (old, new) = (at!(a), at!(b));
                     set!(a, |meter: &mut Meter| heap.best(least, old, new, meter))
                 }
-                Op::Some { a, least } => {
+                Op::Some(a, least) => {
                     if matches!(at!(a), Cell::Empty) {
                         let name = if least { "min" } else { "max" };
                         leave!(Exit::Halt(Halt::Fault(
@@ -507,11 +508,7 @@ impl Machine {
                     next!();
                 }
 
-                Op::Call {
-                    a,
-                    at: first,
-                    function,
-                } => {
+                Op::Call(a, first, function) => {
                     if self.frames.len() + 1 >= MAX_CALLS {
                         let say =
                             "more than 1000 calls inside each other: use a loop and a list instead";
@@ -533,7 +530,7 @@ impl Machine {
                     }
                     enter!(entry.start as usize);
                 }
-                Op::Return { a } => {
+                Op::Return(a) => {
                     let cell = at!(a);
                     let Some(frame) = self.frames.pop() else {
                         leave!(Exit::Return(cell));
@@ -543,24 +540,19 @@ impl Machine {
                     at!(frame.to) = cell;
                     enter!(frame.at);
                 }
-                Op::Builtin {
-                    which,
-                    a,
-                    at: first,
-                    given,
-                } => {
+                Op::Builtin(which, a, first, given) => {
                     let first = usize::from(first);
                     let given = &p[first..first + usize::from(given)];
                     set!(a, |meter: &mut Meter| heap.call(which, given, meter))
                 }
 
-                Op::Range { a, to } => {
+                Op::Range(a, to) => {
                     let first = usize::from(a);
                     let checked = check!(span(&p[first..first + 3]));
                     p[first..first + 3].copy_from_slice(&checked.map(Cell::Int));
                     enter!(to as usize);
                 }
-                Op::Turn { a, b, to } => {
+                Op::Turn(a, b, to) => {
                     let [now, end, step] = [0, 1, 2].map(|n| match at!(a.wrapping_add(n)) {
                         Cell::Int(number) => number,
                         _ => 0,
@@ -572,7 +564,7 @@ impl Machine {
                     }
                     enter!(at + 1);
                 }
-                Op::Count { a, b, to } => {
+                Op::Count(a, b, to) => {
                     if let (&Cell::Int(now), &Cell::Int(end)) = (&at!(a), &at!(a.wrapping_add(1))) {
                         if now < end {
                             at!(b) = Cell::Int(now);
@@ -582,14 +574,14 @@ impl Machine {
                     }
                     enter!(at + 1);
                 }
-                Op::Over { a, to } => {
+                Op::Over(a, to) => {
                     if !matches!(at!(a), Cell::List(_)) {
                         let say = "for goes over a list or a range, and this is a number";
                         leave!(Exit::Halt(Halt::Fault(say.into())));
                     }
                     enter!(to as usize);
                 }
-                Op::Next { a, b, to } => {
+                Op::Next(a, b, to) => {
                     if let (&Cell::List(list), &Cell::Int(place)) =
                         (&at!(a), &at!(a.wrapping_add(1)))
                     {
@@ -601,7 +593,7 @@ impl Machine {
                     }
                     enter!(at + 1);
                 }
-                Op::NextPair { a, b, c, to } => {
+                Op::NextPair(a, b, c, to) => {
                     if let (&Cell::List(list), &Cell::Int(place)) =
                         (&at!(a), &at!(a.wrapping_add(1)))
                     {
@@ -615,7 +607,7 @@ impl Machine {
                     }
                     enter!(at + 1);
                 }
-                Op::Fail { text } => {
+                Op::Fail(text) => {
                     let text = &code.texts[text as usize];
                     let say = if text.is_empty() {
                         "an assert does not hold"

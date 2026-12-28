@@ -36,7 +36,8 @@ pub fn repr_points(points: impl Iterator<Item = u32> + Clone) -> String {
 
 /// Python's `str.isprintable` for one character, except that characters which Unicode has not assigned count as
 /// printable. Which ones those are depends on the Python version. The ones that never will be assigned are not printable.
-fn is_printable(character: char) -> bool {
+#[must_use]
+pub fn is_printable(character: char) -> bool {
     let code = u32::from(character);
     let format_or_space = matches!(
         code,

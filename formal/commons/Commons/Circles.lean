@@ -4,7 +4,7 @@ import Mathlib
 # Clearing a circle of debts without money
 
 `owes a b` is what `a` still owes `b`. A proposal is a list of debts `(debtor, creditor, amount)` that
-are struck off together, as in `circle` in `core/credit.py`. That code accepts a proposal only when
+are struck off together, as in `Circle` in `credit.rs`. That code accepts a proposal only when
 `net` is zero for everybody and every debt covers what is struck off it.
 -/
 namespace Commons.Circles

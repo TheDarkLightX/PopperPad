@@ -5,7 +5,7 @@
 
 use crate::identity::os;
 use crate::store::{Lane, Store, MAX_BLOB};
-use crate::wire::MAX_BATCH;
+use crate::wire::{lines, MAX_BATCH};
 use popperpad_commons::entry::MAX_BYTES;
 use popperpad_commons::name::Ref;
 use popperpad_commons::value::bad;
@@ -94,30 +94,49 @@ pub fn import_file(store: &Store, path: &Path, now: u64) -> Result<Imported> {
         return bad("This is not a file from PopperPad.");
     }
     let mut found = Imported::default();
-    let mut batch = Vec::new();
+    let (mut batch, mut files, mut size) = (Vec::new(), Vec::new(), 0);
     loop {
         let line = next_line(&mut source, MAX_BYTES)?;
-        let size = line.strip_prefix(SIZE);
-        if batch.len() + line.len() > MAX_BATCH || size.is_some() || line.is_empty() {
-            let taken = store.take(crate::wire::lines(&batch), now)?;
+        let file = match line.strip_prefix(SIZE) {
+            Some(size) => Some(next_file(&mut source, size)?),
+            None => None,
+        };
+        let more = file.as_ref().map_or(line.len(), Vec::len);
+        // Lines go in before the files that they name.
+        if size + more > MAX_BATCH || line.is_empty() || file.is_some() && !batch.is_empty() {
+            let taken = store.take(lines(&batch), now)?;
             found.lines += taken.added.len();
             found.refused += taken.refused;
+            keep_files(store, &files, now, &mut found)?;
             batch.clear();
+            files.clear();
+            size = 0;
         }
-        match size {
+        size += more;
+        match file {
             _ if line.is_empty() => return Ok(found),
+            Some(data) => files.push((Ref::of(&data), data)),
             None => batch.extend_from_slice(&line),
-            Some(size) => {
-                let data = next_file(&mut source, size)?;
-                let name = Ref::of(&data);
-                if !store.has_blob(&name)? {
-                    let kept = store.put_blob(&name, &data, now)?;
-                    found.blobs += usize::from(kept);
-                    found.refused += usize::from(!kept);
-                }
-            }
         }
     }
+}
+
+fn keep_files(
+    store: &Store,
+    files: &[(Ref, Vec<u8>)],
+    now: u64,
+    found: &mut Imported,
+) -> Result<()> {
+    let mut new = Vec::new();
+    for (name, data) in files {
+        if !store.has_blob(name)? {
+            new.push((*name, &data[..]));
+        }
+    }
+    let kept = store.put_blobs(&new, now)?;
+    found.blobs += kept;
+    found.refused += new.len() - kept;
+    Ok(())
 }
 
 /// A line with its line feed, or nothing at the end of the file.

@@ -902,7 +902,7 @@ fn answer(shape: &Shape, terms: &[Term]) -> Json {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::run;
+    use crate::testing::reach;
 
     fn params(n: u64, m: u64, p: u64, ring: &str, beat: u64) -> Json {
         object! {"rows" => n, "inner" => m, "columns" => p, "ring" => ring, "beat" => beat}
@@ -1012,8 +1012,10 @@ mod tests {
     #[test]
     fn the_walk_finds_strassen_and_nothing_below_seven() {
         for ring in ["mod-2", "integers"] {
-            let found = run(&Matmul, &params(2, 2, 2, ring, 8), 3, 20_000_000).unwrap();
-            assert_eq!(found.score, 1, "{ring}");
+            assert!(
+                reach(&Matmul, &params(2, 2, 2, ring, 8), 1, 20_000_000),
+                "{ring}"
+            );
         }
         // Seven is the fewest (Winograd 1971). No walk of any length goes below it.
         let mut walk = Matmul
@@ -1024,10 +1026,13 @@ mod tests {
 
     #[test]
     fn the_walk_saves_multiplications_for_bigger_matrices() {
-        let found = run(&Matmul, &params(2, 2, 3, "mod-2", 12), 1, 60_000_000).unwrap();
-        // 11 is the best known for 2 by 2 by 3 (Hopcroft and Kerr 1971).
-        assert_eq!(12 - found.score, 11);
-        let found = run(&Matmul, &params(2, 3, 3, "integers", 18), 1, 100_000_000).unwrap();
-        assert!(18 - found.score <= 16, "{}", 18 - found.score);
+        // 11 is the best known for 2 by 2 by 3 (Hopcroft and Kerr 1971), mod 2 and over the integers.
+        assert!(reach(&Matmul, &params(2, 2, 3, "mod-2", 12), 1, 60_000_000));
+        assert!(reach(
+            &Matmul,
+            &params(2, 2, 3, "integers", 12),
+            1,
+            60_000_000
+        ));
     }
 }

@@ -82,7 +82,7 @@ theorem many_days (pieces : Finset α) (lost : List (Finset α) → Finset α) (
     _ ≤ (pieces.card.choose k * (pieces.card - bad) ^ k) ^ days := Nat.pow_le_pow_left (escape_bound _ _ _) _
     _ = _ := by rw [mul_pow, ← pow_mul, count_tapes, total]
 
-/-- In numbers, with twenty pieces in each question as in `core/shelf.py`: with a tenth of the pieces
+/-- In numbers, with twenty pieces in each question as in `shelf.rs`: with a tenth of the pieces
 gone, three questions in a row are passed less than one time in five hundred. With a hundredth gone,
 thirty in a row are passed less than one time in four hundred. -/
 theorem in_numbers : ((9 : ℚ) / 10) ^ (20 * 3) < 1 / 500 ∧ ((99 : ℚ) / 100) ^ (20 * 30) < 1 / 400 := by

@@ -3,8 +3,8 @@ import Commons.Pay
 /-!
 # Seats at the table
 
-`level`, `fill` and `deal` are `level`, `_fill` and `deal` of `core/seats.py`, on natural numbers.
-Units are dealt one per seat per pass. The seat counts, not the key.
+`level`, `fill` and `deal` are the functions of those names in `seats.rs`, on natural numbers. Units are
+dealt one per seat per pass, and whoever was served longest ago comes first. The seat counts, not the key.
 -/
 namespace Commons.Lanes
 open Commons.Pay (firsts mem_firsts firsts_nodup total total_append total_flatMap)
@@ -21,7 +21,7 @@ def level (asks : List ℕ) (pot : ℕ) : ℕ := levelFrom (asks.insertionSort (
 /-- What `c` full passes hand out. -/
 def dealt (asks : List ℕ) (c : ℕ) : ℕ := (asks.map (min · c)).sum
 
-/-- The loop after the level in `_fill`: one more each, in the given order, until nothing is left. -/
+/-- The loop after the level in `fill`: one more each, in the given order, until nothing is left. -/
 def topUp (base : ℕ) : List ℕ → ℕ → List ℕ
   | [], _ => []
   | ask :: rest, left =>
@@ -397,17 +397,26 @@ theorem place_seated {lobbySeats n : ℕ} {seat : K → Option S} {l : List (K �
 
 variable [DecidableEq S]
 
-def names (rows : List (Place S × K × ℕ)) : List (Place S) := firsts (rows.map Prod.fst)
+/-- The places that somebody asks from. Whoever was served longest ago comes first. Places that waited
+equally long stay in the order of their first key. `last t` tells when `t` was last served. -/
+def names (last : Place S → ℕ) (rows : List (Place S × K × ℕ)) : List (Place S) :=
+  (firsts (rows.map Prod.fst)).insertionSort fun a b => last a ≤ last b
+
+theorem mem_names {last : Place S → ℕ} {rows : List (Place S × K × ℕ)} {t : Place S} : t ∈ names last rows ↔ ∃ r ∈ rows, r.1 = t := by
+  simp [names, List.mem_insertionSort, mem_firsts]
+
+theorem names_nodup (last : Place S → ℕ) (rows : List (Place S × K × ℕ)) : (names last rows).Nodup :=
+  (List.perm_insertionSort _ _).nodup_iff.mpr (firsts_nodup _)
 
 def sitting (rows : List (Place S × K × ℕ)) (t : Place S) : List (K × ℕ) := (rows.filter (·.1 = t)).map Prod.snd
 
 /-- What one place was dealt goes round between its keys in the same way. -/
 def handOut (keys : List (K × ℕ)) (part : ℕ) : List (K × ℕ) := (keys.map Prod.fst).zip (fill (keys.map Prod.snd) part)
 
-/-- `deal` in `core/seats.py`. `order` holds the keys with their asks, in the round's order. -/
-def deal (lobbySeats : ℕ) (seat : K → Option S) (pot : ℕ) (order : List (K × ℕ)) : List (K × ℕ) :=
+/-- `deal` in `seats.rs`. `order` holds the keys with their asks, in the round's order. -/
+def deal (lobbySeats : ℕ) (seat : K → Option S) (last : Place S → ℕ) (pot : ℕ) (order : List (K × ℕ)) : List (K × ℕ) :=
   let rows := place lobbySeats seat 0 (order.filter (0 < ·.2))
-  ((names rows).zip (fill ((names rows).map fun t => total (sitting rows t)) pot)).flatMap fun (t, part) => handOut (sitting rows t) part
+  ((names last rows).zip (fill ((names last rows).map fun t => total (sitting rows t)) pot)).flatMap fun (t, part) => handOut (sitting rows t) part
 
 theorem total_handOut (keys : List (K × ℕ)) (part : ℕ) (h : part ≤ total keys) : total (handOut keys part) = part := by
   have len : (keys.map Prod.fst).length = (fill (keys.map Prod.snd) part).length := by simp [fill_length]
@@ -442,9 +451,6 @@ theorem total_by_place (rows : List (Place S × K × ℕ)) (l : List (Place S)) 
     rw [one l nd, if_pos (all r (List.mem_cons_self ..)), now]
     simp [total]
 
-theorem mem_names {rows : List (Place S × K × ℕ)} {r : Place S × K × ℕ} (h : r ∈ rows) : r.1 ∈ names rows :=
-  mem_firsts.mpr (List.mem_map_of_mem h)
-
 theorem total_positive (l : List (K × ℕ)) : total (l.filter (0 < ·.2)) = total l := by
   induction l with
   | nil => rfl
@@ -455,12 +461,12 @@ theorem total_positive (l : List (K × ℕ)) : total (l.filter (0 < ·.2)) = tot
     · simp [c, ih]; omega
 
 /-- **Within the pot, and nothing wasted**, for the whole deal with its lobby and shared seats. -/
-theorem deal_total (lobbySeats : ℕ) (seat : K → Option S) (pot : ℕ) (order : List (K × ℕ)) :
-    total (deal lobbySeats seat pot order) = min pot (total order) := by
+theorem deal_total (lobbySeats : ℕ) (seat : K → Option S) (last : Place S → ℕ) (pot : ℕ) (order : List (K × ℕ)) :
+    total (deal lobbySeats seat last pot order) = min pot (total order) := by
   unfold deal
   set rows := place lobbySeats seat 0 (order.filter (0 < ·.2)) with hr
-  have sums : ((names rows).map fun t => total (sitting rows t)).sum = total order := by
-    rw [total_by_place rows (names rows) (firsts_nodup _) fun r h => mem_names h, hr, place_rows, total_positive]
+  have sums : ((names last rows).map fun t => total (sitting rows t)).sum = total order := by
+    rw [total_by_place rows (names last rows) (names_nodup _ _) fun r h => mem_names.mpr ⟨r, h, rfl⟩, hr, place_rows, total_positive]
   rw [total_flatMap, ← sums, ← fill_sum]
   have part : ∀ (l : List (Place S)) (parts : List ℕ), List.Forall₂ (fun t part => part ≤ total (sitting rows t)) l parts →
       ((l.zip parts).map fun a => total (handOut (sitting rows a.1) a.2)).sum = parts.sum := by
@@ -469,14 +475,14 @@ theorem deal_total (lobbySeats : ℕ) (seat : K → Option S) (pot : ℕ) (order
     | nil => rfl
     | cons le _ ih => simp [total_handOut _ _ le, ih]
   refine part _ _ (List.forall₂_iff_get.mpr ⟨by simp [fill_length], fun i h1 h2 => ?_⟩)
-  have := fill_le_ask ((names rows).map fun t => total (sitting rows t)) pot i (by simpa using h1)
+  have := fill_le_ask ((names last rows).map fun t => total (sitting rows t)) pot i (by simpa using h1)
   simpa using this
 
 -- Only the keys on earned seat `s` are paid from its own place.
-theorem deal_on_seat (lobbySeats : ℕ) (seat : K → Option S) (pot : ℕ) (order : List (K × ℕ)) (s : S)
-    (rows) (hr : rows = place lobbySeats seat 0 (order.filter (0 < ·.2))) (here : .seat s ∈ names rows) :
-    (deal lobbySeats seat pot order).filter (fun r => seat r.1 = some s)
-      = handOut (sitting rows (.seat s)) ((fill ((names rows).map fun t => total (sitting rows t)) pot).getD ((names rows).idxOf (.seat s)) 0) := by
+theorem deal_on_seat (lobbySeats : ℕ) (seat : K → Option S) (last : Place S → ℕ) (pot : ℕ) (order : List (K × ℕ)) (s : S)
+    (rows) (hr : rows = place lobbySeats seat 0 (order.filter (0 < ·.2))) (here : .seat s ∈ names last rows) :
+    (deal lobbySeats seat last pot order).filter (fun r => seat r.1 = some s)
+      = handOut (sitting rows (.seat s)) ((fill ((names last rows).map fun t => total (sitting rows t)) pot).getD ((names last rows).idxOf (.seat s)) 0) := by
   have own : ∀ t part, (handOut (sitting rows t) part).filter (fun r => seat r.1 = some s)
       = if t = .seat s then handOut (sitting rows t) part else [] := by
     intro t part
@@ -515,18 +521,18 @@ theorem deal_on_seat (lobbySeats : ℕ) (seat : K → Option S) (pot : ℕ) (ord
           simp [e, this, List.idxOf_cons_ne _ e]
   unfold deal
   simp only [← hr, List.filter_flatMap, own]
-  exact pick _ _ (firsts_nodup _) (by simp [fill_length]) here
+  exact pick _ _ (names_nodup _ _) (by simp [fill_length]) here
 
 /-- A seat's keys together get exactly what `fill` deals to one ask of the sum of their asks. -/
-theorem seat_total (lobbySeats : ℕ) (seat : K → Option S) (pot : ℕ) (order : List (K × ℕ)) (s : S)
-    (rows) (hr : rows = place lobbySeats seat 0 (order.filter (0 < ·.2))) (here : .seat s ∈ names rows) :
-    total ((deal lobbySeats seat pot order).filter fun r => seat r.1 = some s)
-      = (fill ((names rows).map fun t => total (sitting rows t)) pot).getD ((names rows).idxOf (.seat s)) 0 := by
-  rw [deal_on_seat lobbySeats seat pot order s rows hr here]
+theorem seat_total (lobbySeats : ℕ) (seat : K → Option S) (last : Place S → ℕ) (pot : ℕ) (order : List (K × ℕ)) (s : S)
+    (rows) (hr : rows = place lobbySeats seat 0 (order.filter (0 < ·.2))) (here : .seat s ∈ names last rows) :
+    total ((deal lobbySeats seat last pot order).filter fun r => seat r.1 = some s)
+      = (fill ((names last rows).map fun t => total (sitting rows t)) pot).getD ((names last rows).idxOf (.seat s)) 0 := by
+  rw [deal_on_seat lobbySeats seat last pot order s rows hr here]
   refine total_handOut _ _ ?_
   have lt := List.idxOf_lt_length_iff.mpr here
   rw [List.getD_eq_getElem _ _ (by simpa [fill_length] using lt)]
-  have := fill_le_ask ((names rows).map fun t => total (sitting rows t)) pot ((names rows).idxOf (.seat s)) (by simpa using lt)
+  have := fill_le_ask ((names last rows).map fun t => total (sitting rows t)) pot ((names last rows).idxOf (.seat s)) (by simpa using lt)
   simpa using this
 
 theorem sitting_seat (lobbySeats n : ℕ) (seat : K → Option S) (l : List (K × ℕ)) (s : S) :
@@ -543,28 +549,29 @@ theorem sitting_seat (lobbySeats n : ℕ) (seat : K → Option S) (l : List (K �
 
 /-- **A crowd of new keys only crowds the lobby.** `earned` is any set that contains the earned seats
 asking in this round. The keys on seat `s` together get all they ask for, or the pot over the number
-of earned seats and lobby seats. The number of keys, in the lobby or anywhere, does not appear. -/
-theorem earned_seat_keeps_its_place (lobbySeats : ℕ) (pos : 0 < lobbySeats) (seat : K → Option S) (pot : ℕ)
+of earned seats and lobby seats. The number of keys, in the lobby or anywhere, does not appear. With more
+seats than shards that part is zero, and `nobody_waits_for_ever` takes over. -/
+theorem earned_seat_keeps_its_place (lobbySeats : ℕ) (pos : 0 < lobbySeats) (seat : K → Option S) (last : Place S → ℕ) (pot : ℕ)
     (order : List (K × ℕ)) (earned : Finset S) (known : ∀ r ∈ order, ∀ s, seat r.1 = some s → s ∈ earned) (s : S) :
     min (total (order.filter fun r => seat r.1 = some s)) (pot / (earned.card + lobbySeats))
-      ≤ total ((deal lobbySeats seat pot order).filter fun r => seat r.1 = some s) := by
+      ≤ total ((deal lobbySeats seat last pot order).filter fun r => seat r.1 = some s) := by
   set rows := place lobbySeats seat 0 (order.filter (0 < ·.2)) with hr
   have wants : total (sitting rows (.seat s)) = total (order.filter fun r => seat r.1 = some s) := by
     rw [hr, sitting_seat, ← total_positive (order.filter fun r => seat r.1 = some s), List.filter_filter, List.filter_filter]
     congr 1
     refine List.filter_congr fun r _ => ?_
     simp [Bool.and_comm]
-  by_cases here : .seat s ∈ names rows
-  · rw [seat_total lobbySeats seat pot order s rows hr here, ← wants]
+  by_cases here : .seat s ∈ names last rows
+  · rw [seat_total lobbySeats seat last pot order s rows hr here, ← wants]
     have lt := List.idxOf_lt_length_iff.mpr here
     rw [List.getD_eq_getElem _ _ (by simpa [fill_length] using lt)]
-    have kept := place_kept ((names rows).map fun t => total (sitting rows t)) pot ((names rows).idxOf (.seat s)) (by simpa using lt)
+    have kept := place_kept ((names last rows).map fun t => total (sitting rows t)) pot ((names last rows).idxOf (.seat s)) (by simpa using lt)
     simp only [List.getElem_map, List.length_map, List.getElem_idxOf] at kept
     refine le_trans (min_le_min_left _ (Nat.div_le_div_left ?_ (by omega))) kept
-    have sub : (names rows).toFinset ⊆ earned.map ⟨Place.seat, fun _ _ e => Place.seat.inj e⟩
+    have sub : (names last rows).toFinset ⊆ earned.map ⟨Place.seat, fun _ _ e => Place.seat.inj e⟩
         ∪ (Finset.range lobbySeats).map ⟨Place.lobby, fun _ _ e => Place.lobby.inj e⟩ := by
       intro t ht
-      simp only [names, List.mem_toFinset, mem_firsts, List.mem_map] at ht
+      rw [List.mem_toFinset, mem_names] at ht
       obtain ⟨r, h, rfl⟩ := ht
       obtain ⟨m, low⟩ := place_lobby pos (hr ▸ h)
       have seated := place_seat (hr ▸ h)
@@ -572,14 +579,14 @@ theorem earned_seat_keeps_its_place (lobbySeats : ℕ) (pos : 0 < lobbySeats) (s
       | seat u => simp [known r.2 (List.mem_filter.mp m).1 u ((seated u).mp c)]
       | lobby i => simp [low i c]
     have := Finset.card_le_card sub
-    rw [List.toFinset_card_of_nodup (show (names rows).Nodup from firsts_nodup _)] at this
+    rw [List.toFinset_card_of_nodup (names_nodup last rows)] at this
     refine this.trans ((Finset.card_union_le _ _).trans ?_)
     simp
   · have none : total (sitting rows (.seat s)) = 0 := by
       have : rows.filter (·.1 = .seat s) = [] := by
         rw [List.filter_eq_nil_iff]
         intro r h e
-        exact here ((by simpa using e : r.1 = .seat s) ▸ mem_names h)
+        exact here ((by simpa using e : r.1 = .seat s) ▸ mem_names.mpr ⟨r, h, rfl⟩)
       simp [sitting, this, total]
     rw [← wants, none]; simp
 
@@ -603,10 +610,10 @@ theorem firsts_repeat {T : Type*} [DecidableEq T] (a c : List T) (t : T) (b : Li
 /-- **Keys on one seat only divide that seat's part.** Replace one ask by any number of asks with the
 same sum under other keys of the same seat. Everybody else is dealt the same units, key by key, and
 the seat's keys together get the same. -/
-theorem splitting_on_a_seat_changes_nothing (lobbySeats : ℕ) (seat : K → Option S) (pot : ℕ)
+theorem splitting_on_a_seat_changes_nothing (lobbySeats : ℕ) (seat : K → Option S) (last : Place S → ℕ) (pot : ℕ)
     (before after parts : List (K × ℕ)) (k : K) (s : S) (own : seat k = some s) (same : ∀ r ∈ parts, seat r.1 = some s) :
-    let whole := deal lobbySeats seat pot (before ++ [(k, total parts)] ++ after)
-    let split := deal lobbySeats seat pot (before ++ parts ++ after)
+    let whole := deal lobbySeats seat last pot (before ++ [(k, total parts)] ++ after)
+    let split := deal lobbySeats seat last pot (before ++ parts ++ after)
     split.filter (fun r => seat r.1 ≠ some s) = whole.filter (fun r => seat r.1 ≠ some s) ∧
     total (split.filter fun r => seat r.1 = some s) = total (whole.filter fun r => seat r.1 = some s) := by
   intro whole split
@@ -640,10 +647,11 @@ theorem splitting_on_a_seat_changes_nothing (lobbySeats : ℕ) (seat : K → Opt
       rfl
     set rs := place lobbySeats seat 0 ((before ++ parts ++ after).filter (0 < ·.2)) with hrs
     set rw' := place lobbySeats seat 0 ((before ++ [(k, total parts)] ++ after).filter (0 < ·.2)) with hrw
-    have n : names rs = names rw' := by
+    have n : names last rs = names last rw' := by
       rw [rowsS, rowsW]
       simp only [names, List.map_append, List.map_map]
-      exact firsts_repeat _ _ _ _ (by simpa using ne) (by simp)
+      rw [firsts_repeat _ _ (.seat s) _ (by simpa using ne) (by simp)]
+      rfl
     have others : ∀ t, t ≠ .seat s → sitting rs t = sitting rw' t := by
       intro t ht
       rw [rowsS, rowsW]
@@ -669,7 +677,7 @@ theorem splitting_on_a_seat_changes_nothing (lobbySeats : ℕ) (seat : K → Opt
         rw [this, total_positive]
         simp [total]
       · rw [others t e]
-    have parts' : (names rs).map (fun t => total (sitting rs t)) = (names rw').map fun t => total (sitting rw' t) := by
+    have parts' : (names last rs).map (fun t => total (sitting rs t)) = (names last rw').map fun t => total (sitting rw' t) := by
       rw [n]; exact List.map_congr_left fun t _ => sums t
     constructor
     · have parts'' := parts'
@@ -689,16 +697,424 @@ theorem splitting_on_a_seat_changes_nothing (lobbySeats : ℕ) (seat : K → Opt
           simpa [← ex] using (hrows y hy).mp (hy'.trans e)
         rw [gone rs fun r hr => place_seat (hrs ▸ hr) s, gone rw' fun r hr => place_seat (hrw ▸ hr) s]
       · rw [others _ e]
-    · have hs : .seat s ∈ names rw' := by
-        rw [rowsW]; simp [names, mem_firsts]
-      rw [seat_total lobbySeats seat pot _ s rs hrs (n ▸ hs), seat_total lobbySeats seat pot _ s rw' hrw hs, parts', n]
+    · have hs : .seat s ∈ names last rw' := by
+        rw [rowsW]; exact mem_names.mpr ⟨(.seat s, (k, total parts)), by simp, rfl⟩
+      rw [seat_total lobbySeats seat last pot _ s rs hrs (n ▸ hs), seat_total lobbySeats seat last pot _ s rw' hrw hs, parts', n]
 
 /-- Inside the lobby there is no such protection. One newcomer who wants four gets three beside one
 other key, and one beside five others. -/
 theorem the_lobby_can_be_crowded :
-    deal 1 (fun _ => (none : Option ℕ)) 6 [((0 : ℕ), 4), (1, 3)] = [(0, 3), (1, 3)] ∧
-    deal 1 (fun _ => (none : Option ℕ)) 6 [((0 : ℕ), 4), (1, 3), (2, 3), (3, 3), (4, 3), (5, 3)]
+    deal 1 (fun _ => (none : Option ℕ)) (fun _ => 0) 6 [((0 : ℕ), 4), (1, 3)] = [(0, 3), (1, 3)] ∧
+    deal 1 (fun _ => (none : Option ℕ)) (fun _ => 0) 6 [((0 : ℕ), 4), (1, 3), (2, 3), (3, 3), (4, 3), (5, 3)]
       = [(0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (5, 1)] := by decide
+
+/-! ## Nobody waits for ever -/
+
+/-- What the keys at a place get together. -/
+def partOf (last : Place S → ℕ) (pot : ℕ) (rows : List (Place S × K × ℕ)) (t : Place S) : ℕ :=
+  (fill ((names last rows).map fun t => total (sitting rows t)) pot).getD ((names last rows).idxOf t) 0
+
+theorem topUp_first (asks : List ℕ) (left i : ℕ) (want : ∀ a ∈ asks, 0 < a) (h : i < asks.length) (early : i < left) :
+    0 < (topUp 0 asks left).getD i 0 := by
+  induction asks generalizing left i with
+  | nil => simp at h
+  | cons a rest ih =>
+    have ha : 0 < a := want a (List.mem_cons_self ..)
+    have : 0 < left ∧ 0 < a := ⟨by omega, ha⟩
+    unfold topUp
+    rw [if_pos this]
+    cases i with
+    | zero => simp
+    | succ i =>
+      have := ih (left - 1) i (fun x hx => want x (List.mem_cons_of_mem _ hx)) (by simpa using h) (by omega)
+      simpa using this
+
+/-- With `pot` units, the first `pot` asks in the order get something. -/
+theorem first_are_served (asks : List ℕ) (pot i : ℕ) (want : ∀ a ∈ asks, 0 < a) (h : i < asks.length) (early : i < pot) :
+    0 < (fill asks pot).getD i 0 := by
+  by_cases z : level asks pot = 0
+  · have none : dealt asks 0 = 0 := by simp [dealt]
+    unfold fill
+    rw [z, none]
+    exact topUp_first asks _ i want h (by omega)
+  · obtain ⟨j, hj⟩ := fill_form asks pot
+    rw [List.getD_eq_getElem _ _ (by rw [fill_length]; exact h), hj i h]
+    have := want _ (List.getElem_mem h)
+    unfold upTo
+    split_ifs <;> omega
+
+theorem filter_is_front {T : Type*} (f : T → ℕ) (v : ℕ) (l : List T) (sorted : l.Pairwise fun a b => f a ≤ f b) :
+    (l.filter fun t => f t ≤ v) <+: l := by
+  induction l with
+  | nil => simp
+  | cons a rest ih =>
+    rw [List.pairwise_cons] at sorted
+    by_cases c : f a ≤ v
+    · simpa [c] using ih sorted.2
+    · have : rest.filter (fun t => f t ≤ v) = [] := by
+        rw [List.filter_eq_nil_iff]
+        intro b hb
+        have := sorted.1 b hb
+        simp; omega
+      simp [c, this]
+
+theorem names_sorted (last : Place S → ℕ) (rows : List (Place S × K × ℕ)) : (names last rows).Pairwise fun a b => last a ≤ last b := by
+  haveI : Std.Total (fun a b : Place S => last a ≤ last b) := ⟨fun a b => le_total _ _⟩
+  haveI : IsTrans (Place S) (fun a b => last a ≤ last b) := ⟨fun _ _ _ => le_trans⟩
+  exact List.pairwise_insertionSort _ _
+
+theorem sitting_positive {rows : List (Place S × K × ℕ)} (want : ∀ r ∈ rows, 0 < r.2.2) {t : Place S} {last : Place S → ℕ}
+    (h : t ∈ names last rows) : 0 < total (sitting rows t) := by
+  obtain ⟨r, hr, rfl⟩ := mem_names.mp h
+  have : r.2 ∈ sitting rows r.1 := List.mem_map_of_mem (List.mem_filter.mpr ⟨hr, by simp⟩)
+  exact lt_of_lt_of_le (want r hr) (List.single_le_sum (by simp) _ (List.mem_map_of_mem this))
+
+/-- If `k` places on a page have waited since `v` or longer, `k` such places are served. -/
+theorem longest_waiting_first (last : Place S → ℕ) (pot k v : ℕ) (rows : List (Place S × K × ℕ)) (want : ∀ r ∈ rows, 0 < r.2.2)
+    (fits : k ≤ pot) (many : k ≤ ((names last rows).filter fun t => last t ≤ v).length) :
+    ∃ d : Finset (Place S), d.card = k ∧ ∀ t ∈ d, t ∈ names last rows ∧ last t ≤ v ∧ 0 < partOf last pot rows t := by
+  set l := names last rows with hl
+  obtain ⟨more, front⟩ := filter_is_front last v l (names_sorted last rows)
+  set old := l.filter fun t => last t ≤ v
+  have nd : l.Nodup := names_nodup last rows
+  have nd' : (old.take k).Nodup := (nd.filter _).sublist (List.take_sublist _ _)
+  refine ⟨(old.take k).toFinset, by rw [List.toFinset_card_of_nodup nd', List.length_take]; omega, fun t ht => ?_⟩
+  rw [List.mem_toFinset] at ht
+  obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp ht
+  rw [List.length_take] at hi
+  have hio : i < old.length := by omega
+  have hil : i < l.length := by rw [← front, List.length_append]; omega
+  have same : (old.take k)[i] = l[i] := by
+    rw [List.getElem_take]
+    simp only [← front, List.getElem_append_left hio]
+  have mem := List.mem_filter.mp (List.mem_of_mem_take ht)
+  refine ⟨mem.1, by simpa using mem.2, ?_⟩
+  unfold partOf
+  rw [← hl, same, nd.idxOf_getElem i hil]
+  refine first_are_served _ pot i ?_ (by simpa using hil) (by omega)
+  intro a ha
+  obtain ⟨t, ht, rfl⟩ := List.mem_map.mp ha
+  exact sitting_positive want ht
+
+/-- Whoever is not served had `pot` others before them who waited at least as long. -/
+theorem unserved_has_many_before (last : Place S → ℕ) (pot : ℕ) (rows : List (Place S × K × ℕ)) (want : ∀ r ∈ rows, 0 < r.2.2)
+    (s : Place S) (here : s ∈ names last rows) (none : partOf last pot rows s = 0) :
+    pot ≤ ((names last rows).filter fun t => last t ≤ last s).length := by
+  set l := names last rows with hl
+  have lt := List.idxOf_lt_length_iff.mpr here
+  have late : pot ≤ l.idxOf s := by
+    by_contra early
+    have := first_are_served (l.map fun t => total (sitting rows t)) pot (l.idxOf s) (by
+      intro a ha
+      obtain ⟨t, ht, rfl⟩ := List.mem_map.mp ha
+      exact sitting_positive want ht) (by simpa using lt) (by omega)
+    unfold partOf at none
+    rw [← hl] at none
+    omega
+  have front : (l.take (l.idxOf s)).filter (fun t => last t ≤ last s) = l.take (l.idxOf s) := by
+    rw [List.filter_eq_self]
+    intro t ht
+    obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp ht
+    have hi' : i < l.idxOf s := by rw [List.length_take] at hi; exact lt_of_lt_of_le hi (min_le_left _ _)
+    have := List.pairwise_iff_getElem.mp (names_sorted last rows) i (l.idxOf s) (hi'.trans lt) lt hi'
+    simp only [← hl, List.getElem_idxOf] at this
+    simpa using this
+  calc pot ≤ (l.take (l.idxOf s)).length := by rw [List.length_take]; omega
+    _ = ((l.take (l.idxOf s)).filter fun t => last t ≤ last s).length := by rw [front]
+    _ ≤ _ := ((List.take_sublist _ _).filter _).length_le
+
+/-- `History::served`: for each place the number of the last round, counted from 1, in which it got work.
+A place that got none yet waits from the round before its first request. -/
+abbrev Served (S : Type*) := Place S → Option ℕ
+
+/-- `History::last`. -/
+def lastAt (served : Served S) (n : ℕ) (t : Place S) : ℕ := (served t).getD n
+
+/-- `History::dealt`, when there are free shards for everything that is granted. -/
+def after (served : Served S) (n pot : ℕ) (page : List (Place S × K × ℕ)) : Served S := fun t =>
+  if ∃ r ∈ page, r.1 = t then
+    if 0 < partOf (lastAt served n) pot page t then some (n + 1) else some (lastAt served n t)
+  else served t
+
+/-- What is remembered before round `n`. `pages n` holds who takes part in round `n`, from which place, and
+how much they ask for. All of it can be chosen by people who want to keep somebody waiting. -/
+def history (pot : ℕ) (pages : ℕ → List (Place S × K × ℕ)) : ℕ → Served S
+  | 0 => fun _ => none
+  | n + 1 => after (history pot pages n) n pot (pages n)
+
+/-- The places that took part before round `n`. -/
+def known (pages : ℕ → List (Place S × K × ℕ)) (n : ℕ) : Finset (Place S) :=
+  (Finset.range n).biUnion fun i => ((pages i).map Prod.fst).toFinset
+
+theorem history_known (pot : ℕ) (pages : ℕ → List (Place S × K × ℕ)) (n : ℕ) (t : Place S) :
+    (∃ u, history pot pages n t = some u) → t ∈ known pages n := by
+  induction n with
+  | zero => rintro ⟨u, h⟩; simp [history] at h
+  | succ n ih =>
+    rintro ⟨u, h⟩
+    simp only [known, Finset.mem_biUnion, Finset.mem_range, List.mem_toFinset, List.mem_map] at ih ⊢
+    unfold history after at h
+    split_ifs at h with c
+    · obtain ⟨r, hr, e⟩ := c; exact ⟨n, by omega, r, hr, e⟩
+    · obtain ⟨r, hr, e⟩ := c; exact ⟨n, by omega, r, hr, e⟩
+    · obtain ⟨i, hi, rest⟩ := ih ⟨u, h⟩; exact ⟨i, by omega, rest⟩
+
+theorem history_le (pot : ℕ) (pages : ℕ → List (Place S × K × ℕ)) (n : ℕ) (t : Place S) (u : ℕ) (h : history pot pages n t = some u) :
+    u ≤ n := by
+  induction n generalizing u with
+  | zero => simp [history] at h
+  | succ n ih =>
+    unfold history after at h
+    split_ifs at h with c
+    · simp at h; omega
+    · simp only [Option.some.injEq, lastAt] at h
+      cases e : history pot pages n t with
+      | none => rw [e] at h; simp at h; omega
+      | some w => rw [e] at h; have := ih w e; simp at h; omega
+    · have := ih u h; omega
+
+-- Somebody who first asked after round `r` never counts as waiting since `r` or longer.
+theorem history_old (pot : ℕ) (pages : ℕ → List (Place S × K × ℕ)) (r n : ℕ) (later : r < n) (t : Place S) (u : ℕ)
+    (h : history pot pages n t = some u) (old : u ≤ r) : t ∈ known pages (r + 1) := by
+  induction n, later using Nat.le_induction generalizing u with
+  | base => exact history_known pot pages _ t ⟨u, h⟩
+  | succ n le ih =>
+    unfold history after at h
+    split_ifs at h with c
+    · simp at h; omega
+    · simp only [Option.some.injEq, lastAt] at h
+      cases e : history pot pages n t with
+      | none => rw [e] at h; simp at h; omega
+      | some w => rw [e] at h; simp at h; exact ih w e (by omega)
+    · exact ih u h old
+
+/-- **Nobody waits for ever.** `s` takes part in round `r`. Count the places that have taken part by then.
+If `rounds` times `k` is at least that number, `s` is served in one of the next `rounds` rounds, `r`
+included. Places that come later do not count, and neither does what anybody asks for or in which order
+they stand. `k` is the number of shards in a round.
+
+`s` need not even get onto every page: a page that is full of others who have waited at least as long
+serves those, and that brings `s` nearer too. Then `k` is the smaller of the shards and the places. -/
+theorem nobody_waits_for_ever (pot k r rounds : ℕ) (fits : k ≤ pot) (pages : ℕ → List (Place S × K × ℕ))
+    (want : ∀ n, ∀ x ∈ pages n, 0 < x.2.2) (s : Place S) (first : ∃ x ∈ pages r, x.1 = s)
+    (stays : ∀ n, r < n → n < r + rounds → (∃ x ∈ pages n, x.1 = s) ∨
+      k ≤ ((names (lastAt (history pot pages n) n) (pages n)).filter fun t =>
+        lastAt (history pot pages n) n t ≤ lastAt (history pot pages n) n s).length)
+    (enough : (known pages (r + 1)).card ≤ rounds * k) :
+    ∃ n, r ≤ n ∧ n < r + rounds ∧ 0 < partOf (lastAt (history pot pages n) n) pot (pages n) s := by
+  by_contra never
+  push Not at never
+  set v := lastAt (history pot pages r) r s with hv
+  have vr : v ≤ r := by
+    rw [hv]; unfold lastAt
+    cases e : history pot pages r s with
+    | none => simp
+    | some u => simpa using history_le pot pages r s u e
+  have sk : s ∈ known pages (r + 1) := by
+    obtain ⟨x, hx, e⟩ := first
+    simp only [known, Finset.mem_biUnion, Finset.mem_range, List.mem_toFinset, List.mem_map]
+    exact ⟨r, by omega, x, hx, e⟩
+  -- One more round without `s`: it still waits since `v`, and `k` others who did no longer do.
+  have round : ∀ n, r ≤ n → n < r + rounds → lastAt (history pot pages n) n s = v →
+      history pot pages (n + 1) s = some v ∨ (n ≠ r ∧ history pot pages (n + 1) s = history pot pages n s) := by
+    intro n h1 h2 h3
+    have zero := Nat.le_zero.mp (never n h1 h2)
+    by_cases c : ∃ x ∈ pages n, x.1 = s
+    · left; show after _ _ _ _ s = _
+      unfold after
+      rw [if_pos c, if_neg (by omega), h3]
+    · right
+      refine ⟨fun e => c (e ▸ first), ?_⟩
+      show after _ _ _ _ s = _
+      unfold after
+      rw [if_neg c]
+  have waits : ∀ j, 1 ≤ j → j ≤ rounds → history pot pages (r + j) s = some v := by
+    intro j one
+    induction j, one using Nat.le_induction with
+    | base =>
+      intro h
+      rcases round r le_rfl (by omega) rfl with a | a
+      · exact a
+      · exact absurd rfl a.1
+    | succ j le ih =>
+      intro h
+      have now := ih (by omega)
+      rcases round (r + j) (by omega) (by omega) (by simp [lastAt, now]) with a | a
+      · exact a
+      · rw [← now]; exact a.2
+  have served : ∀ n, r ≤ n → n < r + rounds → lastAt (history pot pages n) n s = v →
+      ∃ d : Finset (Place S), d.card = k ∧ ∀ t ∈ d, (∃ x ∈ pages n, x.1 = t) ∧ lastAt (history pot pages n) n t ≤ v ∧ t ≠ s ∧
+        history pot pages (n + 1) t = some (n + 1) := by
+    intro n h1 h2 h3
+    have zero := Nat.le_zero.mp (never n h1 h2)
+    have many : k ≤ ((names (lastAt (history pot pages n) n) (pages n)).filter fun t =>
+        lastAt (history pot pages n) n t ≤ v).length := by
+      by_cases c : ∃ x ∈ pages n, x.1 = s
+      · have := unserved_has_many_before _ pot (pages n) (want n) s (mem_names.mpr c) zero
+        rw [h3] at this; omega
+      · rcases Nat.eq_or_lt_of_le h1 with e | e
+        · exact absurd (e ▸ first) c
+        · have := (stays n e h2).resolve_left c
+          rwa [h3] at this
+    obtain ⟨d, card, all⟩ := longest_waiting_first _ pot k v (pages n) (want n) fits many
+    refine ⟨d, card, fun t ht => ?_⟩
+    obtain ⟨a, b, c⟩ := all t ht
+    have a' := mem_names.mp a
+    refine ⟨a', b, fun e => by rw [e] at c; omega, ?_⟩
+    show after _ _ _ _ t = _
+    unfold after
+    rw [if_pos a', if_pos c]
+  let ahead : ℕ → Finset (Place S) := fun j => (known pages (r + 1)).filter fun t =>
+    t ≠ s ∧ ∃ u ≤ v, history pot pages (r + j) t = some u
+  have count : ∀ j, 1 ≤ j → j ≤ rounds → (ahead j).card + j * k + 1 ≤ (known pages (r + 1)).card := by
+    intro j one
+    induction j, one using Nat.le_induction with
+    | base =>
+      intro h
+      obtain ⟨d, card, all⟩ := served r le_rfl (by omega) rfl
+      have apart : Disjoint (ahead 1) d := by
+        rw [Finset.disjoint_left]
+        intro t ht hd
+        obtain ⟨_, _, u, hu, e⟩ := Finset.mem_filter.mp ht
+        rw [(all t hd).2.2.2] at e
+        simp at e; omega
+      have out : s ∉ ahead 1 ∪ d := by
+        rw [Finset.mem_union]
+        rintro (a | a)
+        · exact (Finset.mem_filter.mp a).2.1 rfl
+        · exact (all s a).2.2.1 rfl
+      have sub : insert s (ahead 1 ∪ d) ⊆ known pages (r + 1) := by
+        intro t ht
+        rcases Finset.mem_insert.mp ht with rfl | a
+        · exact sk
+        · rcases Finset.mem_union.mp a with a | a
+          · exact (Finset.mem_filter.mp a).1
+          · exact history_known pot pages (r + 1) t ⟨_, (all t a).2.2.2⟩
+      have := Finset.card_le_card sub
+      rw [Finset.card_insert_of_notMem out, Finset.card_union_of_disjoint apart, card] at this
+      omega
+    | succ j le ih =>
+      intro h
+      have before := ih (by omega)
+      have now := waits j le (by omega)
+      obtain ⟨d, card, all⟩ := served (r + j) (by omega) (by omega) (by simp [lastAt, now])
+      have inside : d ⊆ ahead j := by
+        intro t ht
+        obtain ⟨_, b, c, _⟩ := all t ht
+        unfold lastAt at b
+        cases e : history pot pages (r + j) t with
+        | none => rw [e] at b; simp at b; omega
+        | some u =>
+          rw [e] at b
+          simp only [Option.getD_some] at b
+          exact Finset.mem_filter.mpr ⟨history_old pot pages r (r + j) (by omega) t u e (by omega), c, u, b, e⟩
+      have shrink : ahead (j + 1) ⊆ ahead j \ d := by
+        intro t ht
+        obtain ⟨a, b, u, hu, e⟩ := Finset.mem_filter.mp ht
+        have notd : t ∉ d := fun hd => by
+          have := (all t hd).2.2.2
+          rw [show r + (j + 1) = r + j + 1 from rfl, this] at e
+          simp at e; omega
+        refine Finset.mem_sdiff.mpr ⟨Finset.mem_filter.mpr ⟨a, b, ?_⟩, notd⟩
+        have e' : after (history pot pages (r + j)) (r + j) pot (pages (r + j)) t = some u := e
+        unfold after at e'
+        split_ifs at e' with c1 c2
+        · simp at e'; omega
+        · unfold lastAt at e'
+          cases e2 : history pot pages (r + j) t with
+          | none => rw [e2] at e'; simp at e'; omega
+          | some w => rw [e2] at e'; simp at e'; exact ⟨w, by omega, rfl⟩
+        · exact ⟨u, hu, e'⟩
+      have := Finset.card_le_card shrink
+      rw [Finset.card_sdiff_of_subset inside, card] at this
+      have := Finset.card_le_card inside
+      rw [Nat.succ_mul]
+      omega
+  rcases Nat.eq_zero_or_pos rounds with z | z
+  · subst z
+    have := Finset.card_pos.mpr ⟨s, sk⟩
+    omega
+  · have := count rounds z le_rfl
+    omega
+
+/-- In the words of a player: with `n` seats and `pot` shards in a round, whoever keeps asking is served at
+least once in every `n / pot` rounds, rounded up. -/
+theorem a_turn_in_every_cycle (pot r : ℕ) (pos : 0 < pot) (pages : ℕ → List (Place S × K × ℕ)) (want : ∀ n, ∀ x ∈ pages n, 0 < x.2.2)
+    (s : Place S) (asks : ∀ n, r ≤ n → ∃ x ∈ pages n, x.1 = s) :
+    ∃ n, r ≤ n ∧ n < r + ((known pages (r + 1)).card + pot - 1) / pot ∧
+      0 < partOf (lastAt (history pot pages n) n) pot (pages n) s := by
+  refine nobody_waits_for_ever pot pot r _ le_rfl pages want s (asks r le_rfl) (fun n h _ => Or.inl (asks n h.le)) ?_
+  have a := Nat.div_add_mod ((known pages (r + 1)).card + pot - 1) pot
+  have b := Nat.mod_lt ((known pages (r + 1)).card + pot - 1) pos
+  rw [Nat.mul_comm] at a
+  omega
+
+omit [DecidableEq S] in
+/-- When a page is full. `queue` in `seats.rs` puts the people with a seat in a row: each seat brings its first
+person before any seat brings a second, and between them the seat that was served longest ago goes first.
+The page takes the first `room` of them. A seat that brings somebody and has nobody among those is behind
+`room` other seats that have waited at least as long. -/
+theorem left_out_behind_others (last : Place S → ℕ) (queue : List (ℕ × Place S)) (room : ℕ)
+    (sorted : queue.Pairwise fun a b => a.1 < b.1 ∨ a.1 = b.1 ∧ last a.2 ≤ last b.2) (once : queue.Nodup) (s : Place S)
+    (here : (0, s) ∈ queue) (out : ∀ a ∈ queue.take room, a.2 ≠ s) :
+    ((queue.take room).map Prod.snd).Nodup ∧ ((queue.take room).map Prod.snd).length = room ∧
+      ∀ t ∈ (queue.take room).map Prod.snd, last t ≤ last s := by
+  obtain ⟨i, hi, e⟩ := List.mem_iff_getElem.mp here
+  have late : room ≤ i := by
+    by_contra early
+    refine out (0, s) ?_ rfl
+    rw [← e]
+    exact List.mem_iff_getElem.mpr ⟨i, by rw [List.length_take]; omega, List.getElem_take ..⟩
+  have before : ∀ a ∈ queue.take room, a.1 = 0 ∧ last a.2 ≤ last s := by
+    intro a ha
+    obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp ha
+    rw [List.length_take] at hj
+    have := List.pairwise_iff_getElem.mp sorted j i (by omega) hi (by omega)
+    rw [e] at this
+    rw [List.getElem_take]
+    rcases this with a | a
+    · exact absurd a (Nat.not_lt_zero _)
+    · exact a
+  refine ⟨?_, by rw [List.length_map, List.length_take]; omega, fun t ht => ?_⟩
+  · refine (once.sublist (List.take_sublist _ _)).map_on fun a ha b hb same => ?_
+    exact Prod.ext ((before a ha).1.trans (before b hb).1.symm) same
+  · obtain ⟨a, ha, rfl⟩ := List.mem_map.mp ht
+    exact (before a ha).2
+
+/-- **Nobody waits for ever, even when pages are full.** Now `s` only has to bring somebody to every round.
+Whoever is in the front of the queue is on the page, and `k` is at most the number of shards and at most the
+number of people with a seat that fit on a page. -/
+theorem nobody_waits_for_ever_on_full_pages (pot room k r rounds : ℕ) (fits : k ≤ pot) (fits' : k ≤ room)
+    (pages : ℕ → List (Place S × K × ℕ)) (want : ∀ n, ∀ x ∈ pages n, 0 < x.2.2) (s : Place S) (first : ∃ x ∈ pages r, x.1 = s)
+    (queue : ℕ → List (ℕ × Place S)) (once : ∀ n, (queue n).Nodup) (comes : ∀ n, (0, s) ∈ queue n)
+    (sorted : ∀ n, (queue n).Pairwise fun a b =>
+      a.1 < b.1 ∨ a.1 = b.1 ∧ lastAt (history pot pages n) n a.2 ≤ lastAt (history pot pages n) n b.2)
+    (front : ∀ n, ∀ a ∈ (queue n).take room, ∃ x ∈ pages n, x.1 = a.2)
+    (enough : (known pages (r + 1)).card ≤ rounds * k) :
+    ∃ n, r ≤ n ∧ n < r + rounds ∧ 0 < partOf (lastAt (history pot pages n) n) pot (pages n) s := by
+  refine nobody_waits_for_ever pot k r rounds fits pages want s first (fun n _ _ => ?_) enough
+  by_cases on : ∃ a ∈ (queue n).take room, a.2 = s
+  · obtain ⟨a, ha, rfl⟩ := on
+    exact Or.inl (front n a ha)
+  · push Not at on
+    obtain ⟨nd, len, old⟩ := left_out_behind_others _ (queue n) room (sorted n) (once n) s (comes n) on
+    right
+    refine fits'.trans (len ▸ List.Subperm.length_le (nd.subperm fun t ht => ?_))
+    refine List.mem_filter.mpr ⟨mem_names.mpr ?_, by simpa using old t ht⟩
+    obtain ⟨a, ha, rfl⟩ := List.mem_map.mp ht
+    exact front n a ha
+
+/-- The bound is exact. Three seats, one shard, everybody asks every time: the third is served in the third
+round and not before. -/
+theorem the_wait_can_be_that_long :
+    let page : List (Place ℕ × ℕ × ℕ) := [(.seat 0, 0, 5), (.seat 1, 1, 5), (.seat 2, 2, 5)]
+    let got := fun n => partOf (lastAt (history 1 (fun _ => page) n) n) 1 page (.seat 2)
+    got 0 = 0 ∧ got 1 = 0 ∧ got 2 = 1 := by decide
+
+/-- Without a memory somebody can wait for ever: if the order alone decides and always puts the same seat
+last, it never gets anything. -/
+theorem order_alone_can_starve :
+    partOf (fun _ => 0) 1 [((.seat 0 : Place ℕ), 0, 5), (.seat 1, 1, 5)] (.seat 1) = 0 := by decide
 
 end Deal
 

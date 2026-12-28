@@ -283,8 +283,14 @@ struct World<'a> {
     sweeps: u64,
 }
 
-/// How a run ends, and how often it swept.
-pub fn run(program: &Json, args: &[Value], fuel: u64, memory: u64) -> (Outcome, u64) {
+pub struct Told {
+    pub outcome: Outcome,
+    /// Fuel used up to the end, whatever the end was.
+    pub fuel: u64,
+    pub sweeps: u64,
+}
+
+pub fn run(program: &Json, args: &[Value], fuel: u64, memory: u64) -> Told {
     let functions = read(program);
     let mut world = World {
         functions: &functions,
@@ -305,7 +311,11 @@ pub fn run(program: &Json, args: &[Value], fuel: u64, memory: u64) -> (Outcome, 
         Err(Halt::Fuel) => Outcome::OutOfFuel,
         Err(Halt::Memory) => Outcome::OutOfMemory,
     };
-    (outcome, world.sweeps)
+    Told {
+        outcome,
+        fuel: fuel - world.fuel,
+        sweeps: world.sweeps,
+    }
 }
 
 const STEP: u64 = price::STEP as u64;

@@ -144,11 +144,11 @@ fn the_locks_hold_for_an_ordinary_user_too() {
     assert_eq!(score("idle,calls,writes,forks", "test-open"), 0);
     assert_eq!(run("idle", "test-eat").1, End::Memory);
     let mut workers = Workers::with(program, vec!["without=calls,files".into()]);
-    let told = promises(&mut workers);
-    assert!(
-        told.contains(&"A job cannot start another program beside itself.".to_owned()),
-        "{told:?}"
-    );
+    let line = "A job cannot start another program beside itself.".to_owned();
+    assert!(promises(&mut workers).contains(&line));
+    // The system does not count the programs of the administrator, so that limit holds nobody there.
+    let mine = promises(&mut run::workers("idle,calls,files"));
+    assert_eq!(mine.contains(&line), !rustix::process::getuid().is_root());
 }
 
 #[test]
@@ -201,6 +201,10 @@ fn the_system_agrees_that_the_locks_are_on() {
     assert_eq!(status["Name"], "popperpad-job");
     assert_eq!(status["NoNewPrivs"], "1");
     assert_eq!(status["Threads"], "1");
+    // Not on every system. Without it, the job would get as much time as a whole session of the owner's programs.
+    if let Ok(group) = std::fs::read_to_string(format!("/proc/{pid}/autogroup")) {
+        assert!(group.ends_with(" nice 19\n"), "{group}");
+    }
     assert_eq!(status["CapEff"], "0000000000000000");
     assert_eq!(status["CapPrm"], "0000000000000000");
     let limits = std::fs::read_to_string(format!("/proc/{pid}/limits")).unwrap();

@@ -32,6 +32,8 @@ const LABS: &str = "https://arxiv.org/abs/1512.02475";
 const FMM: &str = "https://fmm.univ-lille.fr/";
 const CAN: &str = "https://arxiv.org/abs/2510.17596";
 const NIST: &str = "https://math.nist.gov/coveringarrays/ipof/";
+const COLBOURN_32: &str = "https://www.data2intelligence.de/ColbournTables/t3v2.html";
+const COLBOURN_33: &str = "https://www.data2intelligence.de/ColbournTables/t3v3.html";
 const BROUWER: &str = "https://aeb.win.tue.nl/codes/Andw.html";
 const STRAUS: &str = "https://arxiv.org/abs/2509.00128";
 const ETP: &str = "https://arxiv.org/abs/2512.07087";
@@ -162,6 +164,28 @@ const NIST_ROWS: [Record; 6] = rows!(
     ]
 );
 
+/// Charles Colbourn's tables of the shortest lists known, as they stood in November 2024, kept by Ulrike Grömping.
+const COLBOURN_2: [Record; 3] = rows!(
+    "covering-array",
+    "tests",
+    COLBOURN_32,
+    [
+        ("3 of 12 switches", best(15)),
+        ("3 of 16 switches", best(17)),
+        ("3 of 23 switches", best(20)),
+    ]
+);
+const COLBOURN_3: [Record; 3] = rows!(
+    "covering-array",
+    "tests",
+    COLBOURN_33,
+    [
+        ("3 of 6 settings with 3 positions", best(33)),
+        ("3 of 8 settings with 3 positions", best(42)),
+        ("3 of 14 settings with 3 positions", best(45)),
+    ]
+);
+
 const CODES: [Record; 8] = rows!(
     "constant-weight-code",
     "words",
@@ -211,6 +235,8 @@ pub fn all() -> impl Iterator<Item = &'static Record> {
         .chain(&FMM_ROWS)
         .chain(&CAN_ROWS)
         .chain(&NIST_ROWS)
+        .chain(&COLBOURN_2)
+        .chain(&COLBOURN_3)
         .chain(&CODES)
         .chain(&OPEN)
 }

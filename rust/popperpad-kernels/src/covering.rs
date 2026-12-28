@@ -866,7 +866,7 @@ pub(crate) fn polynomials(cell: &Cell) -> Option<Vec<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{finish, run};
+    use crate::testing::{finish, reach};
     use std::collections::BTreeSet;
 
     fn params(t: u64, k: u64, v: u64, beat: u64) -> Json {
@@ -920,8 +920,10 @@ mod tests {
             (2, 5, 3, 11),
         ] {
             let beat = size + 4;
-            let found = run(&Covering, &params(t, k, v, beat), 2, 60_000_000).unwrap();
-            assert_eq!(beat - found.score, size, "{t} {k} {v}");
+            assert!(
+                reach(&Covering, &params(t, k, v, beat), 4, 60_000_000),
+                "{t} {k} {v}"
+            );
         }
         // Every list of 5 tests for 5 switches, up to the order of its rows and the names of the positions: none works.
         let cell = Cell::new([2, 5, 2, 5]).unwrap();

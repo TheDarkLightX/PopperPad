@@ -7,6 +7,15 @@
 //! [`compile`] turns a text into a checked [`Program`]. [`Program::to_json`] is the form that is hashed, sent and
 //! stored. [`Program::from_json`] accepts nothing that [`compile`] does not make from the readable text of the same
 //! program, so the engine never meets a tree that a person could not have written.
+//!
+//! ```
+//! use popperpad_pocket::{compile, run, Limits, Program, Value};
+//!
+//! let program = compile("def main(n):\n    return sum(i * i for i in range(n))\n").unwrap();
+//! let sent = Program::from_json(&program.to_json()).unwrap();
+//! let ran = run(&sent, &[Value::Int(4)], Limits::new(1_000, 1_000)).unwrap();
+//! assert_eq!((ran.value, ran.fuel), (Value::Int(14), 22));
+//! ```
 
 mod check;
 mod code;

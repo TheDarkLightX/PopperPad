@@ -4,7 +4,8 @@ import { act, app, get, go, post, refresh, repaint, toast } from "./app.js";
 import { button, field, link, number, ready, section, view } from "./ui.js";
 import { single } from "./charts.js";
 import { example, familyFields, readParams } from "./family.js";
-import { many, num, PLAY, span } from "./words.js";
+import { many, num, PLAY, span, when } from "./words.js";
+import { who } from "./art.js";
 
 const HOUR = 3600;
 const PACE = { "10 minutes": 600, "1 hour": HOUR, "6 hours": 6 * HOUR, "1 day": 24 * HOUR, "1 week": 168 * HOUR };
@@ -49,6 +50,67 @@ export const postProblem = () => [
   ready("/api/families", ({ families }) => body(families)),
 ];
 
+/** What is posted. Says in words what is missing. */
+function drafted(f, family, cut) {
+  if (!family) throw new Error("Pick what kind of thing this is first.");
+  const params = readParams(family, f.params),
+    need = (name, label, least = 1) => {
+      if (!(f[name] >= least)) throw new Error(`${label} needs a number${least ? " above 0" : ", and 0 is fine"}.`);
+    };
+  need("rounds", "Rounds");
+  let terms;
+  if (f.play === "sweep") {
+    need("count", "Patches in all");
+    if (!cut) need("size", "One patch");
+    need("rate", "The pay", 0);
+    need("budget", "Patches in each round");
+    terms = { size: sizeOf(f, family), count: f.count, rate: f.rate, budget: f.budget };
+  } else {
+    need("pot", "What it is worth to you", f.play === "field" ? 0 : 1);
+    if (f.play !== "duel" && !(f.target > f.start)) throw new Error("The goal has to be above the start.");
+    terms = { pot: f.pot, start: f.play === "duel" ? 0 : f.start, target: f.play === "duel" ? 1 : f.target };
+  }
+  return {
+    title: f.title.trim(),
+    about: f.about.trim(),
+    cause: f.cause.trim() || family.cause || null,
+    play: f.play,
+    family: family.name,
+    params,
+    unit: "credits",
+    work: f.work,
+    rounds: f.rounds,
+    ...terms,
+  };
+}
+
+let wait = null;
+/** Ask the server what this would come to, a moment after the last change. Nothing is posted by that. */
+function rehearse(f, family, cut) {
+  let draft = null;
+  try {
+    draft = drafted(f, family, cut);
+  } catch {
+    /* not complete yet */
+  }
+  const asked = draft && JSON.stringify({ ...draft, title: "", about: "" });
+  if (asked === f.asked) return;
+  f.asked = asked;
+  f.look = null;
+  f.refused = null;
+  clearTimeout(wait);
+  if (!draft) return;
+  wait = setTimeout(async () => {
+    try {
+      const look = await post("/api/games", { draft, look: true });
+      if (f.asked === asked) f.look = look;
+    } catch (error) {
+      if (f.asked === asked) f.refused = error.message;
+    }
+    repaint();
+  }, 400);
+}
+
 function body(families) {
   const f = (app.forms.post ??= fresh()),
     fit = families.filter((family) => family.plays.includes(f.play));
@@ -65,23 +127,10 @@ function body(families) {
     field(label, number(f, name, { min: 1, ...options }), { id: "f-" + name, hint: options.hint });
   const friends = f.play === "sweep" ? null : get("/api/people").value?.people?.filter((p) => p.friend).length;
   const send = () => {
-    let params;
+    let draft;
     try {
-      if (!family) throw new Error("Pick what kind of thing this is first.");
       if (f.title.trim().length < 4) throw new Error("Give it a title people will understand.");
-      params = readParams(family, f.params);
-      for (const [name, label] of f.play === "sweep"
-        ? [
-            ["count", "Patches"],
-            ...(cut ? [] : [["size", `${piece}s in one patch`]]),
-            ["budget", "Patches in each round"],
-          ]
-        : [])
-        if (!(f[name] >= 1)) throw new Error(`${label} needs a number above 0.`);
-      if (["relay", "duel"].includes(f.play) && !(f.pot >= 1)) throw new Error("Say what it is worth to you.");
-      if (f.play === "field" && !(f.pot >= 0)) throw new Error("Say what it is worth to you. It can be 0.");
-      if (["relay", "field"].includes(f.play) && !(f.target > f.start))
-        throw new Error("The goal has to be above the start.");
+      draft = drafted(f, family, cut);
     } catch (error) {
       f.wrong = error.message;
       repaint();
@@ -89,35 +138,15 @@ function body(families) {
       return;
     }
     f.wrong = null;
-    const terms =
-      f.play === "sweep"
-        ? { size, count: f.count, rate: f.rate, budget: f.budget }
-        : {
-            pot: f.pot,
-            start: f.play === "duel" ? 0 : f.start,
-            target: f.play === "duel" ? 1 : f.target,
-          };
     void act("post", async () => {
-      const made = await post("/api/games", {
-        draft: {
-          title: f.title.trim(),
-          about: f.about.trim(),
-          cause: f.cause.trim() || family.cause || null,
-          play: f.play,
-          family: family.name,
-          params,
-          unit: "credits",
-          work: f.work,
-          rounds: f.rounds,
-          ...terms,
-        },
-      });
+      const made = await post("/api/games", { draft });
       delete app.forms.post;
       await refresh("/api/games");
       toast("Posted. It reaches others as soon as somebody is connected.");
       go(`problems/${encodeURIComponent(made.ref)}`);
     });
   };
+  rehearse(f, family, cut);
   return h(
     "div",
     { class: "spread post" },
@@ -225,7 +254,7 @@ function body(families) {
             id: "f-family",
             onchange: (event) => {
               f.family = event.target.value;
-              f.params = example(families.find((item) => item.name === f.family));
+              f.params = example(fit.find((item) => item.name === f.family));
               repaint();
             },
           },
@@ -253,7 +282,9 @@ function body(families) {
             }),
           ["relay", "field"].includes(f.play) && [
             n("start", `Best known now${family?.measure ? ` (${family.measure})` : ""}`, { min: 0 }),
-            n("target", `Goal${family?.measure ? ` (${family.measure})` : ""}`),
+            n("target", `Goal${family?.measure ? ` (${family.measure})` : ""}`, {
+              hint: "The units are spread evenly over the way there. Out of reach means that part is never paid.",
+            }),
           ],
           field(
             "One round lasts",
@@ -287,8 +318,11 @@ function body(families) {
 }
 
 function preview(f, size) {
-  const most = mostOwed({ ...f, size }),
-    sure = Number.isFinite(most) && Number.isFinite(f.rounds);
+  // The server knows exactly. Until it has answered, the same sum is done here.
+  const look = f.look ?? { size, count: f.count, most: mostOwed({ ...f, size }) },
+    most = look.most,
+    sure = Number.isFinite(most) && Number.isFinite(f.rounds),
+    fits = Math.min(look.count, f.budget * f.rounds);
   return section(
     "What this can cost you",
     {},
@@ -302,19 +336,15 @@ function preview(f, size) {
       ),
       sure &&
         f.play === "sweep" &&
-        h(
-          "p",
-          { class: "sum" },
-          `${many(f.rate, "unit")} × ${num(size)} × ${num(Math.min(f.count, f.budget * f.rounds))} patches`,
-        ),
+        h("p", { class: "sum" }, `${many(f.rate, "unit")} × ${num(look.size)} × ${many(fits, "patch", "patches")}`),
       sure &&
         f.play === "sweep" &&
-        f.count > f.budget * f.rounds &&
-        h(
-          "p",
-          {},
-          `Only ${num(f.budget * f.rounds)} of your ${num(f.count)} patches fit into ${many(f.rounds, "round")}.`,
-        ),
+        look.count > fits &&
+        h("p", {}, `Only ${num(fits)} of your ${num(look.count)} patches fit into ${many(f.rounds, "round")}.`),
+      sure &&
+        f.play === "sweep" &&
+        look.count < f.count &&
+        h("p", {}, `These settings make ${many(look.count, "patch", "patches")} and no more.`),
       ["relay", "field"].includes(f.play) &&
         most > 0 &&
         h("p", {}, "You owe all of it only if somebody reaches the goal. Every step pays its part."),
@@ -331,8 +361,19 @@ function preview(f, size) {
         h(
           "p",
           { class: "muted" },
-          `It runs for ${span(lasts(f))} at most. Your computer has to be on when a round ends, or players wait.`,
+          look.ends
+            ? `It opens ${when(look.opens)} and ends ${when(look.ends)} at the latest.`
+            : `It runs for ${span(lasts(f))} at most.`,
+          " Your computer has to be on when a round ends, or players wait.",
         ),
+      look.witnesses?.length > 0 &&
+        h(
+          "p",
+          { class: "muted" },
+          look.witnesses.map((person, i) => [i > 0 && (i === look.witnesses.length - 1 ? " and " : ", "), who(person)]),
+          look.witnesses.length === 1 ? " keeps time." : " keep time.",
+        ),
+      f.refused && h("p", { class: "wrong", role: "status" }, `This can't be posted yet. ${f.refused}`),
     ),
   );
 }

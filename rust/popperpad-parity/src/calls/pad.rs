@@ -10,6 +10,7 @@ use popperpad::cli;
 use popperpad::cli::importer::{self, Import};
 use popperpad::outbox::{Handler, Outbox};
 use popperpad::pad::{Added, Commit, Pad, Published};
+use popperpad::rich::Screen;
 use popperpad_core::commit::{CommitHeader, Payload};
 use popperpad_core::json::{dumps, loads, Layout};
 use popperpad_core::outbox::{CommittedEffect, DeliveryAttempt};
@@ -47,6 +48,7 @@ struct Session {
     time: Rc<Time>,
     files: String,
     pad: Pad,
+    screen: Screen,
 }
 
 /// A second passes every time that someone asks, so that the answers show who asks and how often.
@@ -55,6 +57,14 @@ struct Time {
     ticks: Cell<u64>,
     /// What someone else stores in the pad when the time is asked next.
     visit: RefCell<Vec<u8>>,
+}
+
+/// The screen with these variables in the environment.
+fn screen(variables: &Json) -> Screen {
+    let usual = |name: &str| (name == "COLUMNS").then(|| "80".to_owned());
+    let given = |name: &str| variables.get(name).map(|value| text(value).to_owned());
+    let given = |name: &str| given(name).or_else(|| usual(name));
+    Screen::new(given, false, None)
 }
 
 fn tick(time: &Rc<Time>, root: &Path) -> String {
@@ -80,6 +90,7 @@ impl Session {
         Self {
             pad: open(&root, &time),
             files: String::new(),
+            screen: screen(&Json::Null),
             time,
             root,
         }
@@ -248,6 +259,10 @@ impl Session {
             }
             "append" => pad.log.append(map(&given[0]))?.into(),
             "command" => self.command("popperpad", texts(&given[0]), &bytes(&given[1]))?,
+            "screen" => {
+                self.screen = screen(&given[0]);
+                Json::Null
+            }
             "ask_node" => {
                 let node = Node::start(list(&given[1]));
                 let arguments: Vec<String> = texts(&given[0]);
@@ -281,6 +296,7 @@ impl Session {
             output: &mut output,
             errors: &mut errors,
             clock: Rc::new(move || tick(&time, &root)),
+            screen: self.screen,
         };
         let read = if program == "popperpad" {
             cli::Arguments::read(&mut arguments).map(|given| cli::run(given, &mut shell))

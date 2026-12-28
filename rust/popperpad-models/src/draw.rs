@@ -1,7 +1,7 @@
 //! How the tests of a level field are drawn, second by second.
 //!
 //! Every witness has promised a chain of secret values. The lock holds if most witnesses stamped it before the middle
-//! of the window. A witness who sees a lock that may hold shows its value for the round. The seed mixes the lock with
+//! of the window. A witness who sees the lock shows its value for the round. The seed mixes the lock with
 //! the values that count, and a value counts when another witness stamped it before the end. A round needs `few` such
 //! values, because then one of them comes from an honest witness, and honest values are secret until the lock is out.
 //! A host cannot write a second lock for the same round without telling two stories.
@@ -10,11 +10,12 @@
 //! The others choose who sees what, and when.
 
 use crate::arena::{Arena, Case, Game, Kind, Side};
+use std::collections::BTreeSet;
 
 /// When the program of an honest witness shows its value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum When {
-    /// As soon as it sees the lock, unless so many witnesses missed it that it can no longer hold.
+    /// As soon as it sees the lock, unless it can prove that too many witnesses missed it.
     MayHold,
     /// Only once it sees that most witnesses stamped the lock in time.
     Holds,
@@ -145,12 +146,11 @@ impl Draw {
             for give in s.given..=self.others() {
                 let left = self.honest - s.known;
                 let enough = |seen: u8| self.wants(part).is_some_and(|want| seen >= want);
-                // Honest witnesses who are past the middle tell each other whether they had stamped the lock.
                 let drops = if self.when == When::MayHold {
-                    if s.out && provable {
+                    // Whoever has seen it by now, and perhaps those who are seeing it just now.
+                    if s.out {
                         left..=left
                     } else {
-                        // Whoever has just seen it, and still has time.
                         0..=stamp.min(left)
                     }
                 } else if s.sure && enough(s.known + s.given) {
@@ -182,17 +182,13 @@ impl Draw {
         out
     }
 
-    /// Values that cannot be left out, honest ones and the others'.
+    /// Values that cannot be left out, honest ones and the others'. The own date of whoever shows a value counts as well.
     #[must_use]
     pub fn fixed(&self, s: &State) -> (u8, u8) {
-        let stamped_by_all = self.honest >= self.few();
-        let by_one = self.few() <= 1;
-        let honest = if stamped_by_all { s.known } else { 0 };
-        let given = if stamped_by_all { s.given } else { 0 };
-        (
-            honest + if by_one { s.alone } else { 0 },
-            given + if by_one { s.slipped } else { 0 },
-        )
+        let had = |witnesses: u8, values: u8| if witnesses >= self.few() { values } else { 0 };
+        let honest = had(self.honest, s.known) + had(1, s.alone);
+        let others = had(self.honest + 1, s.given) + had(2, s.slipped);
+        (honest, others)
     }
 
     /// Values that may count. Two bad witnesses can confirm each other at any time, with old dates.
@@ -246,27 +242,33 @@ impl Draw {
         holds && (!self.patient || honest + others >= self.few())
     }
 
-    /// The most seeds the others can choose from in one round, putting it off included.
+    /// The most outcomes the others can choose from in one round once they know the honest values: seeds, and putting
+    /// the round off.
     #[must_use]
     pub fn choices(&self) -> u64 {
         let (states, _) = crate::arena::reach(self);
-        let of = |s: &State| -> u64 {
-            let (low, high) = (self.fixed(s), self.possible(s));
-            let ways = |step: &(Move, State)| match step {
-                (Move::Name { honest, others }, State { phase, .. }) => {
-                    let put_off = *phase == Phase::PutOff;
-                    let seeds = pick(high.0 - low.0, honest - low.0)
-                        * pick(high.1 - low.1, others - low.1);
-                    if put_off { 0 } else { seeds }
+        let out = states.iter().filter(|s| s.known + s.alone > 0);
+        out.map(|s| self.outcomes(s)).max().unwrap_or(1)
+    }
+
+    fn outcomes(&self, from: &State) -> u64 {
+        let mut ends = BTreeSet::new();
+        let mut next = vec![*from];
+        while let Some(s) = next.pop() {
+            for (step, to) in self.moves(&s).1 {
+                match (step, to.phase) {
+                    (_, Phase::PutOff) => drop(ends.insert(None)),
+                    (_, Phase::Scored { honest, others }) => {
+                        ends.insert(Some((honest - from.known, others)));
+                    }
+                    // Before another honest value is out, nobody can choose with an eye on it.
+                    (Move::Pass { drop: 0, .. }, _) => next.push(to),
+                    _ => {}
                 }
-                _ => 0,
-            };
-            let page = self.page(*s);
-            let put_off = page.iter().any(|(_, to)| to.phase == Phase::PutOff);
-            page.iter().map(ways).sum::<u64>() + u64::from(put_off && s.known + s.alone > 0)
-        };
-        let pages = states.iter().filter(|s| s.phase == Phase::Page);
-        pages.map(of).max().unwrap_or(0)
+            }
+        }
+        let ways = |(honest, others)| pick(from.alone, honest) * pick(self.others(), others);
+        ends.into_iter().map(|end| end.map_or(1, ways)).sum()
     }
 }
 

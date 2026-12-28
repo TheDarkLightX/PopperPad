@@ -17,4 +17,6 @@ pub mod log;
 pub mod market_book;
 pub mod outbox;
 pub mod pad;
+pub mod rich;
 pub mod runner;
+pub mod tui;

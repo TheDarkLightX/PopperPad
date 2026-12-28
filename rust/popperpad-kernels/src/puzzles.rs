@@ -966,15 +966,33 @@ mod tests {
                     beads.into_iter().map(u64::from).collect::<Vec<_>>(),
                 )))
             }
-            Ask::Ruler { length, marks, .. } => {
-                let marked = |set: u32| {
-                    (0..=*length)
-                        .filter(|i| set >> i & 1 == 1)
-                        .collect::<Vec<_>>()
-                };
-                let mut sets =
-                    (0_u32..1 << (length + 1)).filter(|set| set.count_ones() as usize == *marks);
-                usize::from(sets.any(|set| right(Json::from(marked(set)))))
+            Ask::Ruler {
+                length,
+                marks,
+                given,
+            } => {
+                // Every set of marks that keeps the given ones, until one is right.
+                let rest: Vec<u64> = (0..=*length).filter(|at| !given.contains(at)).collect();
+                let mut pick: Vec<usize> = (0..marks - given.len()).collect();
+                loop {
+                    let mut ruler: Vec<u64> = given
+                        .iter()
+                        .copied()
+                        .chain(pick.iter().map(|i| rest[*i]))
+                        .collect();
+                    ruler.sort_unstable();
+                    if right(Json::from(ruler)) {
+                        break 1;
+                    }
+                    let k = pick.len();
+                    let Some(i) = (0..k).rev().find(|i| pick[*i] < rest.len() - k + i) else {
+                        break 0;
+                    };
+                    pick[i] += 1;
+                    for j in i + 1..k {
+                        pick[j] = pick[j - 1] + 1;
+                    }
+                }
             }
             Ask::Look { .. } => 1,
         }
@@ -1084,6 +1102,12 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn every_fraction_puzzle_has_an_answer_with_small_numbers() {
+        // The puzzles take n from 3 to 42 and denominators up to 60 n.
+        assert!((3..=42).all(|n| !straus::small(n, 60 * n).is_empty()));
     }
 
     #[test]

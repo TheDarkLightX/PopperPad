@@ -35,7 +35,13 @@ export const familyFields = (family, params, prefix = "p") =>
         params[field.key] = field.kind === "int" ? event.target.valueAsNumber : event.target.value;
         repaint();
       };
-    const common = { id, value: params[field.key] ?? "", "aria-describedby": hint, oninput: typed, required: true };
+    const common = {
+      id,
+      value: params[field.key] ?? "",
+      "aria-describedby": hint,
+      oninput: typed,
+      required: !field.optional,
+    };
     const input =
       field.kind === "int"
         ? h("input", { type: "number", inputmode: "numeric", min: field.min, max: field.max, ...common })
@@ -76,7 +82,10 @@ export function readParams(family, params) {
         throw new Error(`We couldn't read ${field.label.toLowerCase()}. Compare it with the example.`);
       }
     } else {
-      if (!String(value ?? "").trim()) throw new Error(`${field.label} is still empty.`);
+      if (!String(value ?? "").trim()) {
+        if (field.optional) continue;
+        throw new Error(`${field.label} is still empty.`);
+      }
       out[field.key] = value;
     }
   }

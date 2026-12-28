@@ -182,17 +182,16 @@ fn refutes(cnf: &Cnf, proof: &str) -> Result<()> {
         }
         let clause: Vec<i32> = literals.iter().map(|l| *l as i32).collect();
         visits += (clause.len() + hints.len()) as u64;
-        if !unit(
+        match unit(
             &clause,
             &hints[..hints.len() - 1],
             &known,
             &mut value,
             &mut visits,
         ) {
-            return bad(format!("step {id} does not follow from its hints"));
-        }
-        if visits > MOST_VISITS {
-            return bad("this proof is too long to check here");
+            None => return bad("this proof is too long to check here"),
+            Some(false) => return bad(format!("step {id} does not follow from its hints")),
+            Some(true) => {}
         }
         if clause.is_empty() {
             return Ok(());
@@ -203,16 +202,17 @@ fn refutes(cnf: &Cnf, proof: &str) -> Result<()> {
     bad("the proof never reaches the empty clause")
 }
 
-/// Assume every literal of `clause` false, then each hint must leave one literal to set, and the last none.
+/// Assume every literal of `clause` false, then each hint must leave one literal to set, and the last none. Nothing
+/// if the visits run over their budget.
 fn unit(
     clause: &[i32],
     hints: &[i64],
     known: &BTreeMap<i64, Vec<i32>>,
     value: &mut [i8],
     visits: &mut u64,
-) -> bool {
+) -> Option<bool> {
     let mut set: Vec<usize> = Vec::new();
-    let mut result = false;
+    let mut result = Some(false);
     let assign = |literal: i32, value: &mut [i8], set: &mut Vec<usize>| -> bool {
         let at = literal.unsigned_abs() as usize;
         let sign = literal.signum() as i8;
@@ -229,7 +229,7 @@ fn unit(
         for literal in clause {
             if !assign(-literal, value, &mut set) {
                 // The clause has a literal and its negation, so it always holds.
-                result = true;
+                result = Some(true);
                 break 'check;
             }
         }
@@ -238,6 +238,10 @@ fn unit(
                 break 'check;
             };
             *visits += other.len() as u64;
+            if *visits > MOST_VISITS {
+                result = None;
+                break 'check;
+            }
             let mut open = None;
             for literal in other {
                 match value[literal.unsigned_abs() as usize] * literal.signum() as i8 {
@@ -252,7 +256,7 @@ fn unit(
             match open {
                 // A conflict ends the step, and it has to be the last hint.
                 None => {
-                    result = i + 1 == hints.len();
+                    result = Some(i + 1 == hints.len());
                     break 'check;
                 }
                 Some(literal) => {

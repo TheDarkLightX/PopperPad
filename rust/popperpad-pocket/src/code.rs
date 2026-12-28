@@ -10,338 +10,117 @@ use crate::price::{self, OPERATION, STEP};
 use crate::tree::{Act, Builtin, Expr, Function, Line, Loop, Math, Order, Statement, Target};
 use crate::{refuse, Refused};
 
-/// `a`, `b`, `c` are places. `to` is the number of a step. A step has eight bytes.
+/// One step. Its places are called `a`, `b` and `c` in this order: `a` gets the result of what is done to `b` and `c`.
+/// `...N` works on `b` and a number that is known. The last part of a jump is the step it goes to.
 #[derive(Debug, Clone, Copy)]
 pub enum Op {
     /// Only pays.
     Rest,
-    Number {
-        a: u8,
-        n: i32,
-    },
-    Large {
-        a: u8,
-        at: u32,
-    },
-    Empty {
-        a: u8,
-    },
-    Copy {
-        a: u8,
-        b: u8,
-    },
-    /// Stops if a name has no value yet.
-    Has {
-        a: u8,
-        name: u32,
-    },
-    Add {
-        a: u8,
-        b: u8,
-        c: u8,
-    },
-    AddN {
-        a: u8,
-        b: u8,
-        n: i32,
-    },
-    Sub {
-        a: u8,
-        b: u8,
-        c: u8,
-    },
-    SubN {
-        a: u8,
-        b: u8,
-        n: i32,
-    },
-    Mul {
-        a: u8,
-        b: u8,
-        c: u8,
-    },
-    MulN {
-        a: u8,
-        b: u8,
-        n: i32,
-    },
-    Div {
-        a: u8,
-        b: u8,
-        c: u8,
-    },
-    DivN {
-        a: u8,
-        b: u8,
-        n: i32,
-    },
-    Mod {
-        a: u8,
-        b: u8,
-        c: u8,
-    },
-    ModN {
-        a: u8,
-        b: u8,
-        n: i32,
-    },
-    And {
-        a: u8,
-        b: u8,
-        c: u8,
-    },
-    AndN {
-        a: u8,
-        b: u8,
-        n: i32,
-    },
-    Or {
-        a: u8,
-        b: u8,
-        c: u8,
-    },
-    Xor {
-        a: u8,
-        b: u8,
-        c: u8,
-    },
-    Shl {
-        a: u8,
-        b: u8,
-        c: u8,
-    },
-    Shr {
-        a: u8,
-        b: u8,
-        c: u8,
-    },
-    ShrN {
-        a: u8,
-        b: u8,
-        n: i32,
-    },
-    Pow {
-        a: u8,
-        b: u8,
-        c: u8,
-    },
+    Number(u8, i32),
+    /// A number that does not fit into a step, by its place in [`Code::large`].
+    Large(u8, u32),
+    Empty(u8),
+    Copy(u8, u8),
+    /// Stops if a name has no value yet. The second part is its text.
+    Has(u8, u32),
+    Add(u8, u8, u8),
+    AddN(u8, u8, i32),
+    Sub(u8, u8, u8),
+    SubN(u8, u8, i32),
+    Mul(u8, u8, u8),
+    MulN(u8, u8, i32),
+    Div(u8, u8, u8),
+    DivN(u8, u8, i32),
+    Mod(u8, u8, u8),
+    ModN(u8, u8, i32),
+    And(u8, u8, u8),
+    AndN(u8, u8, i32),
+    Or(u8, u8, u8),
+    Xor(u8, u8, u8),
+    Shl(u8, u8, u8),
+    Shr(u8, u8, u8),
+    ShrN(u8, u8, i32),
+    Pow(u8, u8, u8),
     /// `a += b`
-    Grow {
-        a: u8,
-        b: u8,
-    },
-    Opposite {
-        a: u8,
-        b: u8,
-    },
-    Flip {
-        a: u8,
-        b: u8,
-    },
-    Not {
-        a: u8,
-        b: u8,
-    },
-    Compare {
-        by: Order,
-        a: u8,
-        b: u8,
-        c: u8,
-    },
-    Jump {
-        to: u32,
-    },
-    If {
-        a: u8,
-        to: u32,
-    },
-    Unless {
-        a: u8,
-        to: u32,
-    },
-    IfEq {
-        a: u8,
-        b: u8,
-        to: u32,
-    },
-    IfNe {
-        a: u8,
-        b: u8,
-        to: u32,
-    },
-    IfLt {
-        a: u8,
-        b: u8,
-        to: u32,
-    },
-    IfLe {
-        a: u8,
-        b: u8,
-        to: u32,
-    },
-    IfEqN {
-        a: u8,
-        n: i16,
-        to: u32,
-    },
-    IfNeN {
-        a: u8,
-        n: i16,
-        to: u32,
-    },
-    IfLtN {
-        a: u8,
-        n: i16,
-        to: u32,
-    },
-    IfLeN {
-        a: u8,
-        n: i16,
-        to: u32,
-    },
-    IfGtN {
-        a: u8,
-        n: i16,
-        to: u32,
-    },
-    IfGeN {
-        a: u8,
-        n: i16,
-        to: u32,
-    },
-    New {
-        a: u8,
-    },
-    Push {
-        a: u8,
-        b: u8,
-    },
-    Pop {
-        a: u8,
-        b: u8,
-    },
-    Get {
-        a: u8,
-        b: u8,
-        c: u8,
-    },
-    GetN {
-        a: u8,
-        b: u8,
-        n: i32,
-    },
-    Put {
-        a: u8,
-        b: u8,
-        c: u8,
-    },
-    Len {
-        a: u8,
-        b: u8,
-    },
+    Grow(u8, u8),
+    Opposite(u8, u8),
+    Flip(u8, u8),
+    Not(u8, u8),
+    Compare(Order, u8, u8, u8),
+    Jump(u32),
+    /// Jumps if `a` is true, and so on for `a` and `b`.
+    If(u8, u32),
+    Unless(u8, u32),
+    IfEq(u8, u8, u32),
+    IfNe(u8, u8, u32),
+    IfLt(u8, u8, u32),
+    IfLe(u8, u8, u32),
+    IfEqN(u8, i16, u32),
+    IfNeN(u8, i16, u32),
+    IfLtN(u8, i16, u32),
+    IfLeN(u8, i16, u32),
+    IfGtN(u8, i16, u32),
+    IfGeN(u8, i16, u32),
+    New(u8),
+    Push(u8, u8),
+    Pop(u8, u8),
+    Get(u8, u8, u8),
+    GetN(u8, u8, i32),
+    Put(u8, u8, u8),
+    Len(u8, u8),
     /// The list in `b`, then where it begins, ends and how far to go at once.
-    Slice {
-        a: u8,
-        b: u8,
-    },
+    Slice(u8, u8),
     /// Takes the list in `b` apart into `a`, `a + 1` and so on.
-    Apart {
-        a: u8,
-        b: u8,
-        n: u8,
-    },
+    Apart(u8, u8, u8),
     /// `a, b = c`
-    Pair {
-        a: u8,
-        b: u8,
-        c: u8,
-    },
-    /// The smaller or larger of both into `a`, which may still be empty.
-    Best {
-        least: bool,
-        a: u8,
-        b: u8,
-    },
-    /// Stops if nothing was put into `a`.
-    Some {
-        a: u8,
-        least: bool,
-    },
-    Call {
-        a: u8,
-        at: u8,
-        function: u32,
-    },
-    Builtin {
-        which: Builtin,
-        a: u8,
-        at: u8,
-        given: u8,
-    },
-    /// Checks the three numbers in `a`, `a + 1`, `a + 2`, then looks for the first turn at `to`.
-    Range {
-        a: u8,
-        to: u32,
-    },
-    /// The next number into `b` and on to `to`, or past the loop.
-    Turn {
-        a: u8,
-        b: u8,
-        to: u32,
-    },
+    Pair(u8, u8, u8),
+    /// The smaller (if so) or larger of `a` and `b` into `a`, which may still be empty.
+    Best(bool, u8, u8),
+    /// Stops if [`Op::Best`] put nothing into `a`.
+    Some(u8, bool),
+    /// The values begin in `b`, where the places of the function begin as well. Then the number of the function.
+    Call(u8, u8, u32),
+    /// The values begin in `b`. Then how many there are.
+    Builtin(Builtin, u8, u8, u8),
+    /// Checks the three numbers in `a`, `a + 1`, `a + 2`, then looks for the first turn.
+    Range(u8, u32),
+    /// The next number into `b` and on to the turn, or past the loop.
+    Turn(u8, u8, u32),
     /// The same for steps of 1.
-    Count {
-        a: u8,
-        b: u8,
-        to: u32,
-    },
-    /// Checks the list in `a`, then looks for the first turn at `to`. The place in the list is in `a + 1`.
-    Over {
-        a: u8,
-        to: u32,
-    },
-    Next {
-        a: u8,
-        b: u8,
-        to: u32,
-    },
+    Count(u8, u8, u32),
+    /// Checks the list in `a`, then looks for the first turn. The place in the list is in `a + 1`.
+    Over(u8, u32),
+    Next(u8, u8, u32),
     /// The same for two names.
-    NextPair {
-        a: u8,
-        b: u8,
-        c: u8,
-        to: u32,
-    },
-    Return {
-        a: u8,
-    },
-    Fail {
-        text: u32,
-    },
+    NextPair(u8, u8, u8, u32),
+    Return(u8),
+    Fail(u32),
 }
+
+const _: () = assert!(size_of::<Op>() == 8, "a step stays small");
 
 impl Op {
     fn target(&mut self) -> Option<&mut u32> {
         match self {
-            Self::Jump { to }
-            | Self::If { to, .. }
-            | Self::Unless { to, .. }
-            | Self::IfEq { to, .. }
-            | Self::IfNe { to, .. }
-            | Self::IfLt { to, .. }
-            | Self::IfLe { to, .. }
-            | Self::IfEqN { to, .. }
-            | Self::IfNeN { to, .. }
-            | Self::IfLtN { to, .. }
-            | Self::IfLeN { to, .. }
-            | Self::IfGtN { to, .. }
-            | Self::IfGeN { to, .. }
-            | Self::Range { to, .. }
-            | Self::Turn { to, .. }
-            | Self::Count { to, .. }
-            | Self::Over { to, .. }
-            | Self::Next { to, .. }
-            | Self::NextPair { to, .. } => Some(to),
+            Self::Jump(to)
+            | Self::If(_, to)
+            | Self::Unless(_, to)
+            | Self::IfEq(_, _, to)
+            | Self::IfNe(_, _, to)
+            | Self::IfLt(_, _, to)
+            | Self::IfLe(_, _, to)
+            | Self::IfEqN(_, _, to)
+            | Self::IfNeN(_, _, to)
+            | Self::IfLtN(_, _, to)
+            | Self::IfLeN(_, _, to)
+            | Self::IfGtN(_, _, to)
+            | Self::IfGeN(_, _, to)
+            | Self::Range(_, to)
+            | Self::Turn(_, _, to)
+            | Self::Count(_, _, to)
+            | Self::Over(_, to)
+            | Self::Next(_, _, to)
+            | Self::NextPair(_, _, _, to) => Some(to),
             _ => None,
         }
     }
@@ -349,10 +128,7 @@ impl Op {
     /// The engine pays for a run of steps when it enters the run. A run ends with these.
     fn ends_run(mut self) -> bool {
         self.target().is_some()
-            || matches!(
-                self,
-                Self::Call { .. } | Self::Return { .. } | Self::Fail { .. }
-            )
+            || matches!(self, Self::Call(..) | Self::Return(..) | Self::Fail(..))
     }
 }
 
@@ -483,7 +259,7 @@ impl<'a> Writer<'a> {
     }
 
     fn jump(&mut self, to: Label) {
-        self.emit(Op::Jump { to: to.0 as u32 }, 0);
+        self.emit(Op::Jump(to.0 as u32), 0);
         self.dead = true;
     }
 
@@ -541,8 +317,8 @@ impl<'a> Writer<'a> {
             // The end of a function gives 0.
             self.due += STEP;
             let a = self.free()?;
-            self.emit(Op::Number { a, n: 0 }, 0);
-            self.emit(Op::Return { a }, 0);
+            self.emit(Op::Number(a, 0), 0);
+            self.emit(Op::Return(a), 0);
         }
         debug_assert!(
             self.most <= self.names.len() + room::block(&function.body).max(1),
@@ -634,7 +410,7 @@ impl<'a> Writer<'a> {
             }
             Act::Return(value) => {
                 let a = self.held(value)?;
-                self.emit(Op::Return { a }, 0);
+                self.emit(Op::Return(a), 0);
                 self.dead = true;
                 Ok(())
             }
@@ -642,7 +418,7 @@ impl<'a> Writer<'a> {
                 let fine = self.label();
                 self.branch(test, true, fine)?;
                 let text = self.text(say);
-                self.emit(Op::Fail { text }, 0);
+                self.emit(Op::Fail(text), 0);
                 self.here(fine);
                 Ok(())
             }
@@ -676,13 +452,13 @@ impl<'a> Writer<'a> {
             let c = self.held(value)?;
             if let [Target::Name(a), Target::Name(b)] = targets {
                 let (a, b) = (self.name(a), self.name(b));
-                self.emit(Op::Pair { a, b, c }, 0);
+                self.emit(Op::Pair(a, b, c), 0);
                 self.sure[a as usize] = true;
                 self.sure[b as usize] = true;
                 return Ok(());
             }
             let (a, n) = (self.place(first)?, self.small(targets.len())?);
-            self.emit(Op::Apart { a, b: c, n }, 0);
+            self.emit(Op::Apart(a, c, n), 0);
         } else {
             for (at, value) in values.iter().enumerate() {
                 self.top = first + at;
@@ -695,7 +471,7 @@ impl<'a> Writer<'a> {
             match target {
                 Target::Name(name) => {
                     let a = self.name(name);
-                    self.emit(Op::Copy { a, b }, 0);
+                    self.emit(Op::Copy(a, b), 0);
                     self.sure[a as usize] = true;
                 }
                 Target::Item(list, index) => {
@@ -711,7 +487,7 @@ impl<'a> Writer<'a> {
     fn put(&mut self, list: &'a Expr, index: &'a Expr, c: u8) -> Written {
         let a = self.held(list)?;
         let b = self.held(index)?;
-        self.emit(Op::Put { a, b, c }, OPERATION);
+        self.emit(Op::Put(a, b, c), OPERATION);
         Ok(())
     }
 
@@ -721,43 +497,29 @@ impl<'a> Writer<'a> {
                 let a = self.name(name);
                 self.has(a);
                 let value = self.arg(value)?;
-                self.apply(by, a, a, value)
+                self.apply(by, a, value)
             }
             Target::Item(list, index) => {
                 let list = self.held(list)?;
                 let index = self.held(index)?;
                 let item = self.free()?;
-                self.emit(
-                    Op::Get {
-                        a: item,
-                        b: list,
-                        c: index,
-                    },
-                    OPERATION,
-                );
+                self.emit(Op::Get(item, list, index), OPERATION);
                 self.top += 1;
                 let value = self.arg(value)?;
-                self.apply(by, item, item, value)?;
-                self.emit(
-                    Op::Put {
-                        a: list,
-                        b: index,
-                        c: item,
-                    },
-                    OPERATION,
-                );
+                self.apply(by, item, value)?;
+                self.emit(Op::Put(list, index, item), OPERATION);
                 Ok(())
             }
         }
     }
 
-    /// `a = b by value`, where `a` is `b`.
-    fn apply(&mut self, by: Math, a: u8, b: u8, value: Arg) -> Written {
+    /// `a += value`, or another sign.
+    fn apply(&mut self, by: Math, a: u8, value: Arg) -> Written {
         if let (Math::Add, Arg::Place(b)) = (by, value) {
-            self.emit(Op::Grow { a, b }, OPERATION);
+            self.emit(Op::Grow(a, b), OPERATION);
             return Ok(());
         }
-        self.math(by, a, Arg::Place(b), value)
+        self.math(by, a, Arg::Place(a), value)
     }
 
     /// Goes over items or numbers. `inside` writes one turn and gets the labels of the next turn and of the end.
@@ -788,13 +550,7 @@ impl<'a> Writer<'a> {
                     self.number(step, 1);
                 }
                 self.top = place(3);
-                self.emit(
-                    Op::Range {
-                        a: first,
-                        to: next.0 as u32,
-                    },
-                    OPERATION,
-                );
+                self.emit(Op::Range(first, next.0 as u32), OPERATION);
                 true
             }
             _ => {
@@ -802,13 +558,7 @@ impl<'a> Writer<'a> {
                 let at = self.place(usize::from(first) + 1)?;
                 self.number(at, 0);
                 self.top = usize::from(first) + 2;
-                self.emit(
-                    Op::Over {
-                        a: first,
-                        to: next.0 as u32,
-                    },
-                    OPERATION,
-                );
+                self.emit(Op::Over(first, next.0 as u32), OPERATION);
                 false
             }
         };
@@ -818,14 +568,7 @@ impl<'a> Writer<'a> {
         let item = self.free()?;
         if !plain {
             let n = self.small(names.len())?;
-            self.emit(
-                Op::Apart {
-                    a: item,
-                    b: item,
-                    n,
-                },
-                0,
-            );
+            self.emit(Op::Apart(item, item, n), 0);
             for (at, a) in names.iter().enumerate() {
                 let b = self.place(usize::from(item) + at)?;
                 self.move_to(*a, b);
@@ -856,15 +599,10 @@ impl<'a> Writer<'a> {
             };
         let b = if plain { names[0] } else { item };
         let look = match names {
-            _ if ranged && unit => Op::Count { a, b, to },
-            _ if ranged => Op::Turn { a, b, to },
-            [b, c] => Op::NextPair {
-                a,
-                b: *b,
-                c: *c,
-                to,
-            },
-            _ => Op::Next { a, b, to },
+            _ if ranged && unit => Op::Count(a, b, to),
+            _ if ranged => Op::Turn(a, b, to),
+            [b, c] => Op::NextPair(a, *b, *c, to),
+            _ => Op::Next(a, b, to),
         };
         self.emit(look, price);
         self.here(end);
@@ -885,21 +623,21 @@ impl<'a> Writer<'a> {
     fn has(&mut self, a: u8) {
         if let Some(false) = self.sure.get(usize::from(a)) {
             let name = self.text(self.names[usize::from(a)]);
-            self.emit(Op::Has { a, name }, 0);
+            self.emit(Op::Has(a, name), 0);
             self.sure[usize::from(a)] = true;
         }
     }
 
     fn number(&mut self, a: u8, number: i64) {
         match i32::try_from(number) {
-            Ok(n) => self.emit(Op::Number { a, n }, 0),
+            Ok(n) => self.emit(Op::Number(a, n), 0),
             Err(_) => {
                 let known = self.code.large.iter().position(|large| *large == number);
                 let at = known.unwrap_or(self.code.large.len());
                 if known.is_none() {
                     self.code.large.push(number);
                 }
-                self.emit(Op::Large { a, at: at as u32 }, 0);
+                self.emit(Op::Large(a, at as u32), 0);
             }
         }
     }
@@ -971,31 +709,31 @@ impl<'a> Writer<'a> {
                 let b = self.name(name);
                 self.has(b);
                 if a != b {
-                    self.emit(Op::Copy { a, b }, 0);
+                    self.emit(Op::Copy(a, b), 0);
                 }
             }
             Expr::List(items) => {
                 let list = self.free()?;
-                self.emit(Op::New { a: list }, price::LIST);
+                self.emit(Op::New(list), price::LIST);
                 for item in items {
                     self.top = top + 1;
                     let b = self.held(item)?;
-                    self.emit(Op::Push { a: list, b }, OPERATION);
+                    self.emit(Op::Push(list, b), OPERATION);
                 }
                 self.move_to(a, list);
             }
             Expr::Opposite(inner) => {
                 let b = self.held(inner)?;
-                self.emit(Op::Opposite { a, b }, OPERATION);
+                self.emit(Op::Opposite(a, b), OPERATION);
             }
             Expr::Flip(inner) => {
                 let b = self.held(inner)?;
-                self.emit(Op::Flip { a, b }, OPERATION);
+                self.emit(Op::Flip(a, b), OPERATION);
             }
             Expr::Not(inner) => {
                 self.due += OPERATION;
                 let b = self.held(inner)?;
-                self.emit(Op::Not { a, b }, 0);
+                self.emit(Op::Not(a, b), 0);
             }
             Expr::Math(math, x, y) => {
                 let (x, y) = (self.arg(x)?, self.arg(y)?);
@@ -1008,8 +746,8 @@ impl<'a> Writer<'a> {
                 let to = end.0 as u32;
                 self.emit(
                     match tree {
-                        Expr::And(..) => Op::Unless { a: held, to },
-                        _ => Op::If { a: held, to },
+                        Expr::And(..) => Op::Unless(held, to),
+                        _ => Op::If(held, to),
                     },
                     0,
                 );
@@ -1020,7 +758,7 @@ impl<'a> Writer<'a> {
             Expr::Compare(first, steps) => {
                 if let [(by, second)] = &steps[..] {
                     let (b, c) = (self.held(first)?, self.held(second)?);
-                    self.emit(Op::Compare { by: *by, a, b, c }, OPERATION);
+                    self.emit(Op::Compare(*by, a, b, c), OPERATION);
                 } else {
                     let (wrong, end) = (self.label(), self.label());
                     self.branch(tree, false, wrong)?;
@@ -1045,12 +783,12 @@ impl<'a> Writer<'a> {
             Expr::Item(list, index) => {
                 let b = self.held(list)?;
                 match self.arg(index)? {
-                    Arg::Place(c) => self.emit(Op::Get { a, b, c }, OPERATION),
+                    Arg::Place(c) => self.emit(Op::Get(a, b, c), OPERATION),
                     Arg::Number(number) => match i32::try_from(number) {
-                        Ok(n) => self.emit(Op::GetN { a, b, n }, OPERATION),
+                        Ok(n) => self.emit(Op::GetN(a, b, n), OPERATION),
                         Err(_) => {
                             let c = self.put_down(Arg::Number(number))?;
-                            self.emit(Op::Get { a, b, c }, OPERATION);
+                            self.emit(Op::Get(a, b, c), OPERATION);
                         }
                     },
                 }
@@ -1064,20 +802,20 @@ impl<'a> Writer<'a> {
                         Some(part) => self.into(part, self.top)?,
                         None => {
                             let a = self.free()?;
-                            self.emit(Op::Empty { a }, 0);
+                            self.emit(Op::Empty(a), 0);
                         }
                     }
                 }
-                self.emit(Op::Slice { a, b }, price::LIST);
+                self.emit(Op::Slice(a, b), price::LIST);
             }
             Expr::Call(name, args) => self.call(name, args, a)?,
             Expr::Each(item, loops) => {
                 let list = self.free()?;
-                self.emit(Op::New { a: list }, price::LIST);
+                self.emit(Op::New(list), price::LIST);
                 self.top += 1;
                 self.each(loops, None, &mut |writer, _| {
                     let b = writer.held(item)?;
-                    writer.emit(Op::Push { a: list, b }, OPERATION);
+                    writer.emit(Op::Push(list, b), OPERATION);
                     Ok(())
                 })?;
                 self.move_to(a, list);
@@ -1089,7 +827,7 @@ impl<'a> Writer<'a> {
 
     fn move_to(&mut self, a: u8, b: u8) {
         if a != b {
-            self.emit(Op::Copy { a, b }, 0);
+            self.emit(Op::Copy(a, b), 0);
         }
     }
 
@@ -1114,13 +852,13 @@ impl<'a> Writer<'a> {
         };
         if let (Arg::Place(b), Some(n)) = (x, small(y)) {
             let op = match by {
-                Math::Add => Some(Op::AddN { a, b, n }),
-                Math::Sub => Some(Op::SubN { a, b, n }),
-                Math::Mul => Some(Op::MulN { a, b, n }),
-                Math::Div => Some(Op::DivN { a, b, n }),
-                Math::Mod => Some(Op::ModN { a, b, n }),
-                Math::And => Some(Op::AndN { a, b, n }),
-                Math::Shr => Some(Op::ShrN { a, b, n }),
+                Math::Add => Some(Op::AddN(a, b, n)),
+                Math::Sub => Some(Op::SubN(a, b, n)),
+                Math::Mul => Some(Op::MulN(a, b, n)),
+                Math::Div => Some(Op::DivN(a, b, n)),
+                Math::Mod => Some(Op::ModN(a, b, n)),
+                Math::And => Some(Op::AndN(a, b, n)),
+                Math::Shr => Some(Op::ShrN(a, b, n)),
                 _ => None,
             };
             if let Some(op) = op {
@@ -1130,17 +868,17 @@ impl<'a> Writer<'a> {
         }
         let (b, c) = (self.put_down(x)?, self.put_down(y)?);
         let op = match by {
-            Math::Add => Op::Add { a, b, c },
-            Math::Sub => Op::Sub { a, b, c },
-            Math::Mul => Op::Mul { a, b, c },
-            Math::Div => Op::Div { a, b, c },
-            Math::Mod => Op::Mod { a, b, c },
-            Math::And => Op::And { a, b, c },
-            Math::Or => Op::Or { a, b, c },
-            Math::Xor => Op::Xor { a, b, c },
-            Math::Shl => Op::Shl { a, b, c },
-            Math::Shr => Op::Shr { a, b, c },
-            Math::Pow => Op::Pow { a, b, c },
+            Math::Add => Op::Add(a, b, c),
+            Math::Sub => Op::Sub(a, b, c),
+            Math::Mul => Op::Mul(a, b, c),
+            Math::Div => Op::Div(a, b, c),
+            Math::Mod => Op::Mod(a, b, c),
+            Math::And => Op::And(a, b, c),
+            Math::Or => Op::Or(a, b, c),
+            Math::Xor => Op::Xor(a, b, c),
+            Math::Shl => Op::Shl(a, b, c),
+            Math::Shr => Op::Shr(a, b, c),
+            Math::Pow => Op::Pow(a, b, c),
         };
         self.emit(op, price);
         Ok(())
@@ -1157,17 +895,17 @@ impl<'a> Writer<'a> {
         match (builtin, args) {
             (Some(Builtin::Len), [list]) => {
                 let b = self.held(list)?;
-                self.emit(Op::Len { a, b }, price);
+                self.emit(Op::Len(a, b), price);
                 return Ok(());
             }
             (Some(Builtin::Pop), [list]) => {
                 let b = self.held(list)?;
-                self.emit(Op::Pop { a, b }, price);
+                self.emit(Op::Pop(a, b), price);
                 return Ok(());
             }
             (Some(Builtin::Append), [list, item]) => {
                 let (a, b) = (self.held(list)?, self.held(item)?);
-                self.emit(Op::Push { a, b }, price);
+                self.emit(Op::Push(a, b), price);
                 return Ok(());
             }
             _ => {}
@@ -1179,15 +917,7 @@ impl<'a> Writer<'a> {
         }
         let (at, given) = (self.place(first)?, self.small(args.len())?);
         if let Some(which) = builtin {
-            self.emit(
-                Op::Builtin {
-                    which,
-                    a,
-                    at,
-                    given,
-                },
-                price,
-            );
+            self.emit(Op::Builtin(which, a, at, given), price);
             return Ok(());
         }
         let function = self
@@ -1195,14 +925,7 @@ impl<'a> Writer<'a> {
             .iter()
             .position(|function| function.name == name);
         let function = function.expect("a checked call has a function");
-        self.emit(
-            Op::Call {
-                a,
-                at,
-                function: function as u32,
-            },
-            self.prices[function],
-        );
+        self.emit(Op::Call(a, at, function as u32), self.prices[function]);
         Ok(())
     }
 
@@ -1217,25 +940,18 @@ impl<'a> Writer<'a> {
                 self.number(held, 0);
                 self.each(loops, None, &mut |writer, _| {
                     let c = writer.held(item)?;
-                    writer.emit(
-                        Op::Add {
-                            a: held,
-                            b: held,
-                            c,
-                        },
-                        OPERATION,
-                    );
+                    writer.emit(Op::Add(held, held, c), OPERATION);
                     Ok(())
                 })?;
             }
             Builtin::Min | Builtin::Max => {
-                self.emit(Op::Empty { a: held }, 0);
+                self.emit(Op::Empty(held), 0);
                 self.each(loops, None, &mut |writer, _| {
                     let b = writer.held(item)?;
-                    writer.emit(Op::Best { least, a: held, b }, OPERATION);
+                    writer.emit(Op::Best(least, held, b), OPERATION);
                     Ok(())
                 })?;
-                self.emit(Op::Some { a: held, least }, 0);
+                self.emit(Op::Some(held, least), 0);
             }
             _ => {
                 let all = which == Builtin::All;
@@ -1353,9 +1069,9 @@ impl<'a> Writer<'a> {
                 let a = self.held(tree)?;
                 self.emit(
                     if want {
-                        Op::If { a, to }
+                        Op::If(a, to)
                     } else {
-                        Op::Unless { a, to }
+                        Op::Unless(a, to)
                     },
                     0,
                 );
@@ -1373,12 +1089,12 @@ impl<'a> Writer<'a> {
         if matches!(by, Order::In | Order::NotIn) {
             let (b, c) = (self.put_down(x)?, self.put_down(y)?);
             let a = self.free()?;
-            self.emit(Op::Compare { by, a, b, c }, OPERATION);
+            self.emit(Op::Compare(by, a, b, c), OPERATION);
             self.emit(
                 if want {
-                    Op::If { a, to }
+                    Op::If(a, to)
                 } else {
-                    Op::Unless { a, to }
+                    Op::Unless(a, to)
                 },
                 0,
             );
@@ -1393,12 +1109,12 @@ impl<'a> Writer<'a> {
         if let (Arg::Place(a), Arg::Number(number)) = (x, y) {
             if let Ok(n) = i16::try_from(number) {
                 let op = match by {
-                    Order::Eq => Op::IfEqN { a, n, to },
-                    Order::Ne => Op::IfNeN { a, n, to },
-                    Order::Lt => Op::IfLtN { a, n, to },
-                    Order::Le => Op::IfLeN { a, n, to },
-                    Order::Gt => Op::IfGtN { a, n, to },
-                    _ => Op::IfGeN { a, n, to },
+                    Order::Eq => Op::IfEqN(a, n, to),
+                    Order::Ne => Op::IfNeN(a, n, to),
+                    Order::Lt => Op::IfLtN(a, n, to),
+                    Order::Le => Op::IfLeN(a, n, to),
+                    Order::Gt => Op::IfGtN(a, n, to),
+                    _ => Op::IfGeN(a, n, to),
                 };
                 self.emit(op, OPERATION);
                 return Ok(());
@@ -1406,12 +1122,12 @@ impl<'a> Writer<'a> {
         }
         let (a, b) = (self.put_down(x)?, self.put_down(y)?);
         let op = match by {
-            Order::Eq => Op::IfEq { a, b, to },
-            Order::Ne => Op::IfNe { a, b, to },
-            Order::Lt => Op::IfLt { a, b, to },
-            Order::Le => Op::IfLe { a, b, to },
-            Order::Gt => Op::IfLt { a: b, b: a, to },
-            _ => Op::IfLe { a: b, b: a, to },
+            Order::Eq => Op::IfEq(a, b, to),
+            Order::Ne => Op::IfNe(a, b, to),
+            Order::Lt => Op::IfLt(a, b, to),
+            Order::Le => Op::IfLe(a, b, to),
+            Order::Gt => Op::IfLt(b, a, to),
+            _ => Op::IfLe(b, a, to),
         };
         self.emit(op, OPERATION);
         self.top = top;

@@ -40,9 +40,9 @@ theorem quorums_meet {a b : Finset W} (ha : most (Fintype.card W) ≤ a.card) (h
 theorem quorum_meets_few {a b : Finset W} (ha : most (Fintype.card W) ≤ a.card) (hb : few (Fintype.card W) ≤ b.card) :
     (a ∩ b).Nonempty := by
   refine meet ?_
-  unfold most few at *; omega
+  unfold few most at *; omega
 
-theorem always_an_honest_one (honest : Finset W) (k : ℕ) (fits : k ≤ Fintype.card W) :
+theorem always_an_honest_one (honest : Finset W) (k : ℕ) :
     (∀ a : Finset W, k ≤ a.card → ∃ w ∈ a, w ∈ honest) ↔ honestᶜ.card < k := by
   constructor
   · intro all
@@ -58,14 +58,14 @@ theorem always_an_honest_one (honest : Finset W) (k : ℕ) (fits : k ≤ Fintype
 /-- Every `few` witnesses include an honest one exactly when the honest ones are a quorum. -/
 theorem few_include_an_honest_one (some : 0 < Fintype.card W) (honest : Finset W) :
     (∀ a : Finset W, few (Fintype.card W) ≤ a.card → ∃ w ∈ a, w ∈ honest) ↔ most (Fintype.card W) ≤ honest.card := by
-  rw [always_an_honest_one honest _ (by unfold few most; omega), card_compl]
+  rw [always_an_honest_one honest _, card_compl]
   have := card_le_univ honest
   unfold few most at *; omega
 
 /-- Every quorum includes an honest witness exactly when there are at least `few` honest ones. -/
 theorem quorums_include_an_honest_one (some : 0 < Fintype.card W) (honest : Finset W) :
     (∀ a : Finset W, most (Fintype.card W) ≤ a.card → ∃ w ∈ a, w ∈ honest) ↔ few (Fintype.card W) ≤ honest.card := by
-  rw [always_an_honest_one honest _ (by unfold most; omega), card_compl]
+  rw [always_an_honest_one honest _, card_compl]
   have := card_le_univ honest
   unfold few most at *; omega
 
@@ -149,6 +149,9 @@ since, that could be `few`. An honest host does not publish without such a line.
 def MayBeWanted (feeds : W → Feed L) (x : L) (before : ℕ) : Prop :=
   (stampers feeds x before).Nonempty ∧ few (Fintype.card W) ≤ (stampers feeds x before ∪ (heard feeds before)ᶜ).card
 
+instance (feeds : W → Feed L) (moment : ℕ) : Decidable (Quorum feeds moment) := inferInstanceAs (Decidable (_ ≤ _))
+instance (feeds : W → Feed L) (x : L) (before : ℕ) : Decidable (MayBeWanted feeds x before) := inferInstanceAs (Decidable (_ ∧ _))
+
 /-- **What all honest witnesses had in time is under every page.** Whichever feeds a host quotes, and up
 to whichever line: if the page rests on a quorum past the moment, it rests on an honest stamp for `x`.
 For this, half of the witnesses are enough. The feeds of the others can be anything. -/
@@ -198,6 +201,7 @@ theorem never_blamed_later (some : 0 < Fintype.card W) (now later : W → Feed L
   · rw [not_nonempty_iff_eq_empty.mp one, empty_union, card_compl]
     unfold Quorum at quorum
     have := few_and_most some
+    have := card_le_univ (heard now before)
     omega
 
 /-- Waiting for the count is needed. Two of three witnesses are heard from and one of them has stamped `x`.
@@ -205,8 +209,7 @@ A host that goes on without `x` can be shown a second stamp later, with an old d
 theorem impatience_can_be_blamed :
     let now : Fin 3 → Feed Unit := ![[⟨1, {()}⟩, ⟨10, ∅⟩], [⟨10, ∅⟩], []]
     let later : Fin 3 → Feed Unit := ![[⟨1, {()}⟩, ⟨10, ∅⟩], [⟨10, ∅⟩], [⟨1, {()}⟩]]
-    Quorum now 5 ∧ MayBeWanted now () 5 ∧ few 3 ≤ (stampers later () 5).card := by
-  refine ⟨?_, ⟨?_, ?_⟩, ?_⟩ <;> decide
+    Quorum now 5 ∧ MayBeWanted now () 5 ∧ few 3 ≤ (stampers later () 5).card := by decide
 
 /-- With two of four honest, the two others can prove something against a host that no honest witness saw.
 `never_blamed_later` still protects a host that waits, but an honest witness cannot vouch for the proof. -/
@@ -217,7 +220,7 @@ theorem half_can_make_up_a_stamp :
 /-- With two of four honest, the two others can keep every page from resting on a quorum by saying nothing. -/
 theorem half_can_hold_up_a_round :
     let feeds : Fin 4 → Feed Unit := ![[⟨10, ∅⟩], [⟨10, ∅⟩], [], []]
-    ¬ Quorum feeds 5 := by unfold Quorum; decide
+    ¬ Quorum feeds 5 := by decide
 
 /-! ## Was the lock seen in time -/
 

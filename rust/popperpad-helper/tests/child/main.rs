@@ -245,7 +245,10 @@ impl Search for Wrong {
                 Progress::default()
             }
             "test-late-ready" => {
-                shout(&frame(b"{\"guards\":[],\"kind\":\"ready\"}\n"));
+                if self.calls == 1 {
+                    shout(&frame(b"{\"guards\":[],\"kind\":\"ready\"}\n"));
+                }
+                spin(work);
                 Progress::default()
             }
             "test-flood" => loop {

@@ -1,8 +1,9 @@
 //! Posting a problem of one's own.
 
 use super::games::with_cause;
-use super::{number_of, text_of, Answer, LocalDesk, Refuse};
+use super::{field, number_of, own, text_of, Answer, LocalDesk, Refuse};
 use popperpad_commons::name::Key;
+use popperpad_commons::rounds::window;
 use popperpad_commons::terms::Play;
 use popperpad_commons::{object, Json};
 use popperpad_kernels::Use;
@@ -21,7 +22,10 @@ const LOBBY: u64 = 4;
 pub fn families() -> Json {
     let rows: Vec<Json> = popperpad_kernels::all()
         .iter()
-        .map(|family| {
+        .flat_map(|family| {
+            if family.name() == own::NAME {
+                return own::forms(*family);
+            }
             let plays: Vec<&str> = family
                 .uses()
                 .iter()
@@ -30,28 +34,34 @@ pub fn families() -> Json {
                     Use::Order => "order",
                 })
                 .collect();
-            object! {
+            vec![object! {
                 "name" => family.name(), "title" => family.title(), "about" => family.about(), "plays" => plays,
                 "example" => family.example(), "fields" => family.fields(), "piece" => family.piece(),
                 "cause" => family.cause(), "measure" => family.measure(),
                 "cut" => family.cut(&family.example()).ok().map(|cut| object! {"size" => cut.size, "count" => cut.count}),
-            }
+            }]
         })
         .collect();
     object! {"families" => rows}
 }
 
 impl LocalDesk {
-    pub(super) fn post_problem(&self, draft: &Json) -> Answer {
+    /// Posts what the form says. With `look`, only tells what it would come to, and nothing is signed.
+    pub(super) fn post_problem(&self, body: &Json) -> Answer {
+        let draft = field(body, "draft")?;
+        let look = body.get("look").and_then(Json::as_bool) == Some(true);
         let play = draft.get("play").and_then(Json::as_str).and_then(Play::of);
         let play = play.ok_or_else(|| Refuse::new("play", "Choose how people should work on it."))?;
         let family = text_of(draft, "family")?;
         let kernel = popperpad_kernels::get(&family)
             .filter(|kernel| kernel.uses().contains(&Use::Game(play)))
             .ok_or_else(|| Refuse::new("family", "This kind of problem can't be played this way."))?;
-        let params = super::field(draft, "params")?;
-        kernel.admit(params)?;
-        let (title, about) = (text_of(draft, "title")?, text_of(draft, "about")?);
+        let params = own::settings(&family, field(draft, "params")?)?;
+        kernel.admit(&params)?;
+        let (mut title, about) = (text_of(draft, "title")?, text_of(draft, "about")?);
+        if look && title.is_empty() {
+            title = "A problem".into();
+        }
         let cause = draft.get("cause").and_then(Json::as_str).unwrap_or_default().trim();
         let (work, rounds) = (number_of(draft, "work")?, number_of(draft, "rounds")?);
         let pause = work.min(LONGEST_PAUSE);
@@ -67,7 +77,7 @@ impl LocalDesk {
                 "unit" => unit, "rate" => number_of(draft, "rate")?, "budget" => number_of(draft, "budget")?,
             };
             // How a problem is cut follows from its settings, so the form only asks how many pieces to offer.
-            let cut = kernel.cut(params)?;
+            let cut = kernel.cut(&params)?;
             (cut.size, number_of(draft, "count")?.min(cut.count), reward)
         } else {
             let reward = object! {
@@ -91,7 +101,16 @@ impl LocalDesk {
             },
         };
         // The same reading that every other computer will do, before anything is signed.
-        popperpad_kernels::admit(&self.engine.rehearse(&body)?)?;
+        let terms = self.engine.rehearse(&body)?;
+        popperpad_kernels::admit(&terms)?;
+        if look {
+            let most = u64::try_from(terms.most_paid()).unwrap_or(popperpad_commons::value::MAX_INT);
+            return Ok(object! {
+                "most" => most, "size" => terms.size, "count" => terms.count, "opens" => terms.clock.opens,
+                "ends" => window(&terms, terms.clock.rounds - 1).due,
+                "witnesses" => terms.witnesses.iter().map(|key| self.person(key)).collect::<Vec<_>>(),
+            });
+        }
         let entry = self.engine.host(body)?;
         Ok(object! {"ref" => entry.id})
     }

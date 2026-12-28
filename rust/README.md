@@ -1,6 +1,6 @@
 # PopperPad in Rust
 
-The Python code in `src/popperpad` is the reference. This workspace implements the same behaviour:
+The Python code in `src/popperpad` is the reference for the pad. These crates implement the same behaviour:
 
 - `popperpad-core`: the functional core. It has no files, clocks, processes, environment or threads, and
   `clippy.toml` refuses the types that would bring them in.
@@ -12,6 +12,16 @@ The Python code in `src/popperpad` is the reference. This workspace implements t
   folder, and an answer has a digest of every file's name, mode and content after each step. Its test
   replays the reference's recorded answers from `vectors/rust`. See `tools/rust_parity` for how they are recorded, and
   for comparing random calls.
+
+The [compute commons](../docs/commons/README.md) has no Python counterpart. Rust is its only implementation:
+
+- `popperpad-commons`: the rules of games, swaps and standing as pure functions of signed lines.
+- `popperpad-models`: the same games as small models, and tests that act them out against those rules.
+- `popperpad-net`: keys, the store, the exchange with others, relays, invitations and files to carry.
+- `popperpad-kernels`: the kinds of problems, with their checks and searches, the puzzles and the ready-made games.
+- `popperpad-pocket`: a small language for checks and contest entries that strangers send.
+- `popperpad-helper`: runs one search at a time in a process without files, network or keys, and decides when to rest.
+- `popperpad-play`: the engine that acts for one person, the page in the browser, and the commands `play` and `commons`.
 
 ## How a module is ported
 

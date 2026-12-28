@@ -307,7 +307,7 @@ function effort(it) {
 
 /** The end of the first minute. One status region, so the change from waiting to done is spoken. */
 function firstDone() {
-  if (!app.first || app.first === "consent") return null;
+  if (!app.first || app.first === "consent" || ["paused", "off"].includes(app.home.helper.state)) return null;
   const event = app.home.since?.find((item) => ["checked", "practice"].includes(item.kind)),
     again = app.checked,
     mine = joined()[0];

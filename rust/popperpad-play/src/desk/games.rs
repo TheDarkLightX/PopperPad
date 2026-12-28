@@ -4,10 +4,10 @@ use super::{field, unknown, with, Answer, LocalDesk, Refuse};
 use crate::engine::{best_answer, dealt_to, seal_from, Best, Known, View};
 use crate::events::{broke, grouped};
 use popperpad_commons::name::{Key, Ref};
-use popperpad_commons::pages::{First, Settle};
+use popperpad_commons::pages::{First, Scored, Settle, Void};
 use popperpad_commons::rounds::{round_at, window, Step, World};
 use popperpad_commons::terms::{Play, Reward, Terms};
-use popperpad_commons::{object, Json};
+use popperpad_commons::{object, Error, Json};
 use popperpad_kernels::{read_answer, write_answer, Family};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -24,6 +24,13 @@ const CAUSE: &str = "Good for: ";
 /// The good cause travels as the last line of the description, so that the terms need no field for it.
 fn cause(about: &str) -> Option<&str> {
     about.lines().last().and_then(|line| line.strip_prefix(CAUSE))
+}
+
+/// A host who writes the check says what it is good for, and nobody else can.
+fn good_cause(terms: &Terms) -> Option<&str> {
+    let usual = popperpad_kernels::get(&terms.family).map(Family::cause);
+    let said = cause(&terms.about).or(usual);
+    said.filter(|said| terms.family != "pocket" || Some(*said) != usual)
 }
 
 #[must_use]
@@ -99,7 +106,10 @@ fn standing(known: &Known, now: u64) -> Standing {
     } else {
         "open"
     };
-    let closes_at = if now < terms.clock.opens {
+    let closes_at = if state == "done" || state == "stopped" {
+        let last = view.and_then(|view| view.game.rounds.iter().filter(|round| round.settle.is_some()).map(|round| round.n).max());
+        window(terms, last.unwrap_or(round.unwrap_or(terms.clock.rounds - 1))).due.min(now)
+    } else if now < terms.clock.opens {
         terms.clock.opens
     } else if terms.dealt() {
         span.start + terms.clock.work
@@ -109,7 +119,7 @@ fn standing(known: &Known, now: u64) -> Standing {
     Standing { state, round, closes_at, done, total, pot_left, record }
 }
 
-fn everybody(view: &View) -> BTreeSet<Key> {
+pub(super) fn everybody(view: &View) -> BTreeSet<Key> {
     let facts = &view.facts;
     let asked = facts.asks.values().flat_map(BTreeMap::keys);
     asked.chain(facts.seals.values().flat_map(BTreeMap::keys)).copied().collect()
@@ -141,7 +151,7 @@ impl LocalDesk {
             "pot_left" => stands.pot_left, "progress" => object! {"done" => stands.done, "total" => stands.total},
             "record" => stands.record,
             "target" => match terms.reward { Reward::Sealed(prices) => Some(prices.target), Reward::Dealt { .. } => None },
-            "people" => view.map_or(0, |view| everybody(view).len()), "cause" => cause(&terms.about).or(popperpad_kernels::get(&terms.family).map(Family::cause)),
+            "people" => view.map_or(0, |view| everybody(view).len()), "cause" => good_cause(terms),
             "piece" => popperpad_kernels::get(&terms.family).map(Family::piece),
             "measure" => popperpad_kernels::get(&terms.family).map(Family::measure),
             // When the next patches are handed out.
@@ -225,6 +235,8 @@ impl LocalDesk {
             .map(|round| {
                 let settle = round.settle.as_ref().expect("only settled rounds are listed");
                 let paid: u64 = settle.paid().iter().map(|(_, amount)| amount).sum();
+                // Without a pot nobody is paid, and the best score leads.
+                let leads = |page: &Scored| page.scores.iter().max_by_key(|row| row.2).filter(|_| terms.drawn()).map(|row| row.0);
                 let (by, best, units, note) = match (settle, &round.first) {
                     (Settle::Paid(page), First::Deal(deal)) => {
                         let given: usize = deal.dealt.iter().map(|(_, shards)| shards.len()).sum();
@@ -232,12 +244,20 @@ impl LocalDesk {
                         (None, None, page.results.iter().map(|row| row.3).sum(), Some(note))
                     }
                     (Settle::Scored(page), _) => {
-                        let winner = page.paid.first().map(|(who, _)| self.person(who));
+                        let winner = page.paid.first().map(|(who, _)| *who).or_else(|| leads(page));
+                        let winner = winner.map(|who| self.person(&who));
                         let best = page.scores.iter().map(|row| row.2).max();
                         let note = match page.void {
-                            Some(_) => Some("This round is drawn again".to_owned()),
-                            None if winner.is_none() => Some("Nobody beat the record".to_owned()),
-                            None => None,
+                            Some(Void::Lock) => {
+                                Some("Too few witnesses were heard in time, so this round didn't count".to_owned())
+                            }
+                            Some(Void::Draw) => {
+                                Some("No draw was made, so this round didn't count. Its programs play again".to_owned())
+                            }
+                            None if winner.is_some() => None,
+                            None if page.scores.is_empty() => Some("Nobody sent an answer".to_owned()),
+                            None if terms.play == Play::Duel => Some("Nobody settled it".to_owned()),
+                            None => Some("Nobody beat the record".to_owned()),
                         };
                         (winner, best, 0, note)
                     }
@@ -245,7 +265,7 @@ impl LocalDesk {
                 };
                 object! {
                     "n" => round.n, "state" => "done", "close" => window(terms, round.n).due, "by" => by, "best" => best,
-                    "units" => units, "paid" => paid, "note" => note,
+                    "units" => units, "paid" => paid, "note" => note, "sharing" => settle.paid().len(),
                 }
             })
             .collect()
@@ -307,7 +327,11 @@ impl LocalDesk {
                 "replay" => best_answer(view).map(|(_, _, answer)| self.picture(terms, family, &answer)),
             },
             _ => {
-                let settled = best_answer(view).filter(|(_, score, _)| *score > 0).map(|(who, _, answer)| {
+                let best = best_answer(view).filter(|(_, score, _)| *score > 0);
+                // A proof says so itself. Everything else that settles a claim is a case that breaks it.
+                let read = |name: &Ref| read_answer(&self.engine.blob(name)?).ok();
+                let proved = best.as_ref().is_some_and(|(_, _, name)| read(name).is_some_and(|answer| answer.get("proof").is_some()));
+                let settled = best.map(|(who, _, answer)| {
                     let at = self.climb(view).last().and_then(|point| point.get("at").cloned()).unwrap_or(Json::Null);
                     object! {
                         "by" => self.person(&who), "at" => at, "text" => "Checked on this computer.",
@@ -316,7 +340,7 @@ impl LocalDesk {
                 });
                 object! {
                     "kind" => "sides", "claim" => terms.title.as_str(), "tries" => everybody(view).len(),
-                    "proof" => Json::Null, "counter" => settled,
+                    "proof" => settled.clone().filter(|_| proved), "counter" => settled.filter(|_| !proved),
                 }
             }
         }
@@ -411,19 +435,28 @@ impl LocalDesk {
         let known = self.known(id)?;
         let terms = &known.terms;
         let family = popperpad_kernels::admit(terms)?;
-        let answer = match body.get("source").and_then(Json::as_str) {
-            Some(source) => popperpad_kernels::program(source)?,
-            None => field(body, "answer")?.clone(),
+        // A slip in what somebody typed is an answer like any other, and the page shows it next to the text.
+        let no = |error: Error| {
+            let say = Refuse::from(error).say;
+            Ok(object! {"ok" => false, "score" => Json::Null, "say" => say, "picture" => Json::Null})
         };
-        let raw = write_answer(&answer)?;
+        let read = match body.get("source").and_then(Json::as_str) {
+            Some(source) => popperpad_kernels::program(source),
+            None => Ok(field(body, "answer")?.clone()),
+        };
+        let answer = match read {
+            Ok(answer) => answer,
+            Err(error) => return no(error),
+        };
+        let raw = match write_answer(&answer) {
+            Ok(raw) => raw,
+            Err(error) => return no(error),
+        };
         // A practice draw, different from every draw that counts.
         let draw = terms.drawn().then(|| Ref::of(&raw).0);
         let score = match popperpad_kernels::score(terms, None, &raw, draw.as_ref()) {
             Ok(score) => score,
-            Err(error) => {
-                let say = Refuse::from(error).say;
-                return Ok(object! {"ok" => false, "score" => Json::Null, "say" => say, "picture" => Json::Null});
-            }
+            Err(error) => return no(error),
         };
         let picture = family.picture(&terms.params, None, &answer).unwrap_or(Json::Null);
         let record = known.view.as_deref().map_or(0, |view| self.engine.record(view));
@@ -449,18 +482,19 @@ impl LocalDesk {
             } else {
                 "You already have a better answer waiting."
             };
-            return Ok(object! {"ok" => true, "score" => score, "say" => say, "picture" => picture, "seals_at" => at});
+            return Ok(object! {"ok" => true, "sent" => kept, "score" => score, "say" => say, "picture" => picture, "seals_at" => at});
         }
         Ok(object! {"ok" => good, "score" => score, "say" => say, "picture" => picture})
     }
 }
 
-fn rules(terms: &Terms) -> Vec<&'static str> {
-    match terms.play {
+fn rules(terms: &Terms) -> Vec<String> {
+    let piece = popperpad_kernels::get(&terms.family).map_or("piece", Family::piece);
+    let rules: Vec<&str> = match terms.play {
         Play::Sweep => vec![
             "Ask for as many patches as you like before a round opens.",
             "If too many are asked for, seats share them out evenly, one patch at a time.",
-            "Every checked case pays the same, whoever checks it and however fast.",
+            "Every checked PIECE pays the same, whoever checks it and however fast.",
             "Send a patch late and it goes back to the others. Nothing is taken from you.",
         ],
         Play::Relay => vec![
@@ -480,7 +514,8 @@ fn rules(terms: &Terms) -> Vec<&'static str> {
             "Every program is published after the round, so you can learn from the best one.",
             "We can check the answer. We can't check what help someone had.",
         ],
-    }
+    };
+    rules.into_iter().map(|rule| rule.replace("PIECE", piece)).collect()
 }
 
 fn steps(terms: &Terms, now: u64) -> Vec<Json> {

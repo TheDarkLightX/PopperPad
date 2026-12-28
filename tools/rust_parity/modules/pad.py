@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import random
 import shutil
 import sys
@@ -42,6 +43,7 @@ class Session:
         self.ticks = 0
         self.visit = b""
         self.files = ""
+        self.variables = {"COLUMNS": "80"}
         self.open()
 
     def now(self) -> str:
@@ -198,6 +200,10 @@ class Session:
         (self.root / name).parent.mkdir(parents=True, exist_ok=True)
         (self.root / name).symlink_to(self.root / target)
 
+    def screen(self, variables: dict[str, str]) -> None:
+        """Take these for what the environment says about the screen."""
+        self.variables = {"COLUMNS": "80", **variables}
+
     def importer(self, arguments: list[str]) -> Any:
         return self.command(arguments, "", literature_importer.run)
 
@@ -205,6 +211,10 @@ class Session:
         """What a program does with these arguments and this input. Every command starts at a new minute."""
         self.ticks = (self.ticks // 60 + 1) * 60
         output, errors = (io.TextIOWrapper(io.BytesIO(), encoding="utf-8") for _ in range(2))
+        environment = dict(os.environ)
+        for name in SCREEN:
+            os.environ.pop(name, None)
+        os.environ.update(self.variables)
         usual, sys.stdin = sys.stdin, io.TextIOWrapper(io.BytesIO(bytes.fromhex(given)), encoding="utf-8")
         try:
             with redirect_stdout(output), redirect_stderr(errors):
@@ -216,6 +226,8 @@ class Session:
             errors.write(f"{end.code}\n")
         finally:
             sys.stdin = usual
+            os.environ.clear()
+            os.environ.update(environment)
         return [code, *map(_written, (output, errors))]
 
     def append(self, record: dict[str, Any]) -> str:
@@ -225,6 +237,8 @@ class Session:
         return self.pad.put_blob(b"[" * levels + b"]" * levels).obj_ref
 
 
+# What the environment can say about a screen.
+SCREEN = ("COLUMNS", "LINES", "TERM", "COLORTERM", "FORCE_COLOR", "NO_COLOR", "TTY_COMPATIBLE", "TTY_INTERACTIVE")
 # The modules that ask for the time, apart from the one that only says when it has checked a bundle.
 CLOCKS: tuple[Any, ...] = (popperpad.pad, popperpad.engine, popperpad.cli_bundle, popperpad.adapters.flow, popperpad.adapters.ipfs)
 
