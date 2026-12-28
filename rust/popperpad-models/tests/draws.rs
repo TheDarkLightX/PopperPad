@@ -49,7 +49,11 @@ impl Play {
         let before: BTreeSet<Ref> = table.world.lines().map(|line| line.id).collect();
         assert_eq!(table.host(), ["lock 0"]);
         let old = table.heads(&table.good);
-        let seen = table.good.iter().map(|name| (*name, before.clone())).collect();
+        let seen = table
+            .good
+            .iter()
+            .map(|name| (*name, before.clone()))
+            .collect();
         // The bad witnesses have their values ready.
         table.drop(&table.bad.clone());
         Self {
@@ -71,18 +75,27 @@ impl Play {
     fn meet(&mut self) {
         let mut all: BTreeSet<Ref> = self.seen.values().flatten().copied().collect();
         let good = &self.table.good;
-        let own = good.iter().flat_map(|name| &self.table.world.people[*name].feed);
+        let own = good
+            .iter()
+            .flat_map(|name| &self.table.world.people[*name].feed);
         all.extend(own.map(|line| line.id));
         self.seen.values_mut().for_each(|seen| seen.extend(&all));
     }
 
     /// The program of one honest witness runs once.
     fn run(&mut self, who: &'static str, drops: bool) {
-        let (id, secret) = (self.table.world.id(who), self.table.world.person(who).secret);
+        let (id, secret) = (
+            self.table.world.id(who),
+            self.table.world.person(who).secret,
+        );
         loop {
             let (world, seen) = (&self.table.world, &self.seen[who]);
             let known = |line: &&Entry| line.feed == id || seen.contains(&line.id);
-            let facts = gather(self.table.game.clone(), world.lines().filter(known), &world.split);
+            let facts = gather(
+                self.table.game.clone(),
+                world.lines().filter(known),
+                &world.split,
+            );
             let read = replay(&facts, world);
             let mut due = moves::stamps(&facts, &read, id, world.now, world);
             if drops {
@@ -135,7 +148,11 @@ impl Play {
             self.run(good[0], false);
         }
         self.given = give.into();
-        assert_eq!(self.dropped(), usize::from(before.known + before.alone + drop), "{before:?} {step:?}");
+        assert_eq!(
+            self.dropped(),
+            usize::from(before.known + before.alone + drop),
+            "{before:?} {step:?}"
+        );
     }
 
     fn dropped(&self) -> usize {
@@ -251,11 +268,30 @@ fn leaving_out_an_honest_value_is_proven() {
             ..DRAW
         };
         let mut play = Play::new(game);
-        play.act(Move::Pass { stamp: honest, drop: honest, give: 0 }, &game.start());
-        let mut state = State { stamped: honest, known: honest, phase: Phase::Part(1), ..game.start() };
+        play.act(
+            Move::Pass {
+                stamp: honest,
+                drop: honest,
+                give: 0,
+            },
+            &game.start(),
+        );
+        let mut state = State {
+            stamped: honest,
+            known: honest,
+            phase: Phase::Part(1),
+            ..game.start()
+        };
         for part in 1..=game.few() + 1 {
             state.phase = Phase::Part(part);
-            play.act(Move::Pass { stamp: 0, drop: 0, give: 0 }, &state);
+            play.act(
+                Move::Pass {
+                    stamp: 0,
+                    drop: 0,
+                    give: 0,
+                },
+                &state,
+            );
         }
         let terms = play.table.game.clone();
         play.table.world.now = play.table.span().drop;
@@ -266,13 +302,26 @@ fn leaving_out_an_honest_value_is_proven() {
         let hide = play.table.lines(&[play.table.good[0]], "drop");
         for old in [Old::new(), play.old[1..].to_vec()] {
             let facts = play.table.without(&old, &hide);
-            let page = play.table.would(&facts).or_else(|| play.table.would(&play.table.without(&Old::new(), &hide)));
+            let page = play
+                .table
+                .would(&facts)
+                .or_else(|| play.table.would(&play.table.without(&Old::new(), &hide)));
             let page = Settle::read(&Table::page_of(&page.unwrap())).unwrap();
             let mut world = play.table.world.people["host"].feed.len();
-            play.table.publish("settle", &resting_on(page, facts.everything().upto).json());
+            play.table
+                .publish("settle", &resting_on(page, facts.everything().upto).json());
             let faults = play.table.read().faults;
-            assert!(faults.iter().any(|fault| matches!(fault.what, Broke::LeftOut | Broke::TooSoon)), "{faults:?}");
-            play.table.world.person("host").feed.truncate(std::mem::take(&mut world));
+            assert!(
+                faults
+                    .iter()
+                    .any(|fault| matches!(fault.what, Broke::LeftOut | Broke::TooSoon)),
+                "{faults:?}"
+            );
+            play.table
+                .world
+                .person("host")
+                .feed
+                .truncate(std::mem::take(&mut world));
         }
         let _ = Void::Draw;
     }

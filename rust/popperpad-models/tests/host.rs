@@ -74,7 +74,8 @@ impl Scene {
         let body = object! {"game" => self.table.game.id, "seen" => eve};
         let bad = self.table.bad.clone();
         let heard = usize::from(state.bad_with + state.bad_without);
-        let now = std::mem::replace(&mut self.table.world.now, self.table.span().close - 1);
+        let before = self.table.span().close - 1;
+        let now = std::mem::replace(&mut self.table.world.now, before);
         for name in &bad[heard..] {
             self.table.world.say(name, "stamp", body.clone());
         }

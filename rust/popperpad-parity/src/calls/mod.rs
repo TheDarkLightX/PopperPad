@@ -27,6 +27,7 @@ mod runner;
 mod session;
 mod strict_json;
 mod tui;
+mod url;
 mod validate;
 mod verifier;
 
@@ -49,7 +50,7 @@ pub fn run(name: &str, arguments: &[Json]) -> Answer {
         "literature" => literature::run(call, arguments),
         "log" => log::run(call, arguments),
         "market" => market::run(call, arguments),
-        "bundle" | "cli" | "dashboard" | "doctor" | "ipfs" | "market_book" => {
+        "bundle" | "cli" | "dashboard" | "doctor" | "internet" | "ipfs" | "market_book" => {
             market_book::run(call, arguments)
         }
         "market_events" => market_events::run(call, arguments),
@@ -63,6 +64,7 @@ pub fn run(name: &str, arguments: &[Json]) -> Answer {
         "runner" => runner::run(call, arguments),
         "strict_json" => strict_json::run(call, arguments),
         "tui" => tui::run(call, arguments),
+        "url" => url::run(call, arguments),
         "validate" => validate::run(call, arguments),
         "verifier" => verifier::run(call, arguments),
         _ => panic!("no such call: {name}"),

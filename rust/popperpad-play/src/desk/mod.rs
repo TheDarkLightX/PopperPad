@@ -105,6 +105,7 @@ impl Desk for LocalDesk {
             ["you"] => self.rename(body),
             ["you", "words"] => self.words(body),
             ["you", "restore"] => self.restore(body),
+            ["you", "sure"] => self.sure(),
             ["people", "invite"] => self.invite(),
             ["people", "accept"] => self.accept(body),
             ["people", "relay"] => self.relay(body),

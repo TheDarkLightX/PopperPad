@@ -319,6 +319,7 @@ fn two_people_meet_from_the_page() {
     }
     let closed = post(&hers, "/api/people/meet", object! {"on" => false}).expect("closed");
     assert_eq!(closed.get("meeting").and_then(|meeting| meeting.get("here")), Some(&Json::Null));
+    post(&hers, "/api/people/invite", Json::Null).expect_err("a link would lead nowhere now");
 }
 
 fn main() {

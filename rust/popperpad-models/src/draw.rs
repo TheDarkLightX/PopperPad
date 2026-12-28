@@ -172,7 +172,8 @@ impl Draw {
                         alone: if last { drop } else { 0 },
                         given: if last { s.given } else { give },
                         slipped: if last { give - s.given } else { 0 },
-                        sure: s.sure || !last && (stamped >= self.most() || shows_proof && drop > 0),
+                        sure: s.sure
+                            || !last && (stamped >= self.most() || shows_proof && drop > 0),
                         out: s.out || !last && stamped > 0,
                     };
                     out.push((Move::Pass { stamp, drop, give }, next));
@@ -325,7 +326,8 @@ pub fn drawn_again(s: &State) -> bool {
 
 const RIGGED: &str = "Can the others never know the tests before the answers are locked in?";
 const SCORED: &str = "Is every answer that was opened by the rules scored?";
-const STRUCK: &str = "Does the value of every honest witness count, so that none is struck for nothing?";
+const STRUCK: &str =
+    "Does the value of every honest witness count, so that none is struck for nothing?";
 const AGAIN: &str = "Once an honest value is out, do the others never get another draw?";
 
 #[must_use]

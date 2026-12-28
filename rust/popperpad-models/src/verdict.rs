@@ -124,16 +124,28 @@ pub fn rules() -> Vec<(Outcome, When)> {
     let ended = || settled() | over();
     vec![
         (Outcome::Waiting, !page() & !closed() & arrived()),
-        (Outcome::Unconfirmed, !page() & !arrived() & (!closed() | named())),
+        (
+            Outcome::Unconfirmed,
+            !page() & !arrived() & (!closed() | named()),
+        ),
         (
             Outcome::NeedsBytes,
             !here() & (page() & !matches() | over() & named() & arrived()),
         ),
-        (Outcome::Owed, over() & named() & arrived() & here() & holds()),
-        (Outcome::Paid, settled() & named() & arrived() & here() & holds()),
+        (
+            Outcome::Owed,
+            over() & named() & arrived() & here() & holds(),
+        ),
+        (
+            Outcome::Paid,
+            settled() & named() & arrived() & here() & holds(),
+        ),
         (Outcome::Unasked, !named() & ended()),
         (Outcome::Late, settled() & named() & !arrived()),
-        (Outcome::Wrong, named() & arrived() & here() & !holds() & ended()),
+        (
+            Outcome::Wrong,
+            named() & arrived() & here() & !holds() & ended(),
+        ),
         (Outcome::Missing, settled() & named() & arrived() & !here()),
         (Outcome::HostAtFault, page() & !matches() & here()),
     ]
@@ -166,10 +178,13 @@ impl Graph {
 
     fn add(&mut self, name: &str, args: &[usize]) -> usize {
         let new = node(name, args);
-        self.0.iter().position(|old| *old == new).unwrap_or_else(|| {
-            self.0.push(new);
-            self.0.len() - 1
-        })
+        self.0
+            .iter()
+            .position(|old| *old == new)
+            .unwrap_or_else(|| {
+                self.0.push(new);
+                self.0.len() - 1
+            })
     }
 
     fn when(&mut self, what: &When) -> usize {

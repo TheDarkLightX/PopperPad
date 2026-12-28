@@ -138,7 +138,11 @@ impl Game for Access {
             Turn::Halted => (Side::Honest, Vec::new()),
             Turn::Ask => (Side::Honest, vec![(Step::Ask, to(Turn::Asked))]),
             Turn::Asked => {
-                let quietly = if self.marks { Turn::Marked } else { Turn::Empty };
+                let quietly = if self.marks {
+                    Turn::Marked
+                } else {
+                    Turn::Empty
+                };
                 let mut moves = vec![
                     (Step::Wait, *state),
                     (Step::LeaveItOutAfterStampingIt, to(Turn::Halted)),
@@ -259,7 +263,11 @@ pub fn cases() -> Vec<Case> {
     let mut out = Vec::new();
     for (name, kind, game) in [
         ("access-longest-wait-first", Rule, ACCESS),
-        ("access-new-seats-first", Defect, ordered(Order::NewSeatsFirst)),
+        (
+            "access-new-seats-first",
+            Defect,
+            ordered(Order::NewSeatsFirst),
+        ),
         ("access-shuffle", Defect, ordered(Order::Shuffle)),
         ("access-first-come", Defect, ordered(Order::FirstCome)),
         (

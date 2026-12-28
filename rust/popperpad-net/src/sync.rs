@@ -269,17 +269,15 @@ fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Tell others that a relay answers at this address. People who know us may try it.
-pub fn announce(store: &Store, address: &Address, now: u64) -> Result<()> {
-    let body = object! {"address" => address.to_string()};
+/// Tell others that a relay answers at this address, or with `None` that it does not any more. People who know us may
+/// try it.
+pub fn announce(store: &Store, address: Option<&Address>, now: u64) -> Result<()> {
+    let body = object! {"address" => address.map(Address::to_string)};
     let me = store.me().id;
-    let last = store.of_kind("peer")?;
-    if last
-        .iter()
-        .find(|line| line.feed == me)
-        .map(|line| &line.body)
-        != Some(&body)
-    {
+    let lines = store.of_kind("peer")?;
+    let said = lines.iter().find(|line| line.feed == me);
+    // Somebody who never had a relay need not say that there is none.
+    if said.map_or(address.is_some(), |line| line.body != body) {
         store.append("peer", body, now, &[], &[])?;
     }
     Ok(())

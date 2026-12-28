@@ -70,7 +70,14 @@ fn an_honest_host_is_never_stopped_if_it_waits_by_count() {
     assert!(total(mostly, Waits::ForSomeTime, false) > 0);
     assert!(total(mostly, Waits::ByCount, true) > 0);
     // Even with half of them honest, but then it may have to wait for ever.
-    assert_eq!(total(|group| 2 * group.honest == group.named, Waits::ByCount, false), 0);
+    assert_eq!(
+        total(
+            |group| 2 * group.honest == group.named,
+            Waits::ByCount,
+            false
+        ),
+        0
+    );
 }
 
 /// The other side of the same number: honest witnesses alone can prove that a line was left out.

@@ -26,7 +26,8 @@ fn stories<G: Game>(game: &G) -> Vec<Vec<(Option<G::Move>, G::State)>> {
         let mut story = vec![(None, game.start())];
         for step in path {
             let (_, moves) = game.moves(&story.last().unwrap().1);
-            let same = |(other, _): &&(G::Move, G::State)| format!("{other:?}") == format!("{step:?}");
+            let same =
+                |(other, _): &&(G::Move, G::State)| format!("{other:?}") == format!("{step:?}");
             let (step, state) = moves.iter().find(same).unwrap().clone();
             story.push((Some(step), state));
         }
@@ -165,7 +166,8 @@ fn the_one_who_asks_pays_for_right_answers_only() {
                 }
                 swap::Answer::NameItWithoutBytes => {
                     let nowhere = Ref::of(b"bytes that nobody ever sees");
-                    let body = object! {"order" => order, "answer" => nowhere, "window" => Json::Null};
+                    let body =
+                        object! {"order" => order, "answer" => nowhere, "window" => Json::Null};
                     world.say("ben", "deliver", body);
                 }
                 swap::Answer::SayNo => {

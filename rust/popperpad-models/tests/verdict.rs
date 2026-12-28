@@ -34,7 +34,9 @@ fn every_word_of_the_rule_matters() {
     let changed = changed();
     assert_eq!(changed.len(), 51);
     for rules in changed {
-        let noticed = (0..128).map(row).any(|row| allowed(&rules, &row) != [decide(&known(row))]);
+        let noticed = (0..128)
+            .map(row)
+            .any(|row| allowed(&rules, &row) != [decide(&known(row))]);
         assert!(noticed);
     }
 }
@@ -49,6 +51,8 @@ fn no_other_order_of_the_questions_is_better() {
     assert_eq!(all[0], [0, 1, 2, 3, 4, 5, 6]);
     assert_eq!(mine, (13, 440));
     // Best in both respects at once, so nothing has to be weighed against anything.
-    assert!(costs.iter().all(|other| mine.0 <= other.0 && mine.1 <= other.1));
+    assert!(costs
+        .iter()
+        .all(|other| mine.0 <= other.0 && mine.1 <= other.1));
     assert_eq!(costs.iter().filter(|other| **other == mine).count(), 2);
 }

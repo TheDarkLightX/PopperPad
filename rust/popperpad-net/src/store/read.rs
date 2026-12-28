@@ -315,7 +315,7 @@ impl Store {
     }
 
     /// The number of the last line that arrived.
-    pub(crate) fn latest(&self) -> Result<i64> {
+    pub fn latest(&self) -> Result<i64> {
         let sql = "SELECT ifnull(max(id), 0) FROM entries";
         self.read(|db| Ok(db.query_row(sql, [], |row| row.get(0))?))
     }

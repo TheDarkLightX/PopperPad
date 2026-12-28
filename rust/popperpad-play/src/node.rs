@@ -19,12 +19,15 @@ use std::time::{Duration, Instant};
 const QUIET: Duration = Duration::from_secs(20);
 /// The longest wait after failures. A computer that was closed for a night is back within this time.
 const LONGEST: Duration = Duration::from_secs(300);
+/// How often to look for lines that guests brought.
+const LOOK: Duration = Duration::from_secs(1);
 /// Own news leaves together with what follows it within this time.
 const GATHER: Duration = Duration::from_millis(300);
 
 pub struct Node {
     pub engine: Arc<Engine>,
     relay: Option<Relay>,
+    sync: Arc<Sync>,
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
 }
@@ -69,9 +72,10 @@ impl Node {
         let mut threads = Vec::new();
         let (theirs, quit, turn) = (engine.clone(), stop.clone(), pace.turn);
         threads.push(std::thread::spawn(move || work(&theirs, &quit, turn)));
-        let (theirs, quit, quiet) = (engine.clone(), stop.clone(), pace.quiet);
-        threads.push(std::thread::spawn(move || exchange(&theirs, &store, &quit, quiet)));
-        Ok(Self { engine, relay, stop, threads })
+        let sync = Arc::new(Sync::new(store.clone()));
+        let (theirs, line, quit, quiet) = (engine.clone(), sync.clone(), stop.clone(), pace.quiet);
+        threads.push(std::thread::spawn(move || exchange(&theirs, &store, &line, &quit, quiet)));
+        Ok(Self { engine, relay, sync, stop, threads })
     }
 
     /// Where others reach this relay, if it is one.
@@ -86,6 +90,7 @@ impl Node {
 
     fn halt(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        self.sync.stop();                     // or a silent relay could hold up the end
         self.engine.ring();
         for thread in self.threads.drain(..) {
             let _ = thread.join();
@@ -113,24 +118,34 @@ fn work(engine: &Engine, stop: &AtomicBool, turn: Duration) {
     }
 }
 
-fn exchange(engine: &Engine, store: &Arc<Store>, stop: &AtomicBool, quiet: Duration) {
-    let sync = Sync::new(store.clone());
+fn exchange(engine: &Engine, store: &Store, sync: &Sync, stop: &AtomicBool, quiet: Duration) {
     let (mut pause, mut seen) = (quiet, 0);
     while !stop.load(Ordering::SeqCst) {
+        let row = store.latest().unwrap_or(0);
         let report = sync.once(engine.now());
         let met = report.as_ref().is_ok_and(|report| report.answered > 0);
         if report.is_ok_and(|report| report.added > 0 || report.blobs > 0) {
             engine.ring();
         }
         pause = if met { quiet } else { (pause * 2).min(LONGEST.max(quiet)) };
-        if met {
+        let reached = || {
             let _ = store.set_setting("last-sync", Some(&engine.now().to_string()));
+        };
+        if met {
+            reached();
         }
-        // Sleep until something is said here or the pause is over.
+        // Sleep until something is said here, a guest of our own meeting place brought something, or the pause is over.
         let own = engine.said();
         let until = Instant::now() + pause;
+        let brought = || store.latest().is_ok_and(|now| now != row);
         while !stop.load(Ordering::SeqCst) && Instant::now() < until && engine.said() == own {
-            seen = engine.wait(seen, until.saturating_duration_since(Instant::now()).min(Duration::from_secs(1)));
+            seen = engine.wait(seen, until.saturating_duration_since(Instant::now()).min(LOOK.min(quiet)));
+            if engine.said() == own && brought() {
+                reached();
+                engine.ring();
+                pause = quiet;
+                break;
+            }
         }
         if engine.said() != own {
             std::thread::sleep(GATHER.min(quiet));

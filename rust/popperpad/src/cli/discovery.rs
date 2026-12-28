@@ -9,7 +9,7 @@ use num_bigint::BigInt;
 use popperpad_core::canonical::canonical_json_bytes;
 use popperpad_core::codec::sha256_bytes;
 use popperpad_core::discovery::kurate::{
-    self, KurateBatch, KurateRequest, KURATE_BASE_URL, KURATE_MAX_RESPONSE_BYTES,
+    self, KurateBatch, KurateRequest, KURATE_BASE_URL, KURATE_MAX_RESPONSE_BYTES, KURATE_PROVIDER,
 };
 use popperpad_core::discovery::literature::{
     build_batch_object, build_failure_object, normalize_literature_export, LiteratureBatch,
@@ -93,7 +93,7 @@ fn discover(search: &Search, pad: &mut Pad, shell: &mut Shell) -> Result<u8> {
             let committed = commit_found(vec![failure], Vec::new(), pad)?;
             let shown = object! {
                 "ok" => false,
-                "provider" => "kurate",
+                "provider" => KURATE_PROVIDER,
                 "authority" => "triage_only",
                 "status" => "UNKNOWN",
                 "failure_ref" => &committed.object_refs[0],
@@ -132,7 +132,7 @@ fn store_search(batch: &KurateBatch, pad: &mut Pad) -> Result<Json> {
     let committed = commit_found(objects, blobs, pad)?;
     Ok(object! {
         "ok" => true,
-        "provider" => "kurate",
+        "provider" => KURATE_PROVIDER,
         "authority" => "triage_only",
         "candidate_refs" => candidate_refs,
         "batch_ref" => committed.object_refs.last().expect("the summary at least"),

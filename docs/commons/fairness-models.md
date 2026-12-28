@@ -27,7 +27,8 @@ line after every deadline.
 | Whoever has a seat and keeps asking gets work, or a visible mark on the host, again and again. | the host keeps dealing |
 | A host that follows the rules is never stopped, whatever others stamp, hold back or date back. | at least half are honest |
 | That host can always go on. | most are honest |
-| Nobody knows the tests of a Level Field before the programs are locked in. | most are honest |
+| Nobody knows the tests of a Level Field before the programs are locked in. | at least half are honest |
+| An honest witness is never put out of the draw for nothing. | most are honest |
 | A program that was opened by the rules is scored, even if the host would rather not. So a Level Field can carry a pot. | most are honest |
 | Whoever helps on an order is entitled to its price, or there is proof. Whoever asks never pays without a right answer. | always |
 | Nobody in a circle is told one ending while the record shows another, without proof against the closer. | always |
@@ -46,6 +47,9 @@ it is ever paid is another matter: no rule here can make somebody pay.
 - **Games without witnesses** rest on the host's word that a result never came. Use them only among friends.
 - **The tests of a Level Field can be nudged.** A bad witness decides whether its own value counts, after it has seen
   the others. See the next section.
+- **A tie can be tilted.** Two people with the same best answer share, and the parts go by seat. The lobby counts as one
+  seat. So somebody with a seat and a free key can hand in the same answer twice and take two parts of three, not one of
+  two.
 - **Newcomers without a seat** share the lobby with any number of new keys, so they can be out of luck for long. One
   invitation or two checked patches end that.
 - **A host can stop** dealing whenever it likes.
@@ -59,30 +63,32 @@ it is ever paid is another matter: no rule here can make somebody pay.
 
 ## The draw of a Level Field
 
-Every named witness promises a chain of secret values before the game. Once most witnesses have stamped the locked
-list of programs, each shows its value for the round. All values that count are mixed with the list, and the result
-picks the tests. A round needs enough values that one of them must come from an honest witness.
+Every named witness promises a chain of secret values before the game. The host publishes the locked list of programs,
+and most witnesses have to stamp it in the first half of the window. Each witness who sees the list shows its value for
+the round. All values that count are mixed with the list, and the result picks the tests. A value counts when another
+witness confirmed it in time.
 
-A witness who works against the others can still hold its value back, or show it so late that it is unclear whether it
-counts. This is how many outcomes such a group can choose from in one round, putting the round off included. The last
-column is for a whole game:
+So nobody knows the tests before the list is out, and a value that an honest witness has shown cannot be left out. A
+witness who works against the others can still decide, after it has seen the honest values, whether to show its own. The
+host can also have a round put off, if it showed the list to too few honest witnesses and its own friends say they
+missed it. This is how many outcomes such a group can choose from in one round. The last column is for a whole game:
 
-| Witnesses | Bad ones | Today | If honest witnesses went step by step | If a missing value stopped the round |
+| Witnesses | Bad ones | Today | If honest witnesses waited for each other | If a missing value stopped the round |
 | ---: | ---: | ---: | ---: | ---: |
-| 3 | 1 | 5 | 2 | 3 |
-| 5 | 1 | 17 | 2 | 3 |
-| 5 | 2 | 17 | 4 | 4 |
-| 7 | 3 | 65 | 8 | 5 |
-| 8 | 3 | 164 | 8 | 5 |
+| 3 | 1 | 3 | 2 | 3 |
+| 5 | 1 | 3 | 2 | 3 |
+| 5 | 2 | 5 | 4 | 4 |
+| 7 | 3 | 9 | 8 | 5 |
+| 8 | 3 | 9 | 8 | 5 |
 
-The high numbers in the third column need precise timing: the group shows the proof that the list is in time to each
-honest witness alone in the last moment, so that no other honest witness can confirm the value. An honest witness that
-waits to see one other value in the first part of the window, two in the second and so on would close this. The model
-shows it, and the program does not do it yet.
+"Waiting for each other" means: an honest witness first wants proof that the list was in time, then one other value in
+the first part of the window, two in the second and so on. The model shows that this closes the way to put a round off
+after seeing a value. The program does not do it. Waiting for the proof alone would be worse: it can be shown to one
+witness at a time in the last second, which leaves 5 outcomes with three witnesses and 17 with five.
 
 The last column is an older rule. It leaves less choice in large groups, but it let a host read the answers and then
 stop the round by keeping a value back. Under the rule in use, an opened program is always scored. A witness whose value
-did not count is out of later draws.
+did not count is out of later draws. With three or five witnesses the difference is small.
 
 ## Rules that looked good and lose
 
@@ -95,7 +101,7 @@ did not count is out of later draws.
 | An honest host counts witnesses before it publishes without a line | Waiting for some time instead lets one bad witness make it look guilty later, with an old date. |
 | A stamp means "I have the line and its bytes" | Everybody waits for a line that nobody has. |
 | A missing value does not stop a draw | The host reads the answers, then keeps its value back. |
-| A round needs enough values | The host knows the tests before it locks the list. |
+| The list has to be out by the middle, and a round needs enough values | The host shows the list to one witness in the last second. Then only its own values count, so it knew the tests all along. |
 | Promises in an open order are set aside | They are spent again while the helper works. |
 | Nobody has to approve an answer | The other side reads it and says nothing. |
 | One named person closes a circle | Members who go by their own clock end up with two different endings. |
@@ -125,8 +131,6 @@ its margin over the next one:
 | --- | ---: | ---: | ---: | --- |
 | **the best answer takes the whole rise** | 9 | 0 | 0 | **nothing** |
 | every answer is paid its margin | 2 | 3 | 4 | 3 more, by also handing in a 3 |
-
-One case is left: two people with the same best score share, and somebody with two seats counts twice in such a tie.
 
 ## Do it yourself
 

@@ -1,6 +1,6 @@
 // Home: one sentence, one switch, one next thing.
 import { h, store } from "./dom.js";
-import { app, get, go, helper, repaint, seen } from "./app.js";
+import { act, app, get, go, helper, loadHome, post, repaint, seen, toast } from "./app.js";
 import { icon, swan, who } from "./art.js";
 import { bar, button, fold, link, section, view, wave } from "./ui.js";
 import { gentle, limitsForm } from "./limits.js";
@@ -370,6 +370,29 @@ function idling(it) {
   return "Your computer takes jobs from the problems you join. You're in none yet.";
 }
 
+/** After a restore or a copy, nothing is written in the owner's name until it is certain what was written before. */
+function unsure(say) {
+  if (!say) return null;
+  const sure = () =>
+    act("sure", async () => {
+      const got = await post("/api/you/sure", {});
+      toast(got.say ?? "All right. PopperPad goes on from here.");
+      await loadHome();
+    });
+  return h(
+    "div",
+    { class: "wide" },
+    h(
+      "div",
+      { class: "note", key: "unsure" },
+      h("h2", {}, "Waiting for your friends' copies"),
+      h("p", {}, say),
+      h("p", { class: "muted" }, "This goes away by itself once another computer has answered."),
+      h("div", { class: "row" }, button("I have everything, go on", sure, { kind: "plain", busy: "sure" })),
+    ),
+  );
+}
+
 const PRAISE = {
   broke: "You caught a mistake nobody else had.",
   find: "You settled it.",
@@ -439,6 +462,7 @@ export function home() {
   const asked = get("/api/games").value?.games?.find((game) => game.watch === false && open(game));
   return [
     hero(),
+    unsure(it.unsure),
     panel(),
     asked && h("div", { class: "wide" }, keepTime(asked, { named: true })),
     h(

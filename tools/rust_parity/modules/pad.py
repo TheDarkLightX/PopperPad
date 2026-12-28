@@ -6,6 +6,7 @@ A step is ``[name, argument, ...]``, for a method of ``Session``.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -13,11 +14,14 @@ import random
 import shutil
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import redirect_stderr, redirect_stdout, suppress
 from itertools import product
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import popperpad.adapters.flow
 import popperpad.adapters.ipfs
@@ -44,6 +48,8 @@ class Session:
         self.visit = b""
         self.files = ""
         self.variables = {"COLUMNS": "80"}
+        self.answer: Any = None
+        self.asked_for: list[Any] = []
         self.open()
 
     def now(self) -> str:
@@ -204,6 +210,29 @@ class Session:
         """Take these for what the environment says about the screen."""
         self.variables = {"COLUMNS": "80", **variables}
 
+    def page(self, answer: Any) -> None:
+        """What the next web page is: a status, the start of the page and how many spaces follow. Or no page."""
+        self.answer = answer
+
+    def asked(self) -> list[Any]:
+        """Which pages were asked for since the last time."""
+        asked, self.asked_for = self.asked_for, []
+        return asked
+
+    def _fetch(self, request: urllib.request.Request, timeout: int) -> Any:
+        headers = {name.lower(): value for name, value in request.header_items()}
+        self.asked_for.append({"url": request.full_url, "headers": headers, "seconds": timeout})
+        if self.answer is None:
+            raise urllib.error.URLError("no network")
+        if isinstance(self.answer, str):
+            raise http.client.BadStatusLine(self.answer)
+        status, start, spaces = self.answer
+        if not 200 <= status < 300:
+            raise urllib.error.HTTPError(request.full_url, status, "", http.client.HTTPMessage(), None)
+        response = io.BytesIO(bytes.fromhex(start) + b" " * spaces)
+        response.status = status  # type: ignore[attr-defined]
+        return response
+
     def importer(self, arguments: list[str]) -> Any:
         return self.command(arguments, "", literature_importer.run)
 
@@ -217,7 +246,7 @@ class Session:
         os.environ.update(self.variables)
         usual, sys.stdin = sys.stdin, io.TextIOWrapper(io.BytesIO(bytes.fromhex(given)), encoding="utf-8")
         try:
-            with redirect_stdout(output), redirect_stderr(errors):
+            with redirect_stdout(output), redirect_stderr(errors), mock.patch("urllib.request.urlopen", self._fetch):
                 code = program([argument.replace("PAD", str(self.root)) for argument in arguments])
         except SystemExit as end:
             if not isinstance(end.code, str):  # The two programs explain usage in their own words.

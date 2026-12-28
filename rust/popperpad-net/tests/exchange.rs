@@ -321,8 +321,8 @@ fn an_address_from_somebody_we_know_is_a_hint_and_no_more() {
     let trap: Address = format!("http://{}", inside.address())
         .parse()
         .expect("an address");
-    announce(&host.store, &trap, NOW).expect("said");
-    announce(&host.store, &trap, NOW).expect("said once");
+    announce(&host.store, Some(&trap), NOW).expect("said");
+    announce(&host.store, Some(&trap), NOW).expect("said once");
     assert_eq!(host.all().len(), 1);
     guest.knows(relay.address());
     guest.meet();

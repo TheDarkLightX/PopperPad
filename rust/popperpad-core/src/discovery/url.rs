@@ -203,7 +203,7 @@ pub fn urljoin(base: &str, url: &str) -> Result<String> {
         return Ok(parts.to_string());
     }
     parts.netloc = base.netloc;
-    if parts.path.is_empty() {
+    if matches!(&*parts.path, "" | ";") {
         parts.path = base.path;
         if parts.query.is_empty() {
             parts.query = base.query;
@@ -213,12 +213,7 @@ pub fn urljoin(base: &str, url: &str) -> Result<String> {
     // Parameters may follow the last part of a path. They are no part of it.
     let (path, parameters) = split_parameters(&parts.path);
     let (from, _) = split_parameters(&base.path);
-    let path = if path.is_empty() && !parameters.is_empty() {
-        // Python takes the path as given for the last part of a path with nothing in it.
-        joined_path(from, "")
-    } else {
-        joined_path(from, path)
-    };
+    let path = joined_path(from, path);
     parts.path = if parameters.is_empty() {
         path
     } else {
@@ -239,7 +234,11 @@ fn joined_path(base: &str, path: &str) -> String {
         segments.extend(path.split('/'));
     } else {
         // What stands after the last slash of the base is no folder.
-        segments.extend(base.rsplit_once('/').map_or("", |(folder, _)| folder).split('/'));
+        segments.extend(
+            base.rsplit_once('/')
+                .map_or("", |(folder, _)| folder)
+                .split('/'),
+        );
         let first = segments.first().copied();
         segments.extend(path.split('/'));
         let last = segments.last().copied();
@@ -260,7 +259,11 @@ fn joined_path(base: &str, path: &str) -> String {
         resolved.push("");
     }
     let path = resolved.join("/");
-    if path.is_empty() { "/".to_owned() } else { path }
+    if path.is_empty() {
+        "/".to_owned()
+    } else {
+        path
+    }
 }
 
 /// The bytes of a text in which `%` and two digits stand for one.

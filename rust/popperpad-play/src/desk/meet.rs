@@ -47,6 +47,8 @@ impl LocalDesk {
         if field(body, "on")?.as_bool() != Some(true) {
             self.engine.store.set_setting(SLOT, None)?;
             drop(lock(&self.relay).take());
+            // Links made from now on must not lead here.
+            sync::announce(&self.engine.store, None, self.engine.now())?;
             return Ok(object! {"ok" => true, "say" => "Closed. Others can't meet here any more.", "meeting" => self.meeting()?});
         }
         if self.practice {
@@ -79,7 +81,7 @@ impl LocalDesk {
             *relay = None;
             return Err(Refuse::new("network", "This computer isn't on a network right now."));
         };
-        sync::announce(&self.engine.store, &address, self.engine.now())?;
+        sync::announce(&self.engine.store, Some(&address), self.engine.now())?;
         Ok(())
     }
 }

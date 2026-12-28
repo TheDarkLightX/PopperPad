@@ -322,9 +322,7 @@ pub fn judge(design: Design) -> Found {
         design,
         fails,
         laptop,
-        lost: play(design, &players(false, None))
-            .of(small)
-            .less(laptop),
+        lost: play(design, &players(false, None)).of(small).less(laptop),
         unpaid: unpaid.over / unpaid.under,
         lead: match design.method {
             Method::Private => LEAD * ROUNDS,
@@ -419,7 +417,8 @@ pub fn table() -> String {
             why,
         ];
         let [pay, access, answers, method, laptop, lost, why] = row;
-        out += &format!("{pay:<10}{access:<8}{answers:<7}{method:<10}{laptop:>5}{lost:>6}  {why}\n");
+        out +=
+            &format!("{pay:<10}{access:<8}{answers:<7}{method:<10}{laptop:>5}{lost:>6}  {why}\n");
     }
     out += "\nOne person with a best score of 9, others with 7 and 4, record 0. Pay in steps of the record.\n";
     for rule in [Rise::Best, Rise::Margins] {

@@ -74,7 +74,8 @@ fn next_place(from: &str, place: &str) -> Result<Option<String>> {
         parts
     };
     // The text of a header has one character for each byte.
-    let quoted = place.to_string().chars().map(|character| {
+    let place = place.to_string();
+    let quoted = place.chars().map(|character| {
         if character.is_ascii_graphic() {
             character.to_string()
         } else {
@@ -105,7 +106,11 @@ fn ask(url: &str, page: &Page, variable: Variable, limits: Limits) -> Result<Res
     }
     let server = server(&host, is_https)?;
     let proxy = proxy(&parts.scheme, &host, variable)?;
-    let mut target = if parts.path.is_empty() { "/".to_owned() } else { parts.path };
+    let mut target = if parts.path.is_empty() {
+        "/".to_owned()
+    } else {
+        parts.path
+    };
     if !parts.query.is_empty() {
         target = format!("{target}?{}", parts.query);
     }
@@ -125,7 +130,9 @@ fn ask(url: &str, page: &Page, variable: Variable, limits: Limits) -> Result<Res
         headers.push(("Proxy-Authorization", authorization));
     }
     let connection = Connection::open(&proxy.server, limits)?;
-    connection.for_host(&host).request("GET", &target, &headers, None)
+    connection
+        .for_host(&host)
+        .request("GET", &target, &headers, None)
 }
 
 /// The server in a text like `host:port`, as Python's `http.client` reads it.
@@ -149,7 +156,9 @@ fn server(host_and_port: &str, is_https: bool) -> Result<Server> {
             (host, number)
         }
     };
-    let inner = host.strip_prefix('[').and_then(|host| host.strip_suffix(']'));
+    let inner = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'));
     let host = inner.unwrap_or(host).to_owned();
     check_host(&host)?;
     Ok(Server {

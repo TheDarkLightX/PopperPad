@@ -52,7 +52,7 @@ function whole(told) {
     sent = it.orders.filter((order) => order.mine),
     helping = it.orders.filter((order) => !order.mine && !["asked", "refused"].includes(order.state));
   const circles = it.circles.filter((circle) => ["proposed", "agreed"].includes(circle.state));
-  if (!it.people.length) {
+  if (!it.people.length && !it.orders.length) {
     return [
       empty(
         "Nobody here yet",
@@ -83,7 +83,9 @@ function whole(told) {
         section(
           "You and your people",
           { side: h("span", { class: "muted" }, many(it.people.length, "person", "people")) },
-          h("ul", { class: "people" }, it.people.map(person)),
+          it.people.length
+            ? h("ul", { class: "people" }, it.people.map(person))
+            : quiet("Nobody yet. You're connected once somebody has opened your link."),
           promises(it.people.find((p) => p.owes_me)),
         ),
       ),
@@ -112,7 +114,14 @@ function whole(told) {
       h(
         "div",
         {},
-        section("People can help with", {}, h("ul", { class: "offers" }, it.offers.map(offer)), offerForm()),
+        section(
+          "People can help with",
+          {},
+          it.offers.length
+            ? h("ul", { class: "offers" }, it.offers.map(offer))
+            : quiet("Nobody has offered anything yet."),
+          offerForm(),
+        ),
       ),
     ),
     helping.length > 0 && section("You're helping with", {}, h("ul", { class: "sent" }, helping.map(dealRow))),

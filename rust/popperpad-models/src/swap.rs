@@ -120,10 +120,7 @@ impl Game for Helper {
             Phase::Offered => (Side::Honest, vec![(Move::Work, to(Phase::Working))]),
             Phase::Working => {
                 let ready = to(Phase::Ready);
-                let mut moves = vec![
-                    (Move::Wait, ready),
-                    (Move::TellTwoStories, proven(ready)),
-                ];
+                let mut moves = vec![(Move::Wait, ready), (Move::TellTwoStories, proven(ready))];
                 if s.backing == Backing::Held {
                     moves.push((Move::SpendThemAgain, again(ready)));
                 }
@@ -305,7 +302,8 @@ const KEEP: &str = "Does somebody who delivers a right answer in time always end
                     proof?";
 const PAY: &str = "Is somebody who asks never charged without a right answer?";
 const LATE: &str = "Is somebody who asks never charged for an answer that was written too late?";
-const BACK: &str = "Does somebody who asks always get back what they had set aside if no answer comes?";
+const BACK: &str =
+    "Does somebody who asks always get back what they had set aside if no answer comes?";
 
 #[must_use]
 pub fn cases() -> Vec<Case> {
@@ -314,7 +312,11 @@ pub fn cases() -> Vec<Case> {
     for (name, kind, broken) in [
         ("swap-helper", Rule, None),
         ("swap-helper-needs-approval", Defect, Some(Broken::Approval)),
-        ("swap-helper-promises-not-set-aside", Defect, Some(Broken::NotSetAside)),
+        (
+            "swap-helper-promises-not-set-aside",
+            Defect,
+            Some(Broken::NotSetAside),
+        ),
     ] {
         out.push(Case {
             name,

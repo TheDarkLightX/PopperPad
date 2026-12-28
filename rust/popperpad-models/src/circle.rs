@@ -132,12 +132,18 @@ impl Circle {
             Closer::Nobody => Vec::new(),
             // Yes once every signature is there. Without them it passes the date and says nothing.
             Closer::Honest if s.lou == Lou::Shown => {
-                vec![(Move::CloserSays(Ending::Cleared), says(Word::Yes, Word::Yes))]
+                vec![(
+                    Move::CloserSays(Ending::Cleared),
+                    says(Word::Yes, Word::Yes),
+                )]
             }
             Closer::Honest => vec![writes_on],
             Closer::Anybody => vec![
                 writes_on,
-                (Move::CloserSays(Ending::Cleared), says(Word::Yes, Word::Yes)),
+                (
+                    Move::CloserSays(Ending::Cleared),
+                    says(Word::Yes, Word::Yes),
+                ),
                 (Move::CloserSays(Ending::Off), says(Word::No, Word::No)),
                 (Move::CloserSaysYesInSecret, says(Word::Yes, Word::None)),
                 (

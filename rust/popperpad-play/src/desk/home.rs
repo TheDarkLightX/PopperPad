@@ -28,6 +28,8 @@ impl LocalDesk {
             "now" => now, "me" => self.me()?, "helper" => self.helper(), "job" => self.job(), "next" => self.next_card()?,
             "since" => since, "effort" => object! {"seconds" => seconds, "wh" => watt_hours},
             "net" => self.net(now)?, "practice" => self.practice,
+            // After a restore nobody can be sure that this computer knows its own last line. Until then it writes nothing.
+            "unsure" => engine.store.unsure()?.map(|unsure| unsure.text()),
         })
     }
 

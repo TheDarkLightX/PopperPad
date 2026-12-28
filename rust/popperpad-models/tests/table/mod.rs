@@ -84,7 +84,12 @@ impl Table {
 
     /// The number of the last line of each of these people.
     pub fn heads(&self, who: &[&'static str]) -> Old {
-        let last = |name: &&str| self.world.people[*name].feed.last().map_or(0, |line| line.seq);
+        let last = |name: &&str| {
+            self.world.people[*name]
+                .feed
+                .last()
+                .map_or(0, |line| line.seq)
+        };
         who.iter().map(|name| (*name, last(name))).collect()
     }
 
@@ -102,7 +107,9 @@ impl Table {
             .map(|(name, last)| (self.world.people[*name].id, *last))
             .collect();
         let known = |line: &&Entry| {
-            let cut = old.iter().any(|(who, last)| line.feed == *who && line.seq > *last);
+            let cut = old
+                .iter()
+                .any(|(who, last)| line.feed == *who && line.seq > *last);
             !cut && !hide.contains(&line.id)
         };
         let lines = self.world.lines().filter(known);

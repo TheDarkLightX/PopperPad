@@ -8,9 +8,9 @@
 use crate::host::{host_move, Desk};
 use crate::name::{Key, Ref};
 use crate::page;
-use crate::pages::Settle;
-use crate::replay::{Game, Settlements};
-use crate::rounds::{Facts, Invited, World};
+use crate::pages::{First, Settle};
+use crate::replay::{Game, Round, Settlements};
+use crate::rounds::{window, Facts, Invited, Step, World};
 use std::collections::BTreeMap;
 
 /// What is known about one answer, as this reader sees it.
@@ -175,7 +175,140 @@ impl Outcome {
     }
 }
 
-// --- without the host ----------------------------------------------------------------------------------------------
+// --- from the lines of a game --------------------------------------------------------------------------------------
+
+/// What a settlement says about one answer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Row {
+    Holds,
+    Wrong,
+    /// It was announced, and nobody could fetch it.
+    Missing,
+    Absent,
+}
+
+/// What became of the answer that `me` gave in round `n`. A dealt answer has a shard, and a sealed one has none.
+#[must_use]
+pub fn of_answer(
+    facts: &Facts,
+    game: &Game,
+    world: &dyn World,
+    me: &Key,
+    n: u64,
+    shard: Option<u64>,
+    now: u64,
+) -> Outcome {
+    let mut n = n;
+    let round = loop {
+        let at = usize::try_from(n).unwrap_or(usize::MAX);
+        let round = game.rounds.get(at);
+        let entered = round.is_some_and(|round| place(round, me, shard).is_some());
+        let void = match round.and_then(|round| round.settle.as_ref()) {
+            Some(Settle::Scored(page)) => page.void.is_some(),
+            _ => false,
+        };
+        if !(void && entered) {
+            break round;
+        }
+        // The same sealed answers are tried again in the next round.
+        n += 1;
+        if n == facts.terms.clock.rounds {
+            return Outcome::Stopped;
+        }
+    };
+    let blamed = game.faults.iter().any(|fault| fault.what.stops());
+    let settled = round.is_some_and(|round| round.settle.is_some());
+    if game.halted && !blamed && !settled {
+        return Outcome::Stopped;
+    }
+    let place = round.and_then(|round| place(round, me, shard));
+    let page = round.and_then(|round| round.settle.clone());
+    let page = page.or_else(|| settled_without(facts, game, round?, world, now));
+    // A round that has to be played again is not over for anybody.
+    let page = page.filter(|page| !matches!(page, Settle::Scored(page) if page.void.is_some()));
+    let row = page.as_ref().map(|page| row(facts, page, n, me, shard));
+    let waits = round.is_some_and(|round| !round.waiting_for.is_empty());
+    let complete = settled || game.needs.is_empty() && !waits;
+    let known = Known {
+        page: settled || blamed || facts.host.contains_key(&(Step::Settle, n)),
+        matches: settled,
+        closed: page.is_some(),
+        named: place.is_some(),
+        arrived: match row {
+            Some(row) => row != Row::Absent,
+            None => confirmed(facts, me, n, shard, place),
+        },
+        here: complete && row != Some(Row::Missing),
+        holds: row == Some(Row::Holds),
+    };
+    decide(&known)
+}
+
+/// The seal that was locked in for this person, or the name of the round for a shard that was dealt to them.
+fn place(round: &Round, me: &Key, shard: Option<u64>) -> Option<Ref> {
+    match (&round.first, shard) {
+        (First::Deal(page), Some(shard)) => {
+            let mine = page.dealt.iter().find(|(who, _)| who == me);
+            let mine = mine.is_some_and(|(_, shards)| shards.contains(&shard));
+            mine.then_some(round.first_line)
+        }
+        (First::Lock(page), None) => {
+            let mine = page.seals.iter().find(|(who, _)| who == me);
+            mine.map(|(_, seal)| *seal)
+        }
+        _ => None,
+    }
+}
+
+fn row(facts: &Facts, page: &Settle, n: u64, me: &Key, shard: Option<u64>) -> Row {
+    let results = shard.and_then(|shard| facts.results.get(&n)?.get(&(*me, shard)));
+    let mine = |line: &Ref| match shard {
+        Some(_) => results.is_some_and(|lines| lines.iter().any(|said| said.mark.id == *line)),
+        None => facts.lines.get(line).is_some_and(|mark| mark.by == *me),
+    };
+    let wrong = page.missed().iter().any(|row| mine(&row.1));
+    let (holds, wrong) = match page {
+        Settle::Paid(page) => {
+            let units = page
+                .results
+                .iter()
+                .find(|row| mine(&row.2))
+                .map(|row| row.3);
+            (units > Some(0), wrong || units == Some(0))
+        }
+        Settle::Scored(page) => (page.scores.iter().any(|row| mine(&row.3)), wrong),
+    };
+    if holds {
+        Row::Holds
+    } else if wrong {
+        Row::Wrong
+    } else if page.missing().iter().any(mine) {
+        Row::Missing
+    } else {
+        Row::Absent
+    }
+}
+
+/// While a round is open: whether somebody else has shown that the answer, or its seal, was there in time.
+fn confirmed(facts: &Facts, me: &Key, n: u64, shard: Option<u64>, seal: Option<Ref>) -> bool {
+    let (span, reach) = (window(&facts.terms, n), facts.everything());
+    let arrived = |line: &Ref, before| facts.arrived(line, before, &reach);
+    if let Some(shard) = shard {
+        let lines = facts
+            .results
+            .get(&n)
+            .and_then(|rows| rows.get(&(*me, shard)));
+        let mut lines = lines.into_iter().flatten();
+        return lines.any(|said| arrived(&said.mark.id, span.due));
+    }
+    let opened = seal.and_then(|seal| facts.opened.get(&n)?.get(&(*me, seal)));
+    if let Some(lines) = opened {
+        return lines.iter().any(|said| arrived(&said.mark.id, span.due));
+    }
+    let seals = facts.seals.get(&n).and_then(|rows| rows.get(me));
+    let mut seals = seals.into_iter().flatten();
+    seal.is_some() || seals.any(|said| arrived(&said.mark.id, span.close))
+}
 
 /// What people are owed for rounds that the host has not settled, or settled wrongly, going by the lines alone.
 ///
@@ -186,18 +319,28 @@ impl Outcome {
 pub fn on_record(facts: &Facts, game: &Game, world: &dyn World, now: u64) -> BTreeMap<Key, u64> {
     let mut owed = BTreeMap::new();
     for round in game.rounds.iter().filter(|round| round.settle.is_none()) {
-        // The same game, as if this were the only round that is open.
-        let mut alone = game.clone();
-        alone.rounds.retain(|other| other.settle.is_some() || other.n == round.n);
-        (alone.halted, alone.needs) = (false, Vec::new());
-        for (who, amount) in settled(facts, &alone, world, now).iter().flat_map(Settle::paid) {
+        let page = settled_without(facts, game, round, world, now);
+        for (who, amount) in page.iter().flat_map(Settle::paid) {
             *owed.entry(*who).or_insert(0) += amount;
         }
     }
     owed
 }
 
-fn settled(facts: &Facts, game: &Game, world: &dyn World, now: u64) -> Option<Settle> {
+/// The settlement that an honest host would write now for a round that has none.
+fn settled_without(
+    facts: &Facts,
+    game: &Game,
+    round: &Round,
+    world: &dyn World,
+    now: u64,
+) -> Option<Settle> {
+    // The same game, as if this were the only round that is open.
+    let mut alone = game.clone();
+    alone
+        .rounds
+        .retain(|other| other.settle.is_some() || other.n == round.n);
+    (alone.halted, alone.needs) = (false, Vec::new());
     let desk = Desk {
         now,
         // A settlement names nobody new, so it needs neither.
@@ -205,7 +348,7 @@ fn settled(facts: &Facts, game: &Game, world: &dyn World, now: u64) -> Option<Se
         settlements: &Settlements::new(),
         patience: 0,
     };
-    let due = host_move(facts, game, &desk, world).filter(|due| due.kind == "settle")?;
+    let due = host_move(facts, &alone, &desk, world).filter(|due| due.kind == "settle")?;
     let (name, raw) = (due.body.get("page")?.as_str()?, due.page?);
     Settle::read(&page::read(&raw, &Ref::parse(name).ok()?).ok()?).ok()
 }

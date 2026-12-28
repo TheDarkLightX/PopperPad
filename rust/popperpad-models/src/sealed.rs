@@ -426,8 +426,16 @@ pub fn cases() -> Vec<Case> {
         ("sealed-half-of-eight-honest", Limit, of(8, 4)),
         ("sealed-one-honest-of-three", Limit, of(3, 1)),
         ("sealed-no-witness", Defect, of(0, 0)),
-        ("sealed-the-page-is-trusted", Defect, broken(Broken::TrustsThePage)),
-        ("sealed-unclear-lock-puts-off", Defect, unclear(Unclear::PutsOff)),
+        (
+            "sealed-the-page-is-trusted",
+            Defect,
+            broken(Broken::TrustsThePage),
+        ),
+        (
+            "sealed-unclear-lock-puts-off",
+            Defect,
+            unclear(Unclear::PutsOff),
+        ),
         (
             "sealed-unclear-lock-puts-off-except-the-last",
             Defect,

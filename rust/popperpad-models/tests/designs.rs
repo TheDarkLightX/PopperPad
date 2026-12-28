@@ -40,10 +40,16 @@ fn four_of_forty_eight_designs_pass_every_check() {
     assert_eq!(passed.len(), 4);
     for one in passed {
         let design = one.design;
-        assert_eq!((design.access, design.answers), (Access::PerSeat, Answers::Sealed));
+        assert_eq!(
+            (design.access, design.answers),
+            (Access::PerSeat, Answers::Sealed)
+        );
         // Only a price for each piece of work leaves the laptop with all it had before the large machine came.
         let lost = if design.pay == Pay::PerUnit { 0 } else { 200 };
-        assert_eq!((one.laptop.hundredths(), one.lost.hundredths()), (400, lost));
+        assert_eq!(
+            (one.laptop.hundredths(), one.lost.hundredths()),
+            (400, lost)
+        );
     }
 }
 
@@ -51,7 +57,12 @@ fn four_of_forty_eight_designs_pass_every_check() {
 fn a_contest_makes_people_work_for_nothing() {
     for one in all().into_iter().map(judge) {
         let contest = one.design.access == Access::Race && one.design.pay != Pay::PerUnit;
-        assert_eq!(one.unpaid, if contest { 780 } else { 0 }, "{:?}", one.design);
+        assert_eq!(
+            one.unpaid,
+            if contest { 780 } else { 0 },
+            "{:?}",
+            one.design
+        );
     }
 }
 
@@ -64,7 +75,11 @@ fn a_second_key_pays_only_where_every_margin_is_paid() {
             for other in 0..=8 {
                 let others = [one, other];
                 assert_eq!(second_key(Rise::Best, mine, &others), None);
-                let below = others.iter().filter(|score| **score < mine).max().unwrap_or(&0);
+                let below = others
+                    .iter()
+                    .filter(|score| **score < mine)
+                    .max()
+                    .unwrap_or(&0);
                 let gain = second_key(Rise::Margins, mine, &others);
                 gains += u64::from(gain.is_some());
                 // Two scores below mine that are not next to each other leave room for a key in between.

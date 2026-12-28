@@ -278,7 +278,9 @@ fn a_game_scores_answers_through_its_terms() {
             }
             let params = family.example();
             let sweep = *play == Play::Sweep;
-            let size = family.cut(&params).map_or(1, |cut| cut.size);
+            let (size, count) = family
+                .cut(&params)
+                .map_or((1, 1), |cut| (cut.size, cut.count.min(4)));
             let reward = if sweep {
                 object! {"unit" => "credits", "rate" => 1_u64, "budget" => 4_u64}
             } else {
@@ -286,7 +288,7 @@ fn a_game_scores_answers_through_its_terms() {
             };
             let body = object! {
                 "title" => "A test", "about" => "", "play" => play.name(),
-                "task" => object! {"family" => family.name(), "params" => params.clone(), "size" => size, "count" => 4_u64},
+                "task" => object! {"family" => family.name(), "params" => params.clone(), "size" => size, "count" => count},
                 "reward" => reward,
                 "clock" => object! {"opens" => 100_u64, "ask" => 10_u64, "work" => 10_u64, "open" => 10_u64, "rounds" => 2_u64},
                 "witnesses" => if sweep { vec![] } else { vec![Key([9; 32])] },

@@ -896,7 +896,7 @@ fn a_fresh_name_does_not_jump_the_queue() {
 }
 
 /// One witness saw the lock, one is asleep, and the third says it did not see it. Nobody can tell whether most of them
-/// saw it in time, so nobody opens, and the round is tried again. That changes nothing for the players.
+/// saw it in time, so nobody should open. Then the round is tried again and nobody has lost anything.
 #[test]
 fn an_unclear_lock_is_tried_again_unless_somebody_has_opened() {
     for opened in [false, true] {
@@ -921,7 +921,7 @@ fn an_unclear_lock_is_tried_again_unless_somebody_has_opened() {
             world.host(&game, "host");
             world.stamp(&game, &["wit"]);
             world.now = span.shown;
-            world.drop(&game, &THREE);
+            world.drop(&game, &two);
             world.stamp(&game, &two);
             world.now = span.drop;
             if opened {

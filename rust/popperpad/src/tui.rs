@@ -3,8 +3,8 @@
 use crate::files::os_error_without_path;
 use crate::pad::Pad;
 use crate::rich::{plain, Color, Segment, Style, Text, Tree};
-use popperpad_core::refs::ClaimState;
 use popperpad_core::pyrepr::to_str;
+use popperpad_core::refs::ClaimState;
 use popperpad_core::{Error, Json, Map, Result};
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -109,7 +109,9 @@ impl<'a> Browser<'a> {
             first: 0,
             page: 1,
             current: String::new(),
-            detail: Text::from("Select an object to view details.").styled(DIM).into(),
+            detail: Text::from("Select an object to view details.")
+                .styled(DIM)
+                .into(),
             detail_lines: None,
         };
         browser.refresh();
@@ -210,7 +212,9 @@ impl<'a> Browser<'a> {
         };
         // The title, the keys, and four lines for the borders and the names of the two halves below.
         let room = area.height.saturating_sub(6);
-        let height = u16::try_from(lines.len()).unwrap_or(room).saturating_add(border);
+        let height = u16::try_from(lines.len())
+            .unwrap_or(room)
+            .saturating_add(border);
         let parts = [
             Constraint::Length(1),
             Constraint::Length(height.min(room)),
@@ -276,7 +280,14 @@ fn numbers(pad: &Pad) -> Result<Vec<(&'static str, String)>> {
         ("log events", log.count.to_string()),
         ("log head", head + "..."),
         ("integrity", integrity),
-        ("schemas", if schemas.is_empty() { "(none)".to_owned() } else { schemas }),
+        (
+            "schemas",
+            if schemas.is_empty() {
+                "(none)".to_owned()
+            } else {
+                schemas
+            },
+        ),
     ])
 }
 
@@ -286,14 +297,17 @@ fn entries(pad: &Pad) -> Vec<Entry> {
         return Vec::new();
     };
     let records = log.records().map_while(Result::ok);
-    let records = records.filter(|record| record.get("op").and_then(Json::as_str) == Some("add_object"));
+    let records =
+        records.filter(|record| record.get("op").and_then(Json::as_str) == Some("add_object"));
     let entry = |record: Json| {
         let field = |name: &str| record.get(name).map_or_else(String::new, to_str);
         let (reference, schema) = (field("obj_ref"), field("obj_schema"));
         let kind = plain(schema.strip_prefix("popperpad/").unwrap_or(&schema));
         let start: String = reference.chars().take(SHOWN_HASH).collect();
         Entry {
-            label: Text::default().and(&format!("{kind}  "), CYAN).and(&plain(&start), DIM),
+            label: Text::default()
+                .and(&format!("{kind}  "), CYAN)
+                .and(&plain(&start), DIM),
             reference,
         }
     };
@@ -326,7 +340,9 @@ pub fn object_tree(value: &Json) -> Tree {
     let Some(fields) = value.as_object() else {
         return Text::from(plain(&to_str(value))).styled(DIM).into();
     };
-    let schema = fields.get("schema").map_or_else(|| "unknown".to_owned(), to_str);
+    let schema = fields
+        .get("schema")
+        .map_or_else(|| "unknown".to_owned(), to_str);
     Tree {
         label: Text::from(plain(&schema)).styled(Style::BOLD.colored(Color::Cyan)),
         branches: field_trees(fields, 0),
@@ -353,7 +369,11 @@ fn field_trees(fields: &Map, depth: usize) -> Vec<Tree> {
             _ => {
                 let mut shown = plain(&to_str(value));
                 if shown.chars().count() > MAX_VALUE {
-                    shown = shown.chars().take(MAX_VALUE - 3).chain("...".chars()).collect();
+                    shown = shown
+                        .chars()
+                        .take(MAX_VALUE - 3)
+                        .chain("...".chars())
+                        .collect();
                 }
                 label.and(": ", PLAIN).and(&shown, WHITE).into()
             }
@@ -371,7 +391,9 @@ fn item_trees(items: &[Json], depth: usize) -> Vec<Tree> {
                 label,
                 branches: field_trees(inner, depth + 1),
             },
-            _ => label.and(&format!(" {}", plain(&to_str(item))), PLAIN).into(),
+            _ => label
+                .and(&format!(" {}", plain(&to_str(item))), PLAIN)
+                .into(),
         }
     });
     let hidden = items.len().saturating_sub(SHOWN_ITEMS);
@@ -430,7 +452,11 @@ fn number_lines(numbers: &[(&str, String)], width: usize) -> Vec<Vec<Segment>> {
     let mut lines = Vec::new();
     for (name, value) in numbers {
         let value = Text::from(&**value).styled(Style::BOLD);
-        for (at, value) in value.lines(width.saturating_sub(names)).into_iter().enumerate() {
+        for (at, value) in value
+            .lines(width.saturating_sub(names))
+            .into_iter()
+            .enumerate()
+        {
             let name = if at == 0 { name } else { "" };
             let mut line = Text::from(format!("{name:names$}")).styled(DIM).segments();
             line.extend(value);
@@ -441,7 +467,12 @@ fn number_lines(numbers: &[(&str, String)], width: usize) -> Vec<Vec<Segment>> {
 }
 
 fn keys() -> Line<'static> {
-    let keys = [("q", "Quit"), ("r", "Refresh"), ("d", "Doctor"), ("s", "Status")];
+    let keys = [
+        ("q", "Quit"),
+        ("r", "Refresh"),
+        ("d", "Doctor"),
+        ("s", "Status"),
+    ];
     let shown = keys.into_iter().flat_map(|(key, name)| {
         let key = Span::styled(format!(" {key} "), Modifier::BOLD);
         [key, Span::raw(format!("{name} "))]
@@ -488,10 +519,14 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(160, 50)).expect("a screen");
         damage(folder.path());
         let mut browser = Browser::new(&mut pad);
-        terminal.draw(|frame| browser.draw(frame)).expect("a picture");
+        terminal
+            .draw(|frame| browser.draw(frame))
+            .expect("a picture");
         for key in keys {
             assert_ne!(browser.press((*key).into()), Next::Quit);
-            terminal.draw(|frame| browser.draw(frame)).expect("a picture");
+            terminal
+                .draw(|frame| browser.draw(frame))
+                .expect("a picture");
         }
         terminal.backend().to_string()
     }
@@ -533,13 +568,22 @@ mod tests {
     #[test]
     fn a_long_list_moves_with_the_mark() {
         let objects = |count: usize| {
-            let named = |at| object! {"schema" => "popperpad/domain/v1", "domain_id" => at, "name" => "n"};
-            (0..count).map(|at| named(format!("{at}."))).collect::<Vec<_>>()
+            let named =
+                |at| object! {"schema" => "popperpad/domain/v1", "domain_id" => at, "name" => "n"};
+            (0..count)
+                .map(|at| named(format!("{at}.")))
+                .collect::<Vec<_>>()
         };
         let last = shown(&objects(100), &[KeyCode::End, KeyCode::Enter]);
         assert!(last.contains("domain_id: 99."), "{last}");
-        let page = shown(&objects(100), &[KeyCode::PageDown, KeyCode::Up, KeyCode::Enter]);
-        let list_height = page.lines().filter(|line| line.contains("domain/v1  sha256:")).count();
+        let page = shown(
+            &objects(100),
+            &[KeyCode::PageDown, KeyCode::Up, KeyCode::Enter],
+        );
+        let list_height = page
+            .lines()
+            .filter(|line| line.contains("domain/v1  sha256:"))
+            .count();
         assert!(list_height > 30, "{page}");
         let wanted = format!("domain_id: {}.", list_height - 1);
         assert!(page.contains(&wanted), "{page}");
@@ -575,7 +619,9 @@ mod tests {
     #[test]
     fn a_damaged_log_is_named_and_the_part_before_it_listed() {
         let damage = |pad: &Path| {
-            let log = fs::OpenOptions::new().append(true).open(pad.join("log.jsonl"));
+            let log = fs::OpenOptions::new()
+                .append(true)
+                .open(pad.join("log.jsonl"));
             log.and_then(|mut log| log.write_all(b"{")).expect("damage");
         };
         let shown = shown_after(&[hypothesis("t")], damage, &[]);
@@ -595,7 +641,9 @@ mod tests {
             let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("a screen");
             for key in [KeyCode::Enter, KeyCode::PageDown, KeyCode::Char('d')] {
                 browser.press(key.into());
-                terminal.draw(|frame| browser.draw(frame)).expect("a picture");
+                terminal
+                    .draw(|frame| browser.draw(frame))
+                    .expect("a picture");
             }
         }
     }

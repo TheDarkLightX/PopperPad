@@ -83,6 +83,13 @@ impl LocalDesk {
         Ok(object! {"words" => self.engine.store.me().words().to_vec()})
     }
 
+    /// The owner says that this computer has everything they wrote elsewhere.
+    pub(super) fn sure(&self) -> Answer {
+        self.engine.store.confirm()?;
+        self.engine.ring();
+        Ok(object! {"ok" => true, "say" => "Good. This computer goes on from here."})
+    }
+
     /// Check the twelve words. The key itself is only replaced at the next start, when nothing else is running.
     pub(super) fn restore(&self, body: &Json) -> Answer {
         let words = text_of(body, "words")?;

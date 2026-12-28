@@ -34,7 +34,11 @@ struct Play {
 
 impl Play {
     fn new(model: sealed::Sealed, path: &[Move]) -> Self {
-        let setup = if model.drawn.is_some() { field() } else { relay() };
+        let setup = if model.drawn.is_some() {
+            field()
+        } else {
+            relay()
+        };
         let rounds = u64::from(model.spare) + 1;
         let table = Table::new(setup, model.named, model.honest, rounds);
         Self {
@@ -111,7 +115,9 @@ impl Play {
             game: self.table.game.id,
             round: self.table.n,
             seals: Vec::new(),
-            pledges: pledges.map(|(who, lines)| (*who, lines[0].mark.id)).collect(),
+            pledges: pledges
+                .map(|(who, lines)| (*who, lines[0].mark.id))
+                .collect(),
             basis: Basis {
                 upto: facts.everything().upto,
                 ..Basis::default()
@@ -194,7 +200,10 @@ impl Play {
                 // Her program opens only if the lock holds and a draw is certain to count.
                 let table = &mut self.table;
                 let (facts, (line, page)) = (table.world.facts(&table.game), table.lock());
-                assert_eq!(facts.shown(&line, span.shown, &facts.everything()), Shown::InTime);
+                assert_eq!(
+                    facts.shown(&line, span.shown, &facts.everything()),
+                    Shown::InTime
+                );
                 let history = table.read().history;
                 let safe = || facts.draw_safe(&history, table.n, &page.pledges);
                 assert!(!table.game.drawn() || safe());
@@ -223,9 +232,12 @@ impl Play {
                 self.table.world.now = span.due;
                 self.table.check_in(&self.table.everybody());
                 let table = &mut self.table;
-                let right = table.would(&table.world.facts(&table.game)).expect("a settlement");
+                let right = table
+                    .would(&table.world.facts(&table.game))
+                    .expect("a settlement");
                 let (ana, cam) = (table.world.id("ana"), table.world.id("cam"));
-                let Settle::Scored(mut page) = Settle::read(&Table::page_of(&right)).unwrap() else {
+                let Settle::Scored(mut page) = Settle::read(&Table::page_of(&right)).unwrap()
+                else {
                     panic!("not a sealed game")
                 };
                 assert_eq!(page.paid[0].0, ana);
@@ -239,7 +251,10 @@ impl Play {
             Move::KeepADrawBack => {
                 self.settle();
                 let read = self.table.read();
-                let struck = read.faults.iter().filter(|fault| fault.what == Broke::NoDraw);
+                let struck = read
+                    .faults
+                    .iter()
+                    .filter(|fault| fault.what == Broke::NoDraw);
                 let silent = self.table.bad.len() - usize::from(self.model.lent());
                 assert_eq!(struck.count(), silent);
             }
@@ -349,7 +364,9 @@ fn work_ends(game: work::Paid, path: &[Pay]) -> (bool, bool) {
                 table.stamp(&["host"]);
                 table.world.now = span.due;
                 table.check_in(&table.everybody());
-                let due = table.would(&table.world.facts(&terms)).expect("a settlement");
+                let due = table
+                    .would(&table.world.facts(&terms))
+                    .expect("a settlement");
                 let Settle::Paid(mut page) = Settle::read(&Table::page_of(&due)).unwrap() else {
                     panic!("not dealt work")
                 };
@@ -369,7 +386,9 @@ fn work_ends(game: work::Paid, path: &[Pay]) -> (bool, bool) {
                 table.check_in(&table.everybody());
                 let needed = usize::from(game.0.most()).saturating_sub(table.bad.len());
                 let old: Old = before.iter().skip(needed).copied().collect();
-                let due = table.would(&table.without(&old, &hide)).expect("a settlement");
+                let due = table
+                    .would(&table.without(&old, &hide))
+                    .expect("a settlement");
                 table.publish("settle", &Table::page_of(&due));
             }
         }

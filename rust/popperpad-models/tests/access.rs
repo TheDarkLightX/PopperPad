@@ -53,7 +53,9 @@ fn nobody_with_a_seat_waits_longer_than_the_model_says() {
         let reward = object! {"unit" => "credits", "rate" => 2, "budget" => budget};
         let terms = world.open("host", &Setup { reward, ..sweep() });
         let ana = world.id("ana");
-        let others: Vec<Key> = (0..others).map(|k| world.id(&format!("other {k}"))).collect();
+        let others: Vec<Key> = (0..others)
+            .map(|k| world.id(&format!("other {k}")))
+            .collect();
         let own = others.iter().copied().chain([ana]).collect();
         let seating = Seating {
             own,
@@ -69,7 +71,11 @@ fn nobody_with_a_seat_waits_longer_than_the_model_says() {
         };
         queue.play(0, &History::default());
         // Everybody ahead of Ana is served once, and then it is her turn.
-        assert_eq!(queue.longest, count / budget + 1, "{budget} for {count} others");
+        assert_eq!(
+            queue.longest,
+            count / budget + 1,
+            "{budget} for {count} others"
+        );
     }
 }
 
@@ -96,13 +102,21 @@ fn a_request_that_is_left_out_leaves_a_mark() {
             table.check_in(&table.everybody());
             // As few honest witnesses are quoted as it takes.
             let needed = (usize::from(named) / 2 + 1).saturating_sub(table.bad.len());
-            let old: Old = before.iter().skip(needed.min(good.len() - 1)).copied().collect();
+            let old: Old = before
+                .iter()
+                .skip(needed.min(good.len() - 1))
+                .copied()
+                .collect();
             let hide = table.lines(&["ana"], "ask");
             table.world.now = span.start + common::world::PATIENCE;
             let due = table.would(&table.without(&old, &hide)).expect("a deal");
             table.publish("deal", &Table::page_of(&due));
             let faults: Vec<Broke> = table.read().faults.iter().map(|fault| fault.what).collect();
-            let wanted = if stamped { Broke::LeftOut } else { Broke::Unheard };
+            let wanted = if stamped {
+                Broke::LeftOut
+            } else {
+                Broke::Unheard
+            };
             assert_eq!(faults, [wanted], "{named} {honest}");
         }
     }

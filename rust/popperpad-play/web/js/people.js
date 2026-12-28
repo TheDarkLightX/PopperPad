@@ -6,6 +6,8 @@ import { button, copy, field, fold } from "./ui.js";
 import { ago, when } from "./words.js";
 
 const places = () => get("/api/people").value?.meeting;
+/** A link only names places the owner chose, not ones that somebody else spoke of. */
+const hasPlace = (it) => Boolean(it.here || it.relays.some((row) => row.chosen));
 const plain = (address) => address.replace(/^http:\/\//, "");
 
 const change = (path, body) => async () => {
@@ -27,27 +29,30 @@ function whereToMeet(f, make) {
         f.wrong = error.message;
       }
     });
-  const side = (name, label) =>
+  const side = (name, label, line) =>
     h(
-      "button",
-      {
-        type: "button",
-        "aria-pressed": f.where === name ? "true" : "false",
-        onclick: () => {
+      "label",
+      { class: "pick" },
+      h("input", {
+        type: "radio",
+        name: "where",
+        value: name,
+        checked: f.where === name,
+        onchange: () => {
           f.where = name;
           f.wrong = null;
           repaint();
         },
-      },
-      label,
+      }),
+      h("span", {}, h("strong", {}, label + ". "), line),
     );
   return [
-    h("p", {}, "First, your computers need a place to meet. Which is it?"),
     h(
-      "div",
-      { class: "filter two", role: "group", "aria-label": "Where to meet" },
-      side("here", "We're in the same place"),
-      side("there", "Somebody gave me an address"),
+      "fieldset",
+      { class: "plays" },
+      h("legend", {}, "First, your computers need a place to meet."),
+      side("here", "We're in the same place", "On one network, like at home or at school."),
+      side("there", "Somebody gave me an address", "For friends who are far away."),
     ),
     f.where === "here" && [
       h(
@@ -141,7 +146,7 @@ export function meetingPlaces() {
         ),
     ),
   );
-  return h("div", {}, more.button, more.body);
+  return [h("div", { class: "row after" }, more.button), more.body];
 }
 
 export function invite() {
@@ -154,7 +159,7 @@ export function invite() {
     } catch (error) {
       if (error.code === "gone" || error.status === 401) throw error;
       const known = await refresh("/api/people").then(places);
-      if (known?.here || known?.relays.length) throw error;
+      if (known && hasPlace(known)) throw error;
       f.homeless = true; // the last meeting place went away while this page was open
     }
   };
@@ -168,7 +173,7 @@ export function invite() {
     box?.select();
     toast("Press Ctrl+C or Cmd+C to copy it.");
   };
-  const homeless = f.homeless || (it && !it.here && !it.relays.length);
+  const homeless = f.homeless || (it && !hasPlace(it));
   return h(
     "div",
     { class: "note" },

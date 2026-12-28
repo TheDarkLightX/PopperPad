@@ -56,7 +56,10 @@ fn expect(right: bool, what: &str, said: &Json) -> Checked {
 }
 
 /// The exit code of a program and the JSON it printed, or its complaint as a string.
-fn run<A: AsRef<OsStr>>(program: &OsStr, args: impl IntoIterator<Item = A>) -> Checked<(i32, Json)> {
+fn run<A: AsRef<OsStr>>(
+    program: &OsStr,
+    args: impl IntoIterator<Item = A>,
+) -> Checked<(i32, Json)> {
     let done = Command::new(program).args(args).output();
     let done = done.map_err(|error| format!("{}: {error}", program.to_string_lossy()))?;
     let said = loads_utf8(&done.stdout)
@@ -93,32 +96,53 @@ impl Outside {
     /// Solve one game, then let the separate program check the certificate.
     fn certify(&self, case: &Case) -> Checked {
         let (game, made) = (file(&self.out, case.name), self.out.join(case.name));
-        let args = ["solve".as_ref(), "--game".as_ref(), game.as_os_str(), "--out".as_ref(), made.as_ref()];
+        let args = [
+            "solve".as_ref(),
+            "--game".as_ref(),
+            game.as_os_str(),
+            "--out".as_ref(),
+            made.as_ref(),
+        ];
         let (code, said) = self.python("arena.py", &args)?;
         expect(code == 0, case.name, &said)?;
         let (code, said) = self.recheck(&made)?;
         let start = |list| said.get(list).and_then(Json::as_array).map(<[Json]>::len);
         let holds = case.kind.holds();
         let wanted = (Some(usize::from(holds)), Some(usize::from(!holds)));
-        let found = (start("winning_concrete_roots"), start("losing_concrete_roots"));
-        expect(found == wanted && code == i32::from(!holds), case.name, &said)
+        let found = (
+            start("winning_concrete_roots"),
+            start("losing_concrete_roots"),
+        );
+        expect(
+            found == wanted && code == i32::from(!holds),
+            case.name,
+            &said,
+        )
     }
 
     /// 0: won and proven. 1: lost and proven. 2: this is no proof.
     fn recheck(&self, made: &Path) -> Checked<(i32, Json)> {
-        self.python("certificate_check.py", &[made.as_ref(), "certificate.json".as_ref()])
+        self.python(
+            "certificate_check.py",
+            &[made.as_ref(), "certificate.json".as_ref()],
+        )
     }
 
     /// The proof for a game that is safe must not pass for one that is not, even when the list of files is made to fit.
     fn refuse_borrowed(&self, safe: &str, unsafe_one: &str) -> Checked {
-        let (from, to) = (self.out.join(safe), self.out.join(format!("borrowed-{safe}")));
+        let (from, to) = (
+            self.out.join(safe),
+            self.out.join(format!("borrowed-{safe}")),
+        );
         fs::create_dir(&to).map_err(|error| error.to_string())?;
         for entry in fs::read_dir(&from).map_err(|error| error.to_string())? {
             let entry = entry.map_err(|error| error.to_string())?;
             copy(&entry.path(), &to.join(entry.file_name()))?;
         }
-        let read = |path: &Path| fs::read(path).map_err(|error| format!("{}: {error}", path.display()));
-        let name = |path: &Path| Checked::Ok(Ref::of(&read(path)?).to_string().split_off("sha256:".len()));
+        let read =
+            |path: &Path| fs::read(path).map_err(|error| format!("{}: {error}", path.display()));
+        let name =
+            |path: &Path| Checked::Ok(Ref::of(&read(path)?).to_string().split_off("sha256:".len()));
         let (game, list) = (to.join("game.json"), to.join("arena-binding.json"));
         let before = name(&game)?;
         copy(&self.out.join(unsafe_one).join("game.json"), &game)?;
@@ -128,10 +152,29 @@ impl Outside {
         expect(code == 2, "a borrowed certificate was accepted", &said)
     }
 
-    fn synth(&self, step: &str, problem: &Path, made: &Path, more: &[&OsStr]) -> Checked<(i32, Json)> {
-        let start = ["--no-kb".as_ref(), "synth".as_ref(), step.as_ref(), problem.as_os_str()];
-        let target = ["--target".as_ref(), "rust".as_ref(), "--out".as_ref(), made.as_os_str()];
-        run(self.binary.as_os_str(), start.iter().chain(&target).chain(more))
+    fn synth(
+        &self,
+        step: &str,
+        problem: &Path,
+        made: &Path,
+        more: &[&OsStr],
+    ) -> Checked<(i32, Json)> {
+        let start = [
+            "--no-kb".as_ref(),
+            "synth".as_ref(),
+            step.as_ref(),
+            problem.as_os_str(),
+        ];
+        let target = [
+            "--target".as_ref(),
+            "rust".as_ref(),
+            "--out".as_ref(),
+            made.as_os_str(),
+        ];
+        run(
+            self.binary.as_os_str(),
+            start.iter().chain(&target).chain(more),
+        )
     }
 
     /// Derive the table again and compare it with the program that is checked in.
@@ -140,12 +183,26 @@ impl Outside {
         let (code, said) = self.synth("run", &problem, &made, &[])?;
         expect(code == 0, "no program for the table", &said)?;
         let receipt = self.out.join("verdict.receipt.json");
-        let (code, said) = self.synth("verify", &problem, &made, &["--receipt".as_ref(), receipt.as_ref()])?;
+        let (code, said) = self.synth(
+            "verify",
+            &problem,
+            &made,
+            &["--receipt".as_ref(), receipt.as_ref()],
+        )?;
         let all = said.get("inputs_checked").and_then(Json::as_u64) == Some(128);
-        expect(code == 0 && all, "the derived table was not confirmed", &said)?;
-        let text = fs::read_to_string(made.join("transition.rs")).map_err(|error| error.to_string())?;
+        expect(
+            code == 0 && all,
+            "the derived table was not confirmed",
+            &said,
+        )?;
+        let text =
+            fs::read_to_string(made.join("transition.rs")).map_err(|error| error.to_string())?;
         let same = text == include_str!("../made/verdict.rs");
-        expect(same, "made/verdict.rs is not what the synthesiser writes", &Json::Null)
+        expect(
+            same,
+            "made/verdict.rs is not what the synthesiser writes",
+            &Json::Null,
+        )
     }
 
     /// With one input turned round, two lines of the rule contradict each other, and there is no program at all.
@@ -164,15 +221,22 @@ impl Outside {
         export(cases, &self.out)?;
         everywhere(cases.len(), |at| self.certify(&cases[at]))?;
         let count = cases.len();
-        say(&format!("{count} games solved, and the separate checker accepts every certificate"));
+        say(&format!(
+            "{count} games solved, and the separate checker accepts every certificate"
+        ));
         self.refuse_borrowed("sealed-two-honest-of-three", "sealed-the-page-is-trusted")?;
         self.refuse_borrowed("access-longest-wait-first", "access-new-seats-first")?;
         say("2 certificates borrowed from another game, both refused");
         self.derive()?;
         say("the table of outcomes derived again from its rule, the same program as the one checked in");
         let changed = changed();
-        everywhere(changed.len(), |at| self.no_program(at, &problem(&changed[at])))?;
-        say(&format!("{} changes of one word in that rule, all noticed", changed.len()));
+        everywhere(changed.len(), |at| {
+            self.no_program(at, &problem(&changed[at]))
+        })?;
+        say(&format!(
+            "{} changes of one word in that rule, all noticed",
+            changed.len()
+        ));
         Ok(())
     }
 }

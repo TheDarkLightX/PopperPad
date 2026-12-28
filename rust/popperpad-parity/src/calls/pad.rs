@@ -8,13 +8,14 @@ use crate::arguments::{flag, integer, list, map, optional_text, texts};
 use crate::{bytes, rejected, text, Answer};
 use popperpad::cli;
 use popperpad::cli::importer::{self, Import};
+use popperpad::fetch::Page;
 use popperpad::outbox::{Handler, Outbox};
 use popperpad::pad::{Added, Commit, Pad, Published};
 use popperpad::rich::Screen;
 use popperpad_core::commit::{CommitHeader, Payload};
 use popperpad_core::json::{dumps, loads, Layout};
 use popperpad_core::outbox::{CommittedEffect, DeliveryAttempt};
-use popperpad_core::{codec, object, Error, Json, Result};
+use popperpad_core::{codec, object, Error, Json, Map, Result};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -49,6 +50,9 @@ struct Session {
     files: String,
     pad: Pad,
     screen: Screen,
+    /// What the next page is, and which pages were asked for.
+    page: Json,
+    asked: RefCell<Vec<Json>>,
 }
 
 /// A second passes every time that someone asks, so that the answers show who asks and how often.
@@ -91,6 +95,8 @@ impl Session {
             pad: open(&root, &time),
             files: String::new(),
             screen: screen(&Json::Null),
+            page: Json::Null,
+            asked: RefCell::default(),
             time,
             root,
         }
@@ -263,6 +269,11 @@ impl Session {
                 self.screen = screen(&given[0]);
                 Json::Null
             }
+            "page" => {
+                self.page = given[0].clone();
+                Json::Null
+            }
+            "asked" => self.asked.take().into(),
             "ask_node" => {
                 let node = Node::start(list(&given[1]));
                 let arguments: Vec<String> = texts(&given[0]);
@@ -297,6 +308,7 @@ impl Session {
             errors: &mut errors,
             clock: Rc::new(move || tick(&time, &root)),
             screen: self.screen,
+            fetch: &|page| self.fetch(page),
         };
         let read = if program == "popperpad" {
             cli::Arguments::read(&mut arguments).map(|given| cli::run(given, &mut shell))
@@ -313,6 +325,29 @@ impl Session {
         });
         let [output, errors] = shown;
         Ok(vec![Json::from(u64::from(code)), output, errors].into())
+    }
+
+    /// Give the page that a step has set, and note what was asked.
+    fn fetch(&self, page: &Page) -> Result<(u16, Vec<u8>)> {
+        let headers = page.headers.iter();
+        let headers = headers.map(|(name, value)| (name.to_lowercase(), Json::from(*value)));
+        self.asked.borrow_mut().push(object! {
+            "url" => page.url,
+            "headers" => headers.collect::<Map>(),
+            "seconds" => page.silence.as_secs(),
+        });
+        match &self.page {
+            Json::Null => Err(Error::new("OSError", "no network")),
+            Json::Str(problem) => Err(Error::new("BadStatusLine", problem)),
+            answer => {
+                let answer = list(answer);
+                let status = answer[0].as_u64().and_then(|status| status.try_into().ok());
+                let mut body = bytes(&answer[1]);
+                body.extend(b" ".repeat(answer[2].as_u64().map_or(0, |count| count as usize)));
+                body.truncate(page.limit as usize);
+                Ok((status.expect("a status"), body))
+            }
+        }
     }
 
     fn outbox(&self) -> Result<Outbox<'_>> {
