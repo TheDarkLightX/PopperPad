@@ -928,7 +928,7 @@ fn an_unclear_lock_is_tried_again_unless_somebody_has_opened() {
                 open_all(&mut world, &game, 0, &sealed);
                 world.stamp(&game, &two);
             }
-            world.now = span.due + 500;
+            world.now = span.due;
             world.check_in(&game, &two);
             let done = world.host(&game, "host");
             if opened {

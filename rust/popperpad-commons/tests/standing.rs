@@ -86,6 +86,10 @@ fn games_and_orders_become_deeds() {
     relay_round(&mut world, &runs, 0, &[("ana", 4), ("ben", 2)]);
     // The second round starts at 4. Ben gets no further, Ana does.
     relay_round(&mut world, &runs, 1, &[("ana", 7), ("ben", 4)]);
+    // Reaching the record again moves nothing, and what a host does in its own game is no find.
+    relay_round(&mut world, &runs, 2, &[("ben", 7)]);
+    relay_round(&mut world, &runs, 3, &[("host", 9)]);
+    assert_eq!(world.read(&runs).history.record, Some(9));
     world.now = 4_000;
     let claim = world.open("host", &later(duel(), 4_100));
     relay_round(&mut world, &claim, 0, &[("ben", 1), ("ana", 0)]);

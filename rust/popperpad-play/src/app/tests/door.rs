@@ -1,6 +1,5 @@
 //! Tickets and codes.
 
-use super::super::open;
 use super::*;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -161,7 +160,8 @@ fn files_that_a_crash_left_are_swept_away() {
     for name in names {
         fs::write(home.path().join(name), "x").expect("a file");
     }
-    open::sweep(home.path());
+    let app = App::start(Arc::new(Fake::new()), home.path(), Some(0));
+    app.expect("an app").stop();
     let left = names.map(|name| home.path().join(name).exists());
     assert_eq!(left, [false, true, true, true]);
 }

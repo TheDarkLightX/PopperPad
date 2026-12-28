@@ -37,6 +37,8 @@ const COLBOURN_33: &str = "https://www.data2intelligence.de/ColbournTables/t3v3.
 const BROUWER: &str = "https://aeb.win.tue.nl/codes/Andw.html";
 const STRAUS: &str = "https://arxiv.org/abs/2509.00128";
 const ETP: &str = "https://arxiv.org/abs/2512.07087";
+const QUEENS: &str = "https://oeis.org/A088202";
+const SORTING: &str = "https://bertdobbelaere.github.io/sorting_networks.html";
 
 macro_rules! rows {
     ($family:expr, $counts:expr, $source:expr, [$(($case:expr, $known:expr)),* $(,)?]) => {
@@ -208,6 +210,52 @@ const CODES: [Record; 8] = rows!(
     ]
 );
 
+const QUEEN_ROWS: [Record; 5] = rows!(
+    "colouring",
+    "colours",
+    QUEENS,
+    [
+        ("8 by 8 queen board", Known::Proved(9)),
+        ("10 by 10 queen board", Known::Proved(11)),
+        ("12 by 12 queen board", Known::Proved(12)),
+        ("26 by 26 queen board", Known::Proved(26)),
+        ("27 by 27 queen board", Known::Open),
+    ]
+);
+
+/// Proved up to 12 wires, the best known above.
+const SORTING_ROWS: [Record; 6] = rows!(
+    "sorting-network",
+    "comparators",
+    SORTING,
+    [
+        ("8 wires", Known::Proved(19)),
+        ("10 wires", Known::Proved(29)),
+        ("12 wires", Known::Proved(39)),
+        (
+            "13 wires",
+            Known::Best {
+                value: 45,
+                bound: Some(43)
+            }
+        ),
+        (
+            "15 wires",
+            Known::Best {
+                value: 56,
+                bound: Some(51)
+            }
+        ),
+        (
+            "16 wires",
+            Known::Best {
+                value: 60,
+                bound: Some(55)
+            }
+        ),
+    ]
+);
+
 const OPEN: [Record; 2] = [
     Record {
         family: "erdos-straus",
@@ -238,6 +286,8 @@ pub fn all() -> impl Iterator<Item = &'static Record> {
         .chain(&COLBOURN_2)
         .chain(&COLBOURN_3)
         .chain(&CODES)
+        .chain(&QUEEN_ROWS)
+        .chain(&SORTING_ROWS)
         .chain(&OPEN)
 }
 
@@ -261,6 +311,26 @@ mod tests {
             assert_eq!(
                 record.known,
                 Known::Proved(u64::from(crate::labs::LOWEST[length - 3]))
+            );
+        }
+        for record in QUEEN_ROWS
+            .iter()
+            .filter(|r| matches!(r.known, Known::Proved(_)))
+        {
+            let n: usize = record.case.split(' ').next().unwrap().parse().unwrap();
+            assert_eq!(
+                record.known,
+                Known::Proved(u64::from(crate::colouring::QUEENS[n - 1]))
+            );
+        }
+        for record in SORTING_ROWS
+            .iter()
+            .filter(|r| matches!(r.known, Known::Proved(_)))
+        {
+            let n: usize = record.case.split(' ').next().unwrap().parse().unwrap();
+            assert_eq!(
+                record.known,
+                Known::Proved(u64::from(crate::sorting::FEWEST[n - 2]))
             );
         }
         for record in all() {

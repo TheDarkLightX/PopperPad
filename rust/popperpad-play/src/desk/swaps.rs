@@ -168,6 +168,13 @@ impl LocalDesk {
         object! {
             "ref" => order.id, "name" => order.text.as_str(), "size" => keep.size, "owner" => self.person(&order.author),
             "keeper" => order.to.map(|who| self.person(&who)), "mine" => order.author == self.engine.me(),
+            "state" => match deal.state {
+                State::Open | State::Waiting => "asked",
+                State::Running => "kept",
+                State::Done => "done",
+                State::Refused => "refused",
+                State::Missed => "late",
+            },
             "passed" => deal.paid(), "missed" => deal.lost(), "next_check" => next,
             "until" => order.due + keep.every * keep.times, "price" => order.price,
             "here" => self.engine.kept_file(keep).is_some(),

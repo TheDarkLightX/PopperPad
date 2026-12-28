@@ -203,7 +203,9 @@ function story(p) {
       ? `You accept up to ${num(limit)} of theirs.`
       : p.owes_me
         ? "You went first: they haven't worked for you yet."
-        : "They haven't worked for you yet, so you'd be going first.",
+        : p.i_owe
+          ? "It's your turn to help."
+          : "They haven't worked for you yet, so you'd be going first.",
   ];
 }
 
@@ -447,7 +449,7 @@ function dealRow(order) {
         { class: "muted" },
         !order.mine ? ["For ", who(order.from), ". "] : order.to ? ["To ", who(order.to), ". "] : "To anybody. ",
         (order.mine ? MINE : THEIRS)[order.state] ?? "",
-        order.price > 0 && ` For ${order.pay_text}.`,
+        order.price > 0 && !["refused", "late"].includes(order.state) && ` For ${order.pay_text}.`,
         more && [" ", more.button],
       ),
       more && more.body,
@@ -597,7 +599,8 @@ function offerForm() {
       "offer",
       { what: f.what, text: f.text.trim(), units: f.units || 0, until: Math.round(now()) + f.days * 86400 },
       "Your offer is up.",
-    ).then(() => {
+    ).then((got) => {
+      if (!got) return; // what was typed stays, to be put right
       delete app.forms.offer;
       app.open.delete("offer");
       repaint();
@@ -698,6 +701,13 @@ function circle(it) {
   );
 }
 
+const KEPT = {
+  asked: " has not said yes yet.",
+  refused: " said no. You owe nothing for it.",
+  late: " did not show it in time.",
+  done: " kept it for you to the end.",
+};
+
 function shelf(items, people) {
   const f = (app.forms.keep ??= { path: "", to: people[0]?.id, days: 30, price: 10 });
   const go = () => {
@@ -711,7 +721,8 @@ function shelf(items, people) {
       "keep",
       { to: f.to, path: f.path.trim(), every: 86400, times: f.days, price: f.price },
       "Asked.",
-    ).then(() => {
+    ).then((got) => {
+      if (!got) return; // what was typed stays, to be put right
       delete app.forms.keep;
       app.open.delete("keep");
       repaint();
@@ -797,15 +808,18 @@ function shelf(items, people) {
                   { class: "muted" },
                   size(item.size),
                   ". ",
-                  item.mine ? [who(item.keeper), " keeps it for you"] : ["You keep it for ", who(item.owner)],
-                  ".",
+                  item.mine
+                    ? [who(item.keeper), KEPT[item.state] ?? " keeps it for you."]
+                    : ["You keep it for ", who(item.owner), item.here ? "." : ". It is still on its way to you."],
                 ),
               ),
               h(
                 "p",
                 {},
-                `Still there on ${num(item.passed)} of ${many(item.passed + item.missed, "day")}. `,
-                h("span", { class: "muted" }, `Next look ${when(item.next_check)}, until ${when(item.until)}.`),
+                item.passed + item.missed > 0 &&
+                  `Still there on ${num(item.passed)} of ${many(item.passed + item.missed, "day")}. `,
+                ["asked", "kept"].includes(item.state ?? "kept") &&
+                  h("span", { class: "muted" }, `Next look ${when(item.next_check)}, until ${when(item.until)}.`),
               ),
             ),
           ),

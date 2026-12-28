@@ -135,7 +135,7 @@ fn sums() -> Vec<Json> {
         (sweep(100), 2 * 7 * 30),
         (sweep(20), 2 * 7 * 20),
         (object! {"play" => "duel", "pot" => 500}, 500),
-        (object! {"play" => "field", "pot" => 500}, 0),
+        (object! {"play" => "field", "pot" => 500}, 500),
     ] {
         sums.push(object! {"form" => form, "most" => most});
     }

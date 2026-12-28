@@ -57,7 +57,7 @@ fn main() {
     let folder = tempfile::tempdir().expect("a folder");
     let start = 1_790_000_000;
     let now = Arc::new(AtomicU64::new(start));
-    let store = Arc::new(open_home(folder.path()).expect("a home"));
+    let store = Arc::new(open_home(&folder.path().join("home")).expect("a home"));
     let clock = {
         let now = now.clone();
         Clock::of(move || now.load(Ordering::SeqCst))
@@ -137,7 +137,7 @@ fn main() {
     drop(engine);
     drop(store);
     timed("start again from the disk, with the first turn", 1, || {
-        let store = Arc::new(open_home(folder.path()).expect("a home"));
+        let store = Arc::new(open_home(&folder.path().join("home")).expect("a home"));
         let crew = Crew::new(&store).expect("a crew");
         let engine = Engine::new(store, Clock::of(move || span.due + 70), crew).expect("an engine");
         engine.tick().expect("a turn");

@@ -1104,6 +1104,47 @@ theorem nobody_waits_for_ever_on_full_pages (pot room k r rounds : ℕ) (fits : 
     obtain ⟨a, ha, rfl⟩ := List.mem_map.mp ht
     exact front n a ha
 
+/-- **Somebody who never got onto a page can be kept out for ever.** Only people on a page are remembered. With
+twice as many known seats as there is room for, here two for one place, the two take turns, and from round 2
+on whoever's turn it is has waited strictly longer than the newcomer, seat 2, who asks every time. -/
+theorem a_full_house_can_keep_a_newcomer_out (n : ℕ) (later : 2 ≤ n) :
+    let pages : ℕ → List (Place ℕ × ℕ × ℕ) := fun n => [(.seat (n % 2), 0, 1)]
+    lastAt (history 1 pages n) n (.seat (n % 2)) < lastAt (history 1 pages n) n (.seat 2) := by
+  intro pages
+  have served : ∀ n t, after (history 1 pages n) n 1 (pages n) t = if t = .seat (n % 2) then some (n + 1) else history 1 pages n t := by
+    intro n t
+    unfold after
+    by_cases c : t = .seat (n % 2)
+    · have here : ∃ r ∈ pages n, r.1 = t := ⟨(.seat (n % 2), 0, 1), by simp [pages], c.symm⟩
+      have some : 0 < partOf (lastAt (history 1 pages n) n) 1 (pages n) t := by
+        subst c
+        simp [partOf, names, pages, firsts, sitting, total, fill, level, levelFrom, dealt, topUp]
+      rw [if_pos here, if_pos some, if_pos c]
+    · have away : ¬ ∃ r ∈ pages n, r.1 = t := by
+        rintro ⟨r, hr, e⟩
+        simp only [pages, List.mem_singleton] at hr
+        exact c (by rw [← e, hr])
+      rw [if_neg away, if_neg c]
+  have state : ∀ n, 2 ≤ n → history 1 pages n (.seat (n % 2)) = some (n - 1) ∧ history 1 pages n (.seat ((n + 1) % 2)) = some n ∧
+      history 1 pages n (.seat 2) = none := by
+    intro n h
+    induction n, h using Nat.le_induction with
+    | base =>
+      have one : ∀ t, history 1 pages 1 t = if t = .seat 0 then some 1 else none := served 0
+      have two : ∀ t, history 1 pages 2 t = if t = .seat 1 then some 2 else history 1 pages 1 t := served 1
+      simp [one, two]
+    | succ n h ih =>
+      obtain ⟨a, b, c⟩ := ih
+      have turn : (n + 1 + 1) % 2 = n % 2 := by omega
+      have other : (n + 1) % 2 ≠ n % 2 := by omega
+      have two : 2 ≠ n % 2 := by omega
+      have step : ∀ t, history 1 pages (n + 1) t = if t = .seat (n % 2) then some (n + 1) else history 1 pages n t := served n
+      simp only [step, turn]
+      refine ⟨by simp [other, b], by simp, by simp [two, c]⟩
+  obtain ⟨a, _, c⟩ := state n later
+  simp only [lastAt, a, c, Option.getD_some, Option.getD_none]
+  omega
+
 /-- The bound is exact. Three seats, one shard, everybody asks every time: the third is served in the third
 round and not before. -/
 theorem the_wait_can_be_that_long :

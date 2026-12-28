@@ -35,6 +35,8 @@ pub struct Books {
     wanted: BTreeSet<Ref>,
     /// Everybody with a part in a request.
     people: BTreeSet<Key>,
+    /// Every line about swaps. The engine sees each line once as it arrives, so none is read from the disk again.
+    lines: BTreeMap<Ref, Arc<Entry>>,
     /// Pieces of files that are not kept any more.
     released: BTreeSet<Ref>,
 }
@@ -94,21 +96,20 @@ pub fn valid(line: &Entry) -> Result<()> {
 impl Engine {
     /// Note a line that can change who owes whom. Any line of somebody with an open request does: its date shows that
     /// they were awake, and so what they missed.
-    pub(crate) fn note_swap(&self, entry: &Entry) {
+    pub(crate) fn note_swap(&self, entry: &Arc<Entry>) {
         let mut books = lock(&self.books);
-        let about = credit::KINDS.contains(&entry.kind.as_str()) || entry.kind == "settle";
-        books.stale |= about || books.people.contains(&entry.feed);
+        if credit::KINDS.contains(&entry.kind.as_str()) {
+            books.lines.insert(entry.id, entry.clone());
+            books.stale = true;
+        }
+        books.stale |= entry.kind == "settle" || books.people.contains(&entry.feed);
     }
 
     /// Everybody's lines about swaps, and when each of them last wrote anything. That date decides what is late.
-    fn swap_feeds(&self) -> Result<BTreeMap<Key, credit::Feed>> {
-        let mut lines = Vec::new();
-        for kind in credit::KINDS {
-            lines.extend(self.store.of_kind(kind)?);
-        }
+    fn swap_feeds(&self, lines: &BTreeMap<Ref, Arc<Entry>>) -> Result<BTreeMap<Key, credit::Feed>> {
         let heads = self.store.heads()?;
         let whole = heads.iter().filter(|head| head.split.is_none()).map(|head| (head.feed, head.at));
-        let mut feeds = credit::checked(lines, whole);
+        let mut feeds = credit::checked(lines.values().cloned(), whole);
         // Somebody who told two stories is read up to the point where they part, for which every line is needed.
         for head in heads.iter().filter(|head| head.split.is_some()) {
             feeds.extend(credit::feeds(self.store.feed(&head.feed, 0, usize::MAX >> 1)?));
@@ -123,7 +124,7 @@ impl Engine {
         if let Some(book) = books.book.as_ref().filter(|_| !books.stale) {
             return book.clone();
         }
-        let feeds = match self.swap_feeds() {
+        let feeds = match self.swap_feeds(&books.lines) {
             Ok(feeds) => feeds,
             Err(error) => {
                 // An empty book would look as if nobody owed anybody anything, so the last good one stays.

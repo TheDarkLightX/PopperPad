@@ -252,7 +252,7 @@ impl Draw {
     }
 
     fn outcomes(&self, from: &State) -> u64 {
-        let mut ends = BTreeSet::new();
+        let (mut ends, mut seen) = (BTreeSet::new(), BTreeSet::from([*from]));
         let mut next = vec![*from];
         while let Some(s) = next.pop() {
             for (step, to) in self.moves(&s).1 {
@@ -262,7 +262,7 @@ impl Draw {
                         ends.insert(Some((honest - from.known, others)));
                     }
                     // Before another honest value is out, nobody can choose with an eye on it.
-                    (Move::Pass { drop: 0, .. }, _) => next.push(to),
+                    (Move::Pass { drop: 0, .. }, _) if seen.insert(to) => next.push(to),
                     _ => {}
                 }
             }

@@ -31,12 +31,11 @@ pub const STATES: [&str; 18] = [
     "pond",
 ];
 /// Fields that only this desk adds. In the state "bare" the page has to work without them.
-const EXTRA: [&str; 18] = [
+const EXTRA: [&str; 23] = [
     "pay",
     "steps",
     "clock",
     "faces",
-    "example_answer",
     "finds",
     "fields",
     "piece",
@@ -50,6 +49,12 @@ const EXTRA: [&str; 18] = [
     "source",
     "cut",
     "measure",
+    "next_round",
+    "sharing",
+    "outcome",
+    "line",
+    "room",
+    "blind",
 ];
 /// What a stranger might send to break the page: marks that turn text around, tags, a bell, a tower of accents.
 const HOSTILE: &str =
@@ -232,6 +237,11 @@ impl Scene {
         self.state.starts_with("first") || self.state == "off"
     }
 
+    /// Grows with every change that open pages should hear of.
+    fn stamp(&self) -> u64 {
+        2 * self.version + u64::from(self.first_job_done())
+    }
+
     /// Whether the first job has been over for a moment.
     fn first_job_done(&self) -> bool {
         self.turned_on.is_some_and(|start| millis() - start > 1_200)
@@ -334,7 +344,7 @@ impl Desk for Lake {
     }
 
     fn changes(&self, after: u64, patience: Duration) -> (u64, Vec<Json>) {
-        let same = |scene: &mut Scene| scene.version <= after;
+        let same = |scene: &mut Scene| scene.stamp() <= after;
         let waited = self
             .changed
             .wait_timeout_while(self.scene(), patience, same);
@@ -342,7 +352,7 @@ impl Desk for Lake {
         if late.timed_out() {
             return (after, Vec::new());
         }
-        (scene.version, vec![object! {"type" => "home"}])
+        (scene.stamp(), vec![object! {"type" => "home"}])
     }
 
     fn watched(&self, _open: bool) {}

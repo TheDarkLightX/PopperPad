@@ -32,7 +32,6 @@ def place(parcel, vans, limit):
             return i
     return len(vans)
 ";
-const BEST_RULER: [u32; 11] = [0, 1, 4, 13, 28, 33, 47, 54, 64, 70, 72];
 
 /// Goldbach's other guess: an odd number that is not prime is a prime plus twice a square.
 pub fn breaks_other_guess(n: u64) -> bool {
@@ -210,7 +209,7 @@ impl Scene {
             let usual = object! {
                 "ref" => name, "title" => title, "play" => play, "family" => family, "host" => host,
                 "state" => "open", "opens" => now - 9 * DAY, "unit" => "units", "record" => Json::Null,
-                "target" => Json::Null, "joined" => self.joined.iter().any(|joined| joined == name),
+                "target" => Json::Null, "measure" => Json::Null, "joined" => self.joined.iter().any(|joined| joined == name),
                 "watch" => ASKED.contains(&name).then(|| self.timed.iter().any(|timed| timed == name)),
             };
             with(usual, own)
@@ -239,7 +238,7 @@ impl Scene {
                 object! {
                     "round" => 6, "rounds" => 14, "closes_at" => now + 19 * HOUR,
                     "pay_text" => "1,000 units for each test saved", "pot_left" => 2_000, "progress" => progress(7, 9),
-                    "record" => 7, "target" => 9, "people" => 12, "cause" => "Safer devices",
+                    "record" => 7, "target" => 9, "measure" => "tests saved", "people" => 12, "cause" => "Safer devices",
                 },
             ),
             one(
@@ -299,7 +298,7 @@ impl Scene {
                 object! {
                     "state" => "stopped", "round" => 4, "rounds" => 10, "closes_at" => now - DAY,
                     "pay_text" => "50 units for each step quieter", "pot_left" => 1_100, "progress" => progress(18, 40),
-                    "record" => 18, "target" => 40, "people" => 9, "cause" => "Clearer signals",
+                    "record" => 18, "target" => 40, "measure" => "steps quieter", "people" => 9, "cause" => "Clearer signals",
                 },
             ),
             one(
@@ -323,7 +322,20 @@ impl Scene {
             };
             made.insert(0, one("hostile", "", "sweep", "stern", TEAL, own));
         }
-        self.posted.iter().cloned().chain(made).collect()
+        let next = |game: Json| {
+            let more = number(&game, "round") + 1 < number(&game, "rounds");
+            let next = match text(&game, "state") {
+                "soon" => Some(number(&game, "opens")),
+                "open" if more => Some(number(&game, "closes_at")),
+                _ => None,
+            };
+            with(game, object! {"next_round" => next})
+        };
+        self.posted
+            .iter()
+            .cloned()
+            .chain(made.into_iter().map(next))
+            .collect()
     }
 
     /// One problem with everything about it. The board shows this person's neighbours, or everybody.
@@ -344,7 +356,9 @@ impl Scene {
             _ => vec![CURLEW, OWL, FISHER],
         };
         let own = object! {
-            "readable" => true, "waiting" => name == "even", "witnesses" => witnesses, "rules" => rules(text(&found, "play")), "steps" => steps(&found), "faults" => Vec::<Json>::new(),
+            "readable" => true, "waiting" => name == "even",
+            "stranger" => self.timed.iter().any(|timed| timed == name),
+            "mine" => (name == "vans").then(|| object! {"score" => 8_412, "by_hand" => true}), "witnesses" => witnesses, "rules" => rules(text(&found, "play")), "steps" => steps(&found), "faults" => Vec::<Json>::new(),
             "rounds" => Vec::<Json>::new(), "board" => Vec::<Json>::new(), "about" => "",
             "source" => format!("game {name} · family {} · 0e57c1", text(&found, "family")),
             "clock" => object! {
@@ -395,6 +409,25 @@ impl Scene {
         let unreadable = || refuse("We could not read that.", None, "shape", 400);
         let draft = body.get("draft").ok_or_else(unreadable)?;
         let now = now();
+        let work = number(draft, "work");
+        if body.get("look").is_some_and(Json::is_truthy) {
+            // Every kind is cut like this here: a thousand numbers in a patch, ten thousand patches at most.
+            let count = number(draft, "count").clamp(1, 10_000);
+            let (rounds, sweep) = (number(draft, "rounds"), text(draft, "play") == "sweep");
+            let most = if sweep {
+                let given = count.min(number(draft, "budget").saturating_mul(rounds));
+                given
+                    .saturating_mul(1_000)
+                    .saturating_mul(number(draft, "rate"))
+            } else {
+                number(draft, "pot")
+            };
+            return Ok(object! {
+                "most" => most, "size" => if sweep { 1_000 } else { 1 }, "count" => if sweep { count } else { 1 },
+                "opens" => now + HOUR, "ends" => now + HOUR + work.saturating_mul(rounds + 1),
+                "witnesses" => if sweep { Vec::new() } else { vec![HERON, ANA, SAM] },
+            });
+        }
         let own = object! {
             "ref" => "mine", "title" => text(draft, "title"), "play" => text(draft, "play"),
             "family" => text(draft, "family"), "host" => ME, "joined" => false, "state" => "soon",
@@ -451,7 +484,7 @@ fn sweep(name: &str, game: &Json) -> Json {
         object! {
             "n" => n, "state" => "done", "close" => closes - (round - n) * 6 * HOUR, "by" => Json::Null,
             "best" => Json::Null, "units" => 42 * size, "paid" => 42 * size,
-            "note" => format!("{} of 42 patches came back", 42 - n % 3),
+            "note" => format!("{} of 42 patches came back", 42 - n % 3), "sharing" => 8,
         }
     });
     let pay = object! {
@@ -521,6 +554,7 @@ fn relay(name: &str, game: &Json) -> Json {
             "n" => n, "state" => "done", "close" => closes - (round - n) * DAY, "by" => at.map(|at| moves[at].2),
             "best" => at.map(|at| moves[at].1), "units" => 0,
             "paid" => at.map_or(0, |at| (moves[at].1 - before(at)) * each), "note" => note,
+            "sharing" => u32::from(at.is_some()),
         }
     });
     let fault = object! {
@@ -549,7 +583,6 @@ fn duel(name: &str) -> Json {
             },
             "about" => "Rulers like this place radio telescopes, so that every pair of dishes measures something new. \
                  The best one known has 11 marks and is 72 long. Is there a shorter one?",
-            "example_answer" => BEST_RULER.to_vec(),
         };
     }
     let table = object! {
@@ -568,7 +601,6 @@ fn duel(name: &str) -> Json {
                  equals b\u{a0}•\u{a0}a.",
         },
         "about" => "A classroom question. Many people feel that if brackets don't matter, order can't matter either.",
-        "example_answer" => vec![vec![0, 0], vec![1, 1]],
     }
 }
 

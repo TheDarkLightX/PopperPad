@@ -8,6 +8,7 @@
 //! score above 0 breaks the claim). An answer that only equals the number to beat is valid and scores 0.
 
 mod codes;
+mod colouring;
 mod covering;
 mod golomb;
 mod labs;
@@ -19,6 +20,7 @@ mod read;
 pub mod records;
 mod rng;
 mod sat;
+mod sorting;
 mod straus;
 pub mod templates;
 #[cfg(test)]
@@ -149,6 +151,8 @@ pub fn all() -> &'static [&'static dyn Family] {
         &codes::Codes,
         &magma::Magma,
         &sat::Sat,
+        &sorting::Sorting,
+        &colouring::Colouring,
         &pocket::Pocket,
     ]
 }

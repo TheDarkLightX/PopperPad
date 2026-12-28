@@ -8,8 +8,8 @@ use popperpad_commons::entry::{self, Draft, Entry};
 use popperpad_commons::facts::{gather, Facts, Mark, Reach, Shown, World};
 use popperpad_commons::pages::Deal;
 use popperpad_commons::pay::{per_unit, relay, share, Prices};
-use popperpad_commons::rounds::History;
-use popperpad_commons::seats::{deal, level, LOBBY};
+use popperpad_commons::rounds::{admitted, History};
+use popperpad_commons::seats::{deal, level, LOBBY, MOST_SEATED};
 use popperpad_commons::seed::Bytes;
 use popperpad_commons::shelf::once_in;
 use popperpad_commons::terms::{Clock, Play, Reward, Terms};
@@ -200,6 +200,46 @@ fn a_history_remembers_who_was_served() {
             let theirs: Vec<Option<u64>> = list(after).iter().map(maybe).collect();
             assert_eq!(mine[..], theirs, "round {n} of {row:?}");
         }
+    }
+}
+
+/// The limit that `a_full_house_can_keep_a_newcomer_out` proves for a page with room for one, at full size. Only people
+/// on a page are remembered, so somebody who never got onto one has waited since this very round, every time.
+#[test]
+fn twice_as_many_seats_as_fit_can_keep_a_newcomer_out() {
+    let person = |n: usize| {
+        let mut bytes = [0; 32];
+        bytes[..8].copy_from_slice(&(n as u64).to_be_bytes());
+        Key(bytes)
+    };
+    let (terms, known) = (game(1), 2 * MOST_SEATED);
+    let newcomer = person(known);
+    let mut history = History::default();
+    let mut round = |n: u64, people: usize| {
+        let seats: BTreeMap<Key, String> = (0..people)
+            .map(|i| (person(i), person(i).to_string()))
+            .collect();
+        let page = admitted(&terms, n, &history, &seats);
+        history.dealt(&Deal {
+            game: terms.id,
+            round: n,
+            asks: Vec::new(),
+            seats: page.iter().map(|who| (*who, who.to_string())).collect(),
+            dealt: page.iter().map(|who| (*who, vec![0])).collect(),
+            basis: Default::default(),
+        });
+        page
+    };
+    let mut seen = BTreeSet::new();
+    let mut n = 0;
+    while seen.len() < known {
+        seen.extend(round(n, known));
+        n += 1;
+    }
+    for later in n..n + 200 {
+        let page = round(later, known + 1);
+        assert_eq!(page.len(), MOST_SEATED);
+        assert!(!page.contains(&newcomer), "round {later}");
     }
 }
 

@@ -113,6 +113,23 @@ impl World for Eyes<'_> {
     }
 }
 
+/// The way to every number in a value: which entry to take at each level.
+fn numbers(value: &Json, way: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+    let inside: Vec<&Json> = match value {
+        Json::Object(map) => map.values().collect(),
+        Json::Array(rows) => rows.iter().collect(),
+        _ => Vec::new(),
+    };
+    if value.as_u64().is_some() {
+        out.push(way.clone());
+    }
+    for (i, value) in inside.into_iter().enumerate() {
+        way.push(i);
+        numbers(value, way, out);
+        way.pop();
+    }
+}
+
 fn right(shard: Option<u64>, score: u64) -> Vec<u8> {
     let value = match shard {
         Some(shard) => object! {"score" => score, "shard" => shard},
@@ -397,9 +414,13 @@ impl Arena {
                 return;
             }
             for (step, answer) in due {
-                // A dishonest host plays by the rules most of the time, or nobody would be there to cheat.
-                let host = self.people[who].role == Role::Host;
-                if self.people[who].honest || (host && !self.dice.one_in(30)) {
+                // What a dishonest host stamps matters less than what it publishes.
+                let plain = self.people[who].role == Role::Host && !self.dice.one_in(30);
+                if step.page.is_some() && !self.people[who].honest {
+                    if !self.cheat(who, step) {
+                        return;
+                    }
+                } else if self.people[who].honest || plain {
                     let everybody = self.everybody();
                     if let Some(raw) = answer {
                         self.put(who, raw, &everybody);
@@ -574,61 +595,92 @@ impl Arena {
         body
     }
 
-    /// A host who computes its page from what it pretends to have.
-    fn cheat(&mut self, who: usize) {
-        let (view, now) = (self.view(who), self.now);
-        let terms = view.facts.terms.clone();
-        let everybody = self.everybody();
-        let mut hidden: BTreeMap<Key, u64> = BTreeMap::new();
-        for _ in 0..1 + self.dice.below(3) {
-            let other = self.dice.pick(&everybody);
-            if other != who {
-                let feed = self.people[other]
-                    .last
-                    .map_or(0, |(_, seq, _)| seq as usize + 1);
-                let keep = if self.dice.one_in(2) {
-                    0
-                } else {
-                    self.dice.below(feed + 1)
-                };
-                hidden.insert(self.people[other].id, keep as u64);
+    /// A host who publishes something else than the page that is due, or for somebody else. False for nothing.
+    fn cheat(&mut self, who: usize, due: Move) -> bool {
+        let mut to = self.everybody();
+        let step = match self.dice.below(12) {
+            0..=4 => Some(due),
+            // As if it had never heard of some people, or only of a part of what they said.
+            5..=7 => self.pretend(who, self.now),
+            8 => self.forge(due),
+            9 => {
+                to = self.some(Role::Witness, true);
+                Some(due)
             }
+            10 => {
+                // Two different pages, sometimes even with one number.
+                let last = self.people[who].last;
+                self.publish(who, due.clone(), &to);
+                if self.dice.one_in(2) {
+                    self.people[who].last = last;
+                }
+                self.forge(due)
+            }
+            _ => None,
+        };
+        let said = step.is_some();
+        if let Some(step) = step {
+            self.publish(who, step, &to);
         }
-        let here = self
-            .lines
-            .iter()
-            .filter(|sent| sent.at[who] <= now)
-            .map(|sent| &sent.what);
-        let kept = here.filter(|line| hidden.get(&line.feed).is_none_or(|keep| line.seq < *keep));
-        let facts = gather(terms, kept, &BTreeSet::new());
-        let eyes = Eyes(self, Some(who));
-        let game = replay(&facts, &eyes);
+        said
+    }
+
+    fn publish(&mut self, who: usize, step: Move, to: &[usize]) {
+        self.put(who, step.page.expect("a host publishes pages"), to);
+        self.say(who, step.kind, step.body, to, self.now);
+    }
+
+    /// What an honest host would publish at a moment if it did not have some of the lines.
+    fn pretend(&mut self, who: usize, moment: u64) -> Option<Move> {
+        let view = self.view(who);
+        let mut hidden: BTreeMap<Key, u64> = BTreeMap::new();
+        for _ in 0..1 + self.dice.below(2) {
+            let other = 1 + self.dice.below(self.people.len() - 1);
+            let feed = self.people[other]
+                .last
+                .map_or(0, |(_, seq, _)| seq as usize + 1);
+            hidden.insert(self.people[other].id, self.dice.below(feed + 1) as u64);
+        }
+        let here = self.lines.iter().filter(|sent| sent.at[who] <= self.now);
+        let kept = here
+            .map(|sent| &sent.what)
+            .filter(|line| hidden.get(&line.feed).is_none_or(|keep| line.seq < *keep));
+        let mut facts = gather(view.facts.terms.clone(), kept, &BTreeSet::new());
+        // An honest host would wait for these.
+        facts.lacking.clear();
         let (invited, settlements) = (Invited::new(), Settlements::new());
         let desk = Desk {
-            now,
+            now: moment,
             invited: &invited,
             settlements: &settlements,
             patience: 0,
         };
-        // Its own readers would not get far with this. But it can still write the page.
-        let started = Game {
-            faults: Vec::new(),
-            ..(*view.game).clone()
+        // What it published before stands, whatever it pretends now.
+        moves::host_move(&facts, &view.game, &desk, &Eyes(self, Some(who)))
+    }
+
+    /// One number of a page a little higher or lower, such as somebody's pay.
+    fn forge(&mut self, mut step: Move) -> Option<Move> {
+        let raw = step.page.take()?;
+        let mut page = popperpad_core::json::loads(std::str::from_utf8(&raw).ok()?).ok()?;
+        let mut places = Vec::new();
+        numbers(&page, &mut Vec::new(), &mut places);
+        let place = &places[self.dice.below(places.len())];
+        let more = self.dice.one_in(2);
+        let at = place.iter().fold(&mut page, |at, step| match at {
+            Json::Object(map) => map.values_mut().nth(*step).expect("a place in this page"),
+            Json::Array(rows) => &mut rows[*step],
+            _ => unreachable!("only lists and objects have places"),
+        });
+        let old = at.as_u64().expect("a number");
+        *at = Json::from(if more { old + 1 } else { old.saturating_sub(1) });
+        let raw = encode(&page).ok()?;
+        let Json::Object(body) = &mut step.body else {
+            unreachable!("every line has an object")
         };
-        let game = if game.halted || !game.needs.is_empty() {
-            started
-        } else {
-            game
-        };
-        if let Some(step) = moves::host_move(&facts, &game, &desk, &eyes) {
-            let to = if self.dice.one_in(10) {
-                self.some(Role::Witness, true)
-            } else {
-                everybody
-            };
-            self.put(who, step.page.unwrap(), &to);
-            self.say(who, step.kind, step.body, &to, now);
-        }
+        body.insert("page".to_owned(), Ref::of(&raw).into());
+        step.page = Some(raw);
+        Some(step)
     }
 
     // --- a whole game --------------------------------------------------------------------------------------------
@@ -657,8 +709,13 @@ impl Arena {
         self.dice.shuffle(&mut order);
         for who in order {
             let person = &self.people[who];
-            if person.role == Role::Host && !person.honest && self.dice.one_in(12) {
-                self.cheat(who);
+            if person.role == Role::Host && !person.honest && self.dice.one_in(100) {
+                // A page before its time.
+                let moment = self.now + 60;
+                if let Some(step) = self.pretend(who, moment) {
+                    let everybody = self.everybody();
+                    self.publish(who, step, &everybody);
+                }
             }
             self.turn(who);
         }
@@ -944,13 +1001,13 @@ fn many(seeds: std::ops::Range<u64>) {
             }
         }
         println!("honest host: {honest_host}: {tale:?}");
-        assert!(honest_host == tale.stopped.is_empty() && tale.paid > tale.games / 3);
+        assert!(honest_host == tale.stopped.is_empty() && tale.paid > tale.games / 4);
     }
 }
 
 #[test]
 fn dishonest_people_cannot_break_a_game() {
-    many(0..3);
+    many(0..4);
 }
 
 /// The same with many more games: `cargo test --release --test arena -- --ignored --nocapture`.

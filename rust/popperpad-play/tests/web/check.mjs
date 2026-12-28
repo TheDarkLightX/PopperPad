@@ -732,6 +732,19 @@ job("swaps: ask, invite, accept, agree", async (at) => {
   await close(page);
 });
 
+job("a stranger asks this computer to keep time, and it can stop again", async (at) => {
+  const page = await open(at, "working", { hash: "problems/vans" });
+  await said(page, "asks your computer to keep time");
+  await page.getByRole("button", { name: "Yes, keep time" }).click();
+  await said(page, "Your computer keeps time for this one.");
+  assert.deepEqual(page.sent.at(-1), ["/api/games/vans/watch", { yes: true }]);
+  await sound(page, "keeping time");
+  await page.locator("main").getByRole("button", { name: "Stop" }).click();
+  await page.getByRole("button", { name: "Yes, keep time" }).waitFor();
+  assert.deepEqual(page.sent.at(-1), ["/api/games/vans/watch", { yes: false }]);
+  await close(page);
+});
+
 job("post a problem: the cost is on the page before anything is sent", async (at) => {
   const page = await open(at, "working", { hash: "problems/new" });
   const cost = () => page.locator(".cost").innerText();
@@ -740,17 +753,19 @@ job("post a problem: the cost is on the page before anything is sent", async (at
   await until(cost, "50,000 units at most", "only 5 patches in each of 10 rounds can be handed out");
   await page.getByRole("button", { name: "Post it" }).click();
   await said(page, "Give it a title people will understand.");
-  assert.equal(page.sent.filter(([to]) => to === "/api/games").length, 0);
+  const posted = () => page.sent.filter(([to, body]) => to === "/api/games" && !body.look);
+  assert.equal(posted().length, 0, "the page only asked what it would cost");
   await page.getByLabel("Title").fill("Fractions for the class");
   await page.getByRole("button", { name: "Post it" }).click();
   await page.getByRole("heading", { name: "Fractions for the class", level: 1 }).waitFor();
-  const { draft } = page.sent.find(([to]) => to === "/api/games")[1];
+  const { draft } = posted()[0][1];
   assert.deepEqual(
     [draft.play, draft.family, draft.size, draft.count, draft.rate, draft.budget, draft.params],
     ["sweep", "erdos-straus", 1000, 1000, 1, 5, { start: 2 }],
   );
   await visit(page, "problems/new");
   await page.getByLabel(/^Level Field/).check();
+  await page.getByLabel("Units for the whole way").fill("0");
   await until(cost, "Nothing");
   await close(page);
 });

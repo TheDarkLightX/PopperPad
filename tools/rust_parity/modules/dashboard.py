@@ -10,8 +10,6 @@ from collections.abc import Iterator
 from typing import Any
 
 from modules import cli
-from modules.cli import OPEN, SIGNERS
-from modules.market_book import START
 from modules.pad import HYPOTHESES, RECIPES, H, R, _commit, file_of, ref_of
 
 CALLS = {"run": cli.run}
@@ -48,7 +46,7 @@ def _seen(schema: str) -> list[list[Any]]:
 def cases() -> Iterator[list[Any]]:
     yield ["dashboard.run", [SHOW, *(step for width in WIDTHS for step in _on(COLUMNS=str(width)))]]
     yield ["dashboard.run", [*SOUND, *(step for width in WIDTHS for step in _on(COLUMNS=str(width)))]]
-    yield ["dashboard.run", [*START, *SIGNERS, OPEN, SHOW, ["add_bytes", "pad/log.jsonl", "7b"], SHOW]]
+    yield ["dashboard.run", [*SOUND, SHOW, ["add_bytes", "pad/log.jsonl", "7b"], SHOW]]
     yield ["dashboard.run", [*SOUND, *DAMAGE, *(step for width in WIDTHS for step in _on(COLUMNS=str(width), FORCE_COLOR="1"))]]
     looks = ({}, {"NO_COLOR": "1"}, {"NO_COLOR": ""}, {"TERM": "dumb"}, {"TERM": "Unknown", "COLUMNS": "30"}, {"TERM": "dumb", "COLUMNS": "30", "LINES": "9"}, {"TERM": "xterm-256color"}, {"COLORTERM": "truecolor"}, {"COLUMNS": "-5"}, {"COLUMNS": "x"}, {"COLUMNS": ""}, {"COLUMNS": "007"})
     forced = ({}, {"FORCE_COLOR": "1"}, {"FORCE_COLOR": ""}, {"FORCE_COLOR": "0"}, {"TTY_COMPATIBLE": "1"}, {"TTY_COMPATIBLE": "0", "FORCE_COLOR": "1"}, {"TTY_COMPATIBLE": "x"})

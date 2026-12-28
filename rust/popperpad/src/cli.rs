@@ -60,7 +60,7 @@ enum Command {
     Claims(claims::Command),
     #[command(flatten)]
     Discovery(discovery::Command),
-    /// Launch the interactive TUI
+    /// Launch the interactive textual TUI
     Tui,
     /// Print a rich dashboard summary
     Dashboard,

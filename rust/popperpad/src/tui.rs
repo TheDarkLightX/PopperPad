@@ -3,7 +3,7 @@
 use crate::files::os_error_without_path;
 use crate::pad::Pad;
 use crate::rich::{plain, Color, Segment, Style, Text, Tree};
-use popperpad_core::graph::ClaimState;
+use popperpad_core::refs::ClaimState;
 use popperpad_core::pyrepr::to_str;
 use popperpad_core::{Error, Json, Map, Result};
 use ratatui::buffer::Buffer;
@@ -31,6 +31,7 @@ const DIM: Style = Style::DIM;
 const PLAIN: Style = Style::PLAIN;
 const CYAN: Style = PLAIN.colored(Color::Cyan);
 const RED: Style = PLAIN.colored(Color::Red);
+const WHITE: Style = PLAIN.colored(Color::White);
 const YELLOW: Style = PLAIN.colored(Color::Yellow);
 
 /// Let the user look at a pad until they quit.
@@ -354,7 +355,7 @@ fn field_trees(fields: &Map, depth: usize) -> Vec<Tree> {
                 if shown.chars().count() > MAX_VALUE {
                     shown = shown.chars().take(MAX_VALUE - 3).chain("...".chars()).collect();
                 }
-                label.and(": ", PLAIN).and(&shown, PLAIN).into()
+                label.and(": ", PLAIN).and(&shown, WHITE).into()
             }
         }
     });
@@ -388,6 +389,7 @@ fn screen_style(style: Style) -> ScreenStyle {
         Color::Yellow => ScreenColor::Yellow,
         Color::Blue => ScreenColor::Blue,
         Color::Cyan => ScreenColor::Cyan,
+        Color::White => ScreenColor::White,
     });
     let modifiers = [
         (style.is_bold, Modifier::BOLD),
@@ -445,4 +447,156 @@ fn keys() -> Line<'static> {
         [key, Span::raw(format!("{name} "))]
     });
     shown.collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use popperpad_core::canonical::stable_sha256;
+    use popperpad_core::object;
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+    use std::fs;
+    use std::path::Path;
+
+    fn hypothesis(title: &str) -> Json {
+        let domain = stable_sha256(&domain()).expect("a hash");
+        object! {
+            "schema" => "popperpad/hypothesis/v1",
+            "hypothesis_id" => "h",
+            "title" => title,
+            "kind" => "other",
+            "statement" => object! {"lang" => "en", "body" => "b"},
+            "tags" => vec!["one", "two"],
+            "domain_ref" => domain.as_str(),
+            "check_recipe_refs" => vec![domain.as_str()],
+        }
+    }
+
+    fn domain() -> Json {
+        object! {"schema" => "popperpad/domain/v1", "domain_id" => "d", "name" => "n"}
+    }
+
+    /// What the screen shows after these keys. `damage` comes after the first picture.
+    fn shown_after(objects: &[Json], damage: impl FnOnce(&Path), keys: &[KeyCode]) -> String {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut pad = Pad::open(folder.path()).expect("a pad");
+        pad.init().expect("a new pad");
+        for value in objects {
+            pad.put_object(value).expect("an object");
+        }
+        let mut terminal = Terminal::new(TestBackend::new(160, 50)).expect("a screen");
+        damage(folder.path());
+        let mut browser = Browser::new(&mut pad);
+        terminal.draw(|frame| browser.draw(frame)).expect("a picture");
+        for key in keys {
+            assert_ne!(browser.press((*key).into()), Next::Quit);
+            terminal.draw(|frame| browser.draw(frame)).expect("a picture");
+        }
+        terminal.backend().to_string()
+    }
+
+    fn shown(objects: &[Json], keys: &[KeyCode]) -> String {
+        shown_after(objects, |_| {}, keys)
+    }
+
+    #[test]
+    fn it_starts_and_counts() {
+        let shown = shown(&[hypothesis("t")], &[]);
+        for wanted in [
+            "Pad Dashboard",
+            "popperpad/hypothesis/v1: 1",
+            "hypothesis/v1  sha256:",
+            "Select an object to view details.",
+            "q Quit",
+        ] {
+            assert!(shown.contains(wanted), "{wanted}: {shown}");
+        }
+    }
+
+    #[test]
+    fn the_marked_object_is_shown() {
+        let objects = [domain(), hypothesis("a\x1b]0;b\x07c\u{202e}d\ne\u{9b}2J")];
+        let second = shown(&objects, &[KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
+        for wanted in [
+            "title: a\u{fffd}]0;b\u{fffd}c\u{fffd}d e\u{fffd}2J",
+            "tags (2 items)",
+            "[0] one",
+        ] {
+            assert!(second.contains(wanted), "{wanted}: {second}");
+        }
+        let first = shown(&objects, &[KeyCode::End, KeyCode::Home, KeyCode::Enter]);
+        assert!(first.contains("domain_id: d"), "{first}");
+        assert!(!first.contains("tags"), "{first}");
+    }
+
+    #[test]
+    fn a_long_list_moves_with_the_mark() {
+        let objects = |count: usize| {
+            let named = |at| object! {"schema" => "popperpad/domain/v1", "domain_id" => at, "name" => "n"};
+            (0..count).map(|at| named(format!("{at}."))).collect::<Vec<_>>()
+        };
+        let last = shown(&objects(100), &[KeyCode::End, KeyCode::Enter]);
+        assert!(last.contains("domain_id: 99."), "{last}");
+        let page = shown(&objects(100), &[KeyCode::PageDown, KeyCode::Up, KeyCode::Enter]);
+        let list_height = page.lines().filter(|line| line.contains("domain/v1  sha256:")).count();
+        assert!(list_height > 30, "{page}");
+        let wanted = format!("domain_id: {}.", list_height - 1);
+        assert!(page.contains(&wanted), "{page}");
+        assert!(!shown(&[], &[KeyCode::End, KeyCode::PageDown, KeyCode::Enter]).contains("Error"));
+    }
+
+    #[test]
+    fn the_doctor_key_shows_what_the_doctor_found() {
+        let healthy = shown(&[domain()], &[KeyCode::Char('d')]);
+        assert!(healthy.contains("all checks pass (1 objects)"), "{healthy}");
+        let reference = stable_sha256(&domain()).expect("a hash");
+        let damage = |pad: &Path| {
+            let (folder, name) = reference["sha256:".len()..].split_at(2);
+            let folder = pad.join("cas/objects/sha256").join(folder);
+            fs::write(folder.join(name), b"[/x]").expect("damage");
+        };
+        let ill = shown_after(&[domain()], damage, &[KeyCode::Char('d')]);
+        assert!(ill.contains("1 issues found"), "{ill}");
+        assert!(ill.contains("object: ValidationError"), "{ill}");
+    }
+
+    #[test]
+    fn the_status_key_needs_a_hypothesis() {
+        let help = "Select a hypothesis object";
+        let (enter, status) = (KeyCode::Enter, KeyCode::Char('s'));
+        assert!(shown(&[hypothesis("t")], &[enter, status]).contains("Status: unknown  sha256:"));
+        assert!(shown(&[hypothesis("t")], &[status]).contains(help));
+        assert!(shown(&[domain()], &[enter, status]).contains(help));
+        let back = shown(&[domain()], &[status, KeyCode::Char('r')]);
+        assert!(back.contains("Pad Dashboard"), "{back}");
+    }
+
+    #[test]
+    fn a_damaged_log_is_named_and_the_part_before_it_listed() {
+        let damage = |pad: &Path| {
+            let log = fs::OpenOptions::new().append(true).open(pad.join("log.jsonl"));
+            log.and_then(|mut log| log.write_all(b"{")).expect("damage");
+        };
+        let shown = shown_after(&[hypothesis("t")], damage, &[]);
+        for wanted in ["Error: ", "line 2", "hypothesis/v1  sha256:"] {
+            assert!(shown.contains(wanted), "{wanted}: {shown}");
+        }
+    }
+
+    #[test]
+    fn a_small_screen_is_enough_to_start() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut pad = Pad::open(folder.path()).expect("a pad");
+        pad.init().expect("a new pad");
+        pad.put_object(&hypothesis("t")).expect("an object");
+        let mut browser = Browser::new(&mut pad);
+        for (width, height) in [(1, 1), (3, 4), (12, 6), (20, 9), (500, 3)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("a screen");
+            for key in [KeyCode::Enter, KeyCode::PageDown, KeyCode::Char('d')] {
+                browser.press(key.into());
+                terminal.draw(|frame| browser.draw(frame)).expect("a picture");
+            }
+        }
+    }
 }

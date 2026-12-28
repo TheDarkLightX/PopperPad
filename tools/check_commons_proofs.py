@@ -1,7 +1,7 @@
 """Check the Lean proofs in formal/commons against a built copy of Mathlib.
 
-    python tools/check_commons_proofs.py MATHLIB
-    python tools/check_commons_proofs.py MATHLIB --write-vectors
+    python3 tools/check_commons_proofs.py MATHLIB
+    python3 tools/check_commons_proofs.py MATHLIB --write-vectors
 
 `MATHLIB` is a checkout of Mathlib v4.30.0 with its compiled files. For every module the tool
 
@@ -14,6 +14,7 @@
 
 Before that it runs the same steps on small wrong files and stops unless each is turned down for the
 right reason. A pass says that the statements are proved. What they mean is in formal/commons/README.md.
+That the Rust program agrees with vectors.json is checked by `cargo test --test lean` in rust/.
 """
 from __future__ import annotations
 

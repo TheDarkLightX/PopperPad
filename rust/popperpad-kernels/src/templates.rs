@@ -161,6 +161,19 @@ pub fn all() -> Vec<Template> {
             club: false,
         },
         Template {
+            name: "queens-27",
+            title: "The 27 by 27 board with 27 colours",
+            about: "Colour the squares of a 27 by 27 board so that no queen can move between two squares of one colour. For \
+                    every board up to 26 by 26 the fewest colours are known, and 27 by 27 is the first open case: are 27 \
+                    colours enough, or does it need 28? A colouring with 27 would settle it, and would also be 27 ways to \
+                    place 27 queens that never attack and fill the board.",
+            play: Play::Duel,
+            family: "colouring",
+            params: object! {"graph" => "queens", "size" => 27_u64, "beat" => 28_u64},
+            pay: Pay::Sealed { pot: 1_000, target: 1 },
+            club: false,
+        },
+        Template {
             name: "code-18-6-5",
             title: "A 70th word for a code of length 18",
             about: "Words of 18 bits with 5 ones each, any two differing in at least 6 places. Andries Brouwer's table gives \

@@ -347,17 +347,12 @@ const SILENCE: u64 = 2;
 /// One lost file is one broken promise, however many questions it fails, and an owner who asks with old dates cannot
 /// make more of it either. Nobody is blamed whose owner had been silent before.
 fn lost_at(deal: &Deal) -> Option<u64> {
-    // The keeper showed the file before window 0. `None` while it is known to be lost.
-    let mut shown = Some(0);
+    // The keeper showed the file before window 0.
+    let mut since = 0;
     for (window, state) in &deal.windows {
         match state {
-            State::Done => shown = Some(window + 1),
-            State::Missed | State::Refused => {
-                let since = shown.take();
-                if since.is_some_and(|since| window - since < SILENCE) {
-                    return Some(*window);
-                }
-            }
+            State::Done => since = window + 1,
+            State::Missed | State::Refused if window - since < SILENCE => return Some(*window),
             _ => {}
         }
     }

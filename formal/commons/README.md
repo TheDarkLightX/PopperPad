@@ -13,7 +13,7 @@ rows that Lean worked out from these definitions, and two Rust tests check that 
 | In Lean | In Rust | Compared on |
 |---|---|---|
 | `Lanes.level`, `Lanes.fill`, `Lanes.deal` | `seats.rs`: `level`, `deal` | 1,290 tables with one key on each seat, 300 whole deals with shared seats, the lobby and seats that waited for different times |
-| `Lanes.after`, `Lanes.history` | `rounds.rs`: `History::dealt` and its `served` | 60 games of 5 rounds |
+| `Lanes.after`, one round after the other | `rounds.rs`: `History::dealt` and its `served` | 60 games of 5 rounds |
 | `Pay.share`, `Pay.perUnit`, `Relay.relay`, `Relay.Prices.at` | `pay.rs` | 150, 40 and 300 rounds |
 | `Credit.accepted`, `balance`, `back` | `credit.rs`: `fold`, through real lines | 250 ledgers of one issuer and four holders. Kept files that are paid in part are not among them. |
 | `Audit`, the binomials in it | `shelf.rs`: `once_in` | 60 files |
@@ -99,14 +99,16 @@ eight keys on a seat, 1,024 people with a seat and 256 newcomers.
 | `Lanes.nobody_waits_for_ever` | Once you have taken part, you are served by the time as many shards were on offer as there were seats known when you began to wait. Seats that come later do not count, nor does what anybody asks for or how the order falls. | You ask in every round, and there are free shards for all that is granted. In a round without you, enough others who waited as long are on the page. |
 | `Lanes.a_turn_in_every_cycle` | With `n` seats and `s` shards you are served at least once in every `n / s` rounds, rounded up. | As above, and you are on every page. Seats, not keys: people who share a seat share its turn. |
 | `Lanes.left_out_behind_others` | If a full page leaves a seat out, the page is full of other seats that waited at least as long. | The queue is sorted by turn and then by waiting time. That `queue` in `seats.rs` does so is read off the code and tested, not proved. |
-| `Lanes.nobody_waits_for_ever_on_full_pages` | So the first of these holds on full pages too, with the smaller of the shards and the 1,024 places. | As above. You have to get onto a page once, which more than 1,024 waiting seats can delay. A guest is sent to the lobby when a page has no room left for the invitations that lead to their seat. |
+| `Lanes.nobody_waits_for_ever_on_full_pages` | So the first of these holds on full pages too, with the smaller of the shards and the 1,024 places. | As above, and you were on a page once. A guest is sent to the lobby when a page has no room left for the invitations that lead to their seat. |
+| `Lanes.a_full_house_can_keep_a_newcomer_out` | A seat that was never on a page is not remembered. If twice as many known seats ask as a page has room for, they can take turns and keep it out for ever. | A real weakness, shown by an example with room for one. In the program it takes 2,048 earned seats that ask every time. |
 | `Lanes.the_wait_can_be_that_long` | With three seats and one shard, the third seat waits for the third round. | The bound is exact. |
 | `Lanes.order_alone_can_starve` | Without the memory of who was served, somebody can go without for ever. | An example of why. |
 
 ## Witnesses
 
 A game names `n` witnesses. A quorum is `most n = n / 2 + 1` of them, and `few n = n - most n + 1`. Feeds are lists of
-dated lines, dates never fall, and what a page rests on is the beginning of each feed.
+dated lines, dates never fall, and what a page rests on is the beginning of each feed. A witness who writes a line
+itself counts as having stamped it.
 
 | Theorem | What it says | Needs, or does not say |
 |---|---|---|

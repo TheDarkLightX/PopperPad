@@ -338,6 +338,7 @@ impl Engine {
         }
         let entry = self.store.append(kind, body, self.now(), blobs, private)?;
         self.said.fetch_add(1, Ordering::SeqCst);
+        self.note_swap(&entry);               // the owner looks at the result before the next turn
         self.ring();
         Ok(entry)
     }
@@ -399,7 +400,7 @@ impl Engine {
         Ok(())
     }
 
-    fn touch(&self, work: &mut Work, entry: &Entry, followed: &[Arc<Known>]) -> Result<()> {
+    fn touch(&self, work: &mut Work, entry: &Arc<Entry>, followed: &[Arc<Known>]) -> Result<()> {
         self.note_swap(entry);
         if entry.kind == "game" {
             if let Ok(terms) = terms::read(entry) {

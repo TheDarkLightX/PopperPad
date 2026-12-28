@@ -29,6 +29,7 @@ fn event(at: u64, kind: &str, text: &str, name: Option<&str>, big: bool) -> Json
 
 impl Scene {
     fn helper(&self) -> Json {
+        const BLIND: &str = "We can't read this computer's temperature, so we won't run jobs on it unless you say so.";
         let sensors = |celsius: Option<u32>, battery: Option<bool>| object! {"celsius" => celsius, "on_battery" => battery};
         let unwatched = self.limits.get("unwatched").is_some_and(Json::is_truthy);
         let blind = matches!(self.state, "unable" | "first-unable");
@@ -41,7 +42,7 @@ impl Scene {
         let (state, why, until, sensors) = match self.state {
             "unable" | "first-unable" if !unwatched => (
                 "unable",
-                Some("We can't read this computer's temperature, so we won't run jobs on it unless you say so."),
+                Some(BLIND),
                 None,
                 sensors(None, None),
             ),
@@ -68,7 +69,8 @@ impl Scene {
         };
         object! {
             "state" => state, "why" => why, "until" => until, "can_run" => state != "unable",
-            "limits" => self.limits.clone(), "sensors" => sensors,
+            "cannot" => (state == "unable").then(|| object! {"say" => BLIND, "gently" => true}),
+            "blind" => blind.then_some("heat"), "limits" => self.limits.clone(), "sensors" => sensors,
             "protections" => vec![
                 "It has no internet.", "It can't read or change your files.",
                 "It gets 512 MB of memory at most, and your own programs go first.",

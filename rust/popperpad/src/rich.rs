@@ -30,6 +30,7 @@ pub enum Color {
     Yellow = 33,
     Blue = 34,
     Cyan = 36,
+    White = 37,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

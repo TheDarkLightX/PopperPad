@@ -1,5 +1,5 @@
-use crate::arguments::flag;
-use crate::{integer, Answer};
+use crate::arguments::{flag, integer};
+use crate::Answer;
 use popperpad::rich::{Look, Screen};
 use popperpad::tui::object_tree;
 use popperpad_core::Json;

@@ -106,6 +106,11 @@ fn every_real_problem_runs_behind_the_locks() {
             }
         }
         workers.stop("a");
+        // Some problems have no search here, and then the child says the same as a call without it.
+        if let Err(error) = family.find(&params, job.shard, job.seed, None) {
+            assert_eq!(end, Some(End::Refused(error.message)), "{}", family.name());
+            continue;
+        }
         assert!(
             matches!(end, None | Some(End::Over)),
             "{}: {end:?}",

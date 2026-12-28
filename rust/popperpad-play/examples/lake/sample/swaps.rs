@@ -21,7 +21,9 @@ fn friend(who: Json, terms: Terms) -> Json {
     ];
     let why = if owes_me == 0 { Vec::new() } else { why };
     let own = object! {
-        "owes_me" => owes_me, "i_owe" => i_owe, "trust" => object! {"limit" => limit, "share" => share},
+        "owes_me" => owes_me, "i_owe" => i_owe,
+        "trust" => object! {"limit" => limit, "share" => share, "line" => limit.min(kept * 20)},
+        "room" => limit.min(kept * 20).saturating_sub(owes_me),
         "last_seen" => seen, "kept" => kept, "missed" => missed, "friend" => true, "why" => why,
     };
     with(who, own)
@@ -30,7 +32,8 @@ fn friend(who: Json, terms: Terms) -> Json {
 fn order(name: &str, from: Bird, to: Option<Bird>, title: &str, text: &str, own: Json) -> Json {
     let both = object! {
         "ref" => name, "from" => from, "to" => to, "title" => title, "text" => text, "mine" => from == ME,
-        "to_me" => to == Some(ME),
+        "to_me" => to == Some(ME), "family" => "sample", "covered" => true, "outcome" => Json::Null,
+        "keep" => Json::Null,
     };
     with(both, own)
 }
@@ -92,6 +95,11 @@ impl Scene {
         let terms = |units: u32, price: u32, pay: &str, due: u64, state: &str| {
             object! {"units" => units, "price" => price, "pay_text" => pay, "due" => due, "state" => state}
         };
+        let route = "[0,3,5,8,7,4,6,2,1]";
+        let outcome = object! {
+            "by" => CURLEW, "at" => now - DAY, "text" => format!("{route}\n"),
+            "picture" => object! {"kind" => "text", "text" => route},
+        };
         let orders = vec![
             order(
                 "or1",
@@ -126,6 +134,20 @@ impl Scene {
                     200,
                     "200 of the units Quiet Heron owes you",
                     now + 26 * HOUR,
+                    "asked",
+                ),
+            ),
+            order(
+                "or5",
+                CURLEW,
+                Some(ME),
+                "Find the 2,000th prime",
+                "",
+                terms(
+                    20,
+                    20,
+                    "20 of the units you owe them",
+                    now + 9 * HOUR,
                     "taken",
                 ),
             ),
@@ -135,7 +157,10 @@ impl Scene {
                 Some(CURLEW),
                 "Shortest route between 9 towns",
                 "",
-                terms(9, 9, "a promise of 9 units from you", now - DAY, "answered"),
+                with(
+                    terms(9, 9, "a promise of 9 units from you", now - DAY, "done"),
+                    object! {"outcome" => outcome},
+                ),
             ),
         ];
         let edge = |from: Bird, to: Bird| object! {"from" => from, "to" => to, "issuer" => from, "amount" => 120};

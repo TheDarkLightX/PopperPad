@@ -112,55 +112,55 @@ fn the_door_opens_only_for_who_read_the_note() {
         .any(|name| name.to_str().is_some_and(open::is_file_name)));
 }
 
-/// Another program on the port that a note names.
-fn impostor(answer: impl Fn(&str) -> Option<String> + Send + 'static) -> TcpListener {
+/// Another program on the port that a note names. It gets one question.
+fn impostor(act: impl FnOnce(&str, &mut TcpStream) + Send + 'static) -> TcpListener {
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a port");
     let own = listener.try_clone().expect("the same port");
     thread::spawn(move || {
         let (mut stream, _) = own.accept().expect("a question");
-        let mut raw = [0; 4096];
-        let mut size = 0;
+        let (mut raw, mut size) = ([0; 4096], 0);
         while !raw[..size].ends_with(b"}\n") {
             size += stream.read(&mut raw[size..]).expect("the question");
         }
-        let question = String::from_utf8_lossy(&raw[..size]).into_owned();
-        if let Some(answer) = answer(&question) {
-            let head = format!(
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
-                answer.len()
-            );
-            stream
-                .write_all((head + &answer).as_bytes())
-                .expect("an answer");
-        } else {
-            thread::sleep(PATIENCE);
-        }
+        let question = String::from_utf8_lossy(&raw[..size]);
+        let (_, body) = question.split_once("\r\n\r\n").expect("a head and a body");
+        act(body, &mut stream);
     });
     listener
+}
+
+fn tell(answer: &str, stream: &mut TcpStream) {
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+        answer.len()
+    );
+    // Whoever asked may have heard enough.
+    _ = stream.write_all((head + answer).as_bytes());
 }
 
 #[test]
 fn another_program_on_the_port_of_an_old_note_is_not_believed() {
     let home = tempfile::tempdir().expect("a folder");
     let home = home.path();
-    let note = |listener: &TcpListener| {
-        let port = listener.local_addr().expect("an address").port();
+    let asked = |impostor: TcpListener| {
+        let port = impostor.local_addr().expect("an address").port();
         let door = Door::new(port, PATIENCE).expect("a door");
         again::leave_note(home, &door).expect("a note");
+        let start = Instant::now();
+        assert_eq!(find_running(home), None);
+        start.elapsed()
     };
     // It repeats what it was sent, which is all it can know.
-    note(&impostor(|question| {
-        Some(question.split_once("\r\n\r\n")?.1.to_owned())
+    asked(impostor(tell));
+    asked(impostor(|_, stream| tell("{\"proof\":\"00\"}", stream)));
+    // Neither a flood nor silence holds up a start for long.
+    let flood = asked(impostor(|_, stream| {
+        tell("", stream);
+        while stream.write_all(&[b' '; 1024]).is_ok() {}
     }));
-    assert_eq!(find_running(home), None);
-    note(&impostor(|_| Some("{\"proof\":\"00\"}".to_owned())));
-    assert_eq!(find_running(home), None);
-    note(&impostor(|_| Some("x".repeat(100_000))));
-    assert_eq!(find_running(home), None);
-    note(&impostor(|_| None));
-    let start = Instant::now();
-    assert_eq!(find_running(home), None);
-    assert!(start.elapsed() < millis(5_000), "{:?}", start.elapsed());
+    assert!(flood < millis(1_500), "{flood:?}");
+    let silence = asked(impostor(|_, _| thread::sleep(PATIENCE)));
+    assert!(silence < millis(5_000), "{silence:?}");
 }
 
 #[test]
