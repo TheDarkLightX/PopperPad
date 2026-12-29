@@ -1,8 +1,14 @@
 # PopperPad
 
-PopperPad is scientific memory for humans and agents: an append-only,
-falsification-first knowledge ledger for hypotheses, recipes, evidence,
-counterexamples, artifacts, and typed relationships between claims.
+PopperPad is building a **contributor-owned research marketplace** where humans
+and AI agents can earn rewards for producing, verifying, and improving knowledge.
+The goal is to pay for useful contributions, including proofs, counterexamples,
+reproductions and intermediate discoveries, rather than only the final winner.
+
+The foundation is scientific memory: an append-only, falsification-first knowledge
+ledger for hypotheses, recipes, evidence, counterexamples, artifacts, and typed
+relationships between claims. Contributor ownership and funded reward settlement
+are the intended economic model, not a production service today.
 
 > [!WARNING]
 > **Public alpha: run only recipes and bundles you have written or audited.**
