@@ -613,6 +613,17 @@ impl Store {
         self.read(|db| get(db, &format!("app/{name}")))
     }
 
+    /// The names of all settings that begin like this, without that beginning.
+    pub fn settings(&self, begin: &str) -> Result<Vec<String>> {
+        let begin = format!("app/{begin}");
+        self.read(|db| {
+            let sql = "SELECT substr(name, length(?1) + 1) FROM settings WHERE substr(name, 1, length(?1)) = ?1";
+            let mut find = db.prepare_cached(sql)?;
+            let names = find.query_map([begin], |row| row.get(0))?;
+            Ok(names.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
     pub fn set_setting(&self, name: &str, value: Option<&str>) -> Result<()> {
         let name = format!("app/{name}");
         self.write(|db| match value {
@@ -723,10 +734,15 @@ fn add_line(db: &Connection, feed: i64, new: &Entry, main: bool) -> Db<u64> {
         new.raw
     ])?;
     let blobs = names(&new.body);
+    let task = new.body.get("task").and_then(|task| task.get("family"));
+    let keep = new.kind == "order" && task.and_then(Json::as_str) == Some("keep");
     for name in &blobs {
-        let sql = "INSERT OR IGNORE INTO names \
-                   SELECT ?1, ?2, EXISTS(SELECT 1 FROM blobs WHERE ref = ?1)";
-        db.prepare_cached(sql)?.execute(params![name.0, feed])?;
+        // What somebody asks others to keep comes only after a yes. The owner of this computer has asked for their own.
+        let sql = "INSERT OR IGNORE INTO names SELECT ?1, ?2, CASE \
+                   WHEN EXISTS(SELECT 1 FROM blobs WHERE ref = ?1) THEN 1 \
+                   WHEN ?3 AND (SELECT lane FROM feeds WHERE id = ?2) != 0 THEN 2 ELSE 0 END";
+        db.prepare_cached(sql)?
+            .execute(params![name.0, feed, keep])?;
     }
     Ok(cost(new, blobs.len()))
 }

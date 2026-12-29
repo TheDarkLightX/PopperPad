@@ -307,6 +307,35 @@ impl Store {
         self.read(|db| lines(db, "kind = ? ORDER BY id DESC", [kind]))
     }
 
+    /// Calls `each` with every line of these kinds in which one of these texts stands: the name of a person or of a line.
+    pub fn naming(
+        &self,
+        kinds: &[&str],
+        texts: &[String],
+        each: &mut dyn FnMut(Arc<Entry>),
+    ) -> Result<()> {
+        if texts.is_empty() {
+            return Ok(());
+        }
+        self.read(|db| {
+            let any = vec!["instr(raw, ?) > 0"; texts.len()].join(" OR ");
+            let sql = format!("SELECT raw FROM entries WHERE kind = ? AND ({any}) ORDER BY id");
+            let mut find = db.prepare(&sql)?;
+            for kind in kinds {
+                let mut words: Vec<&dyn ToSql> = vec![kind];
+                let texts: Vec<&[u8]> = texts.iter().map(String::as_bytes).collect();
+                words.extend(texts.iter().map(|text| text as &dyn ToSql));
+                let mut rows = find.query(&words[..])?;
+                while let Some(row) = rows.next()? {
+                    each(line(
+                        row.get_ref(0)?.as_blob().map_err(rusqlite::Error::from)?,
+                    )?);
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// Lines of one kind about one game.
     pub fn of_kind_in(&self, kind: &str, game: &Ref) -> Result<Vec<Arc<Entry>>> {
         self.read(|db| {

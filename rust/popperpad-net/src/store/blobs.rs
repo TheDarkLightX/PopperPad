@@ -62,6 +62,21 @@ impl Store {
         })
     }
 
+    /// Files that were kept for somebody and are not any more. They go, and do not come back because a line names them.
+    pub fn let_go(&self, files: &[Ref]) -> Result<()> {
+        self.write(|db| {
+            for name in files {
+                db.execute("DELETE FROM wanted WHERE ref = ?", [name.0])?;
+                let sql = "DELETE FROM blobs WHERE ref = ? AND pin = 'kept'";
+                if db.prepare_cached(sql)?.execute([name.0])? == 1 {
+                    let sql = "UPDATE names SET held = 3 WHERE ref = ?";
+                    db.prepare_cached(sql)?.execute([name.0])?;
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// Bytes from outside. True once they are here, and false when nothing here asks for them or there is no room.
     pub fn put_blob(&self, name: &Ref, data: &[u8], now: u64) -> Result<bool> {
         Ok(self.put_blobs(&[(*name, data)], now)? == 1)
@@ -113,7 +128,7 @@ impl Store {
     fn payer(&self, db: &Connection, name: &Ref, size: u64) -> Db<Option<(i64, Lane)>> {
         // A crowd that names the same file is not worth a longer look.
         let sql = "SELECT feeds.id, lane, bytes FROM names JOIN feeds ON feeds.id = names.feed WHERE names.ref = ? \
-                   ORDER BY lane, touched DESC LIMIT 100";
+                   AND held != 3 ORDER BY lane, touched DESC LIMIT 100";
         let mut find = db.prepare_cached(sql)?;
         let mut rows = find.query([name.0])?;
         while let Some(row) = rows.next()? {
@@ -138,11 +153,10 @@ impl Store {
         self.read(|db| refs(db, sql, params![Lane::Newcomer as i64, most]))
     }
 
-    /// The same for the given feeds, whoever they are.
+    /// The same for the given feeds, whoever they are, with what they ask others to keep.
     pub fn missing_of(&self, feeds: &[Key], most: usize) -> Result<Vec<Ref>> {
-        let sql =
-            "SELECT ref FROM names WHERE feed = (SELECT id FROM feeds WHERE key = ?) AND held = 0 \
-                   ORDER BY random() LIMIT ?";
+        let sql = "SELECT ref FROM names WHERE feed = (SELECT id FROM feeds WHERE key = ?) \
+                   AND held IN (0, 2) ORDER BY random() LIMIT ?";
         self.read(|db| {
             let mut found = Vec::new();
             for key in feeds {

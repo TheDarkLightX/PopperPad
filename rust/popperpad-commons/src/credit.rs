@@ -539,7 +539,7 @@ pub struct Deal {
     /// A request to anybody: the first line with an answer that its author thanked for. An answer is public as soon as it
     /// is there, and everybody can hand in a copy of it. So only this one says whose work it was.
     pub thanked: Option<Ref>,
-    /// Kept file: missed windows whose question got a right answer later. Then the file was not lost.
+    /// Kept file: missed windows whose question got a right answer within one more window. Then the file was not lost.
     pub late: BTreeSet<u64>,
     /// Kept file: windows that count because the owner did not ask.
     pub silent: u64,
@@ -1177,7 +1177,10 @@ impl Desk<'_> {
                 .note(deal);
             deal.windows.insert(window, state);
             if state == State::Missed {
-                let after = mine(Some(window)).iter().filter(|mine| mine.at >= before);
+                // One more window, as long as `Task::Late` asks for it. Whoever fetches the file again months later had lost it.
+                let last = before.saturating_add(keep.every);
+                let after = mine(Some(window)).iter();
+                let after = after.filter(|mine| (before..last).contains(&mine.at));
                 let mut after = after.filter_map(|mine| mine.answer).take(MAX_TRIES);
                 let right =
                     |answer| matches!(self.checked(asked.line, answer, check), Some(Some(_)));

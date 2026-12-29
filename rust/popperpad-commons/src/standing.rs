@@ -223,17 +223,14 @@ impl Deeds {
                         }
                     };
                     // More newcomers with the same score than fit on a seat are most likely one person with many keys.
-                    let crowd = |score: u64| {
-                        let same = page
-                            .scores
-                            .iter()
-                            .filter(|row| row.1 == LOBBY && row.2 == score);
-                        same.count() > MOST_ON_SEAT
-                    };
+                    // Then the lot decides whose deed it is: the scores are in the order that was drawn for the round.
                     let mut held: Vec<_> = page.scores.iter().filter(useful).collect();
-                    if !terms.drawn() {
-                        held.retain(|row| row.1 != LOBBY || !crowd(row.2));
-                    }
+                    let mut same: BTreeMap<u64, usize> = BTreeMap::new();
+                    held.retain(|row| {
+                        let count = same.entry(row.2).or_insert(0);
+                        *count += usize::from(row.1 == LOBBY);
+                        terms.drawn() || row.1 != LOBBY || *count <= MOST_ON_SEAT
+                    });
                     let held = held
                         .into_iter()
                         .map(|(who, _, _, line)| (*who, 1, *line))
@@ -392,7 +389,8 @@ fn card(terms: &Terms, by: Key, (from, to): (u64, u64), others: usize, at: u64, 
 const SILENCE: u64 = 2;
 
 /// The window in which a keeper who had taken a file in could not show it any more. Whoever gave a right answer after
-/// its time still had the file, and maybe the question came too late.
+/// its time still had the file, and maybe the question came too late. That never shows in public, so a keeper who had to
+/// answer late as often in a row may stop as well.
 ///
 /// One lost file is one broken promise, however many questions it fails, and an owner who asks with old dates cannot
 /// make more of it either. Nobody is blamed whose owner had been silent before.
@@ -402,7 +400,7 @@ fn lost_at(deal: &Deal) -> Option<u64> {
     for (window, state) in &deal.windows {
         match state {
             State::Done => since = window + 1,
-            State::Missed if deal.late.contains(window) => since = window + 1,
+            State::Missed if deal.late.contains(window) => {}
             State::Missed | State::Refused if window - since < SILENCE => return Some(*window),
             _ => {}
         }

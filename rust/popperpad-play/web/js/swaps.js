@@ -889,7 +889,9 @@ function shelf(items, people) {
                   ". ",
                   item.mine
                     ? [who(item.keeper), KEPT[item.state] ?? " keeps it for you."]
-                    : ["You keep it for ", who(item.owner), item.here ? "." : ". It is still on its way to you."],
+                    : item.gone
+                      ? ["You kept it for ", who(item.owner), "."]
+                      : ["You keep it for ", who(item.owner), item.here ? "." : ". It is still on its way to you."],
                 ),
               ),
               h(
@@ -897,6 +899,8 @@ function shelf(items, people) {
                 {},
                 item.passed + item.missed > 0 &&
                   `Still there on ${num(item.passed)} of ${many(item.passed + item.missed, "day")}. `,
+                item.unseen > 0 &&
+                  `${many(item.unseen, "answer")} said to be there ${item.unseen === 1 ? "has" : "have"} not arrived, so nobody can tell. `,
                 ["asked", "kept"].includes(item.state ?? "kept") &&
                   h("span", { class: "muted" }, `Next look ${when(item.next_check)}, until ${when(item.until)}.`),
               ),

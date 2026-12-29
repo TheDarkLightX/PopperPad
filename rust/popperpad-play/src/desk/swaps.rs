@@ -252,6 +252,11 @@ impl LocalDesk {
             "passed" => deal.paid(), "missed" => deal.lost(), "next_check" => next,
             "until" => order.due + keep.every * keep.times, "price" => order.price,
             "here" => self.engine.kept_file(keep).is_some(),
+            // Its time is over, or its owner went quiet, so the space was used for something else.
+            "gone" => now >= order.due + (keep.times + 1) * keep.every
+                || self.engine.gave_up(&order.id, keep, now).unwrap_or(false),
+            // Answers that are only named. Nobody here has seen them.
+            "unseen" => deal.windows.values().filter(|state| **state == State::Waiting).count(),
         }
     }
 

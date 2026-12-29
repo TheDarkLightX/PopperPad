@@ -794,11 +794,14 @@ impl Engine {
             work.next.clear();
             work.swept = 0;
         }
-        let contacts = self.store.known(Some("contact"))?.into_iter().collect();
-        *self
-            .contacts
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = contacts;
+        let contacts: BTreeSet<Key> = self.store.known(Some("contact"))?.into_iter().collect();
+        if contacts != self.contacts() {
+            *self
+                .contacts
+                .write()
+                .unwrap_or_else(PoisonError::into_inner) = contacts;
+            lock(&self.books).look_again(); // what they wrote before matters now
+        }
         *self.honored.write().unwrap_or_else(PoisonError::into_inner) = self.honored_hosts(now);
         let mut done = Ok(());
         let mut keep = |result: Result<()>| {

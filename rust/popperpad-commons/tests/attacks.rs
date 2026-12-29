@@ -413,7 +413,7 @@ fn a_copied_program_makes_no_record() {
 /// and the card says how many had it.
 #[test]
 fn one_answer_under_many_keys_makes_no_record_for_each() {
-    for (keys, counted) in [(3, 3), (30, 0)] {
+    for (keys, counted) in [(3, 3), (30, 8)] {
         let mut world = World::new();
         let game = world.open("host", &three(duel()));
         let names: Vec<String> = (0..keys).map(|n| format!("eve{n}")).collect();

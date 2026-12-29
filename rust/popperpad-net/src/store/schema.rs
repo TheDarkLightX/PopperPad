@@ -15,6 +15,8 @@ pub(super) const PER_NAME: u64 = 100;
 
 /// - `feeds.split` is the first number that a key used for two different lines, `feeds.mark` names the set of all
 ///   lines from there on, `feeds.apart` is the size of those beside the main one.
+/// - `names.held` is 1 if the file is here, 0 if it is not, 2 if somebody asks others to keep it, so that only a relay
+///   takes it unasked, and 3 if it was kept here and is not any more.
 /// - `entries.main` is 1 for the one chain that is followed, and null for lines that contradict it. `game` and `job`
 ///   are the game and the order a line belongs to, `whom` is the person a `vouch` speaks for.
 /// - `names` are the blobs that lines name, `wanted` the ones asked for without a line.
