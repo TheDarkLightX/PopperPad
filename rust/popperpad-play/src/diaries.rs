@@ -215,6 +215,12 @@ impl Diaries {
         here.map(|(who, diary)| (who, &diary.lines))
     }
 
+    /// Whether this line was read, with everything else by the same person.
+    pub fn has(&self, line: &Entry) -> bool {
+        let diary = self.all.get(&line.feed).filter(|diary| diary.here);
+        diary.is_some_and(|diary| diary.lines.contains_key(&line.id))
+    }
+
     pub fn of(&self, who: &Key) -> impl Iterator<Item = &Arc<Entry>> {
         self.all
             .get(who)

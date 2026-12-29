@@ -4,18 +4,19 @@
 //! have named. The first page that fails ends the game for this reader: earlier rounds stand, the difference is shown,
 //! and nothing after it counts. A reader who lacks a line that a page names or rests on waits and blames nobody.
 
-use crate::facts::{Mark, Reach, Said, Shown, Step, Table, World};
+use crate::facts::{Mark, Opened, Reach, Said, Shown, Step, Table, Upto, World};
 use crate::host::{MOST_PROOFS, MOST_SHOWN};
 use crate::name::{Key, Ref};
 use crate::page;
 use crate::pages::{Basis, Bond, Deal, First, Lock, Paid, Scored, Settle, Void};
 use crate::rounds::{
-    admitted, deal_page, fits, paid_page, part_of_seat, scored_page, window, At, Counted, Drop,
-    Elsewhere, Facts, Heard, History, Invited, Seating,
+    admitted, deal_page, fits, paid_page, part_of_seat, scored_page, unseals, window, worth, At,
+    Counted, Drop, Elsewhere, Facts, Heard, History, Invited, Seating,
 };
 use crate::seats::{LOBBY, MOST_ON_SEAT, MOST_SEATED, MOST_STEPS};
 use crate::terms::{Reward, Terms};
 use popperpad_core::{Error, Json, Result};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Settlements by hosts the terms honor that list work of a player.
@@ -201,12 +202,35 @@ struct Judge<'a> {
     world: &'a dyn World,
     n: u64,
     reach: Reach,
+    sure: OnceCell<Reach>,
     /// A line that the page passes over without proof that the host could have had it.
     unheard: Option<Ref>,
 }
 
-impl Judge<'_> {
-    /// Before anything else a reader needs every line that the page rests on.
+impl<'a> Judge<'a> {
+    fn new(
+        game: &'a Game,
+        facts: &'a Facts,
+        n: u64,
+        upto: &Upto,
+        own: u64,
+        world: &'a dyn World,
+    ) -> Self {
+        Self {
+            facts,
+            history: &game.history,
+            world,
+            n,
+            reach: Reach {
+                upto: upto.clone(),
+                own,
+            },
+            sure: OnceCell::new(),
+            unheard: None,
+        }
+    }
+
+    /// Before a page can be worked out again a reader needs every line that it rests on.
     fn grounds(&self) -> Result<(), Stop> {
         for (who, (seq, line)) in &self.reach.upto {
             if !self.facts.terms.witnesses.contains(who) {
@@ -227,12 +251,24 @@ impl Judge<'_> {
         last.find_map(|(_, line)| self.world.gap(line))
     }
 
+    /// The part of what the page rests on that is here without a gap. Only that proves anything against a host. A witness
+    /// can tell two stories, and as long as a line of the one that the host heard is missing, what is here by the same
+    /// witness may be from the other.
+    fn sure(&self) -> &Reach {
+        self.sure.get_or_init(|| {
+            let whole = |(_, (_, line)): &(&Key, &(u64, Ref))| {
+                self.facts.lines.contains_key(line) && self.world.gap(line).is_none()
+            };
+            let whole = self.reach.upto.iter().filter(whole);
+            Reach {
+                upto: whole.map(|(who, last)| (*who, *last)).collect(),
+                own: self.reach.own,
+            }
+        })
+    }
+
     /// The page also rests on everything that its witnesses wrote before the lines it names. As long as some of that is
     /// missing here, something may have come in time without this reader knowing, and nobody is blamed for saying so.
-    ///
-    /// That is all a missing line can explain. No line takes back a stamp that is here, so whoever passes over an answer
-    /// that others confirmed is blamed all the same. Otherwise a host could protect itself with a line that it never
-    /// shows to anybody.
     fn fair<T>(&self, judged: Result<T, Stop>) -> Result<T, Stop> {
         judged.map_err(|why| match (why, self.gap()) {
             (Stop::Unseen(_), Some(missing)) => Stop::Need(Need::Line(missing)),
@@ -240,58 +276,129 @@ impl Judge<'_> {
         })
     }
 
-    /// What a settlement passes over although everybody can see that it was there. This is looked at before anything
-    /// else, because it can be shown whatever is missing here: a host must not escape by naming a line that nobody gets.
-    fn omitted(&self, round: &Round, settle: &Settle) -> Result<(), Stop> {
-        let (facts, n) = (self.facts, self.n);
-        let span = window(&facts.terms, n);
-        let sure = |line: &Ref, before: u64| {
-            facts.arrived(line, before, &self.reach) && self.could_be_had(line, before)
+    // --- what is proven although something is missing ---
+    //
+    // A host can name a line or bytes that nobody ever gets to see, and then its page cannot be worked out again. So what
+    // the lines that are here prove by themselves is looked at as well. A host that goes further than that and keeps back
+    // the page itself, or what all its witnesses said, cannot be blamed for anything. It is like one that stops: nobody
+    // can go on with the game, and everybody can see why.
+
+    /// Whether the page itself rests on proof that a line arrived in time, and the host could have had it.
+    fn proven(&self, line: &Ref, before: u64) -> bool {
+        self.could_be_had(line, before) && self.facts.arrived(line, before, self.sure())
+    }
+
+    /// Somebody who is not on a first page although they were in time, and although so few are on it that there was room
+    /// whatever seat each of them has.
+    fn shut_out(&self, first: &First) -> Result<(), Stop> {
+        let close = window(&self.facts.terms, self.n).close;
+        let few = |named: usize| named < MOST_ON_SEAT;
+        let missing = match first {
+            First::Deal(page) if few(page.asks.len()) => {
+                let named: BTreeSet<Key> = page.asks.iter().map(|row| row.0).collect();
+                let known = |line: &Ref| self.facts.known_to_host(line, close, self.sure());
+                first_missing(self.facts.asks.get(&self.n), &named, known)
+            }
+            // A repeated round takes no new entries.
+            First::Lock(page) if few(page.seals.len()) && self.history.carried.is_empty() => {
+                let named: BTreeSet<Key> = page.seals.iter().map(|row| row.0).collect();
+                let proven = |line: &Ref| self.proven(line, close);
+                first_missing(self.facts.seals.get(&self.n), &named, proven)
+            }
+            _ => None,
         };
+        missing.map_or(Ok(()), |line| Err(Stop::LeftOut(line)))
+    }
+
+    /// What a settlement passes over although it was there, and what it says about an answer that is here and is not so.
+    fn belied(&self, round: &Round, settle: &Settle) -> Result<(), Stop> {
+        let (facts, n) = (self.facts, self.n);
+        let (terms, span) = (&facts.terms, window(&facts.terms, n));
         match (&round.first, settle) {
             (First::Deal(deal), Settle::Paid(page)) => {
                 let named: BTreeSet<(Key, u64)> =
                     page.results.iter().map(|row| (row.0, row.1)).collect();
-                let missed: BTreeSet<Key> = page.missed.iter().map(|row| row.0).collect();
+                let claims: BTreeMap<Ref, (Key, u64, u64)> = page
+                    .results
+                    .iter()
+                    .map(|(who, shard, line, units)| (*line, (*who, *shard, *units)))
+                    .collect();
+                let missed: BTreeMap<Key, BTreeSet<Ref>> = by_person(&page.missed);
                 let rows = facts.results.get(&n).into_iter().flatten();
                 for ((who, shard), lines) in rows {
+                    let ids = || lines.iter().map(|said| said.mark.id);
+                    for said in lines {
+                        let line = said.mark.id;
+                        let failed = missed.get(who).is_some_and(|lines| lines.contains(&line));
+                        let claim = match claims.get(&line) {
+                            Some((whose, place, units)) if (whose, place) == (who, shard) => {
+                                Some(*units)
+                            }
+                            None if failed => None,
+                            _ => continue,
+                        };
+                        let found = worth(terms, Some(*shard), &said.what, None, self.world);
+                        if found.is_some_and(|found| found != claim) {
+                            return Err(Stop::Wrong);
+                        }
+                    }
                     let dealt = || {
                         let mut deals = deal.dealt.iter();
                         deals.any(|(whose, shards)| whose == who && shards.contains(shard))
                     };
                     // Which patch an answer that failed belongs to shows only when its line is here.
-                    if named.contains(&(*who, *shard)) || missed.contains(who) || !dealt() {
+                    let unknown = |line: &Ref| !facts.lines.contains_key(line);
+                    let excused = missed.get(who).is_some_and(|lines| {
+                        lines.iter().any(unknown) || ids().any(|line| lines.contains(&line))
+                    });
+                    if named.contains(&(*who, *shard)) || excused || !dealt() {
                         continue;
                     }
-                    let mut lines = lines.iter().map(|said| said.mark.id);
-                    if let Some(line) = lines.find(|line| sure(line, span.due)) {
+                    if let Some(line) = ids().find(|line| self.proven(line, span.due)) {
                         return Err(Stop::LeftOut(line));
                     }
                 }
             }
             (First::Lock(lock), Settle::Scored(page)) => {
-                if page.void != Some(Void::Lock) && facts.terms.drawn() {
+                if page.void == Some(Void::Lock) {
+                    let shown = facts.doubted(&round.first_line, span.shown, self.sure());
+                    return match shown {
+                        Shown::InTime => Err(Stop::Wrong),
+                        _ => Ok(()),
+                    };
+                }
+                if terms.drawn() {
                     self.drops_omitted(lock, page)?;
                 }
-                let late = facts.may_be_late(&round.first_line, span.shown, &self.reach);
-                if late || page.void == Some(Void::Draw) {
+                if page.void.is_some() {
                     return Ok(());
                 }
-                let scores = page.scores.iter().map(|row| row.0);
-                let named: BTreeSet<Key> =
-                    scores.chain(page.missed.iter().map(|row| row.0)).collect();
-                for (_, seal) in lock.seals.iter().filter(|(who, _)| !named.contains(who)) {
+                let scores = page.scores.iter().map(|row| (row.0, (row.3, Some(row.2))));
+                let missed = page.missed.iter().map(|row| (row.0, (row.1, None)));
+                let claims: BTreeMap<Key, (Ref, Option<u64>)> = scores.chain(missed).collect();
+                for (who, seal) in &lock.seals {
                     let Some(seal) = facts.sealed.get(seal) else {
                         continue;
                     };
-                    for (said, due) in facts.openings(n, seal) {
-                        if sure(&said.mark.id, due) {
-                            // A lock that is not clear has to wait when somebody has opened an answer.
-                            return Err(match page.void {
-                                Some(Void::Lock) => Stop::TooSoon,
-                                _ => Stop::LeftOut(said.mark.id),
-                            });
+                    let mut lines = facts.openings(n, seal);
+                    let Some((line, claim)) = claims.get(who) else {
+                        let proven =
+                            |(said, due): &(&Said<Opened>, u64)| self.proven(&said.mark.id, *due);
+                        if let Some((said, _)) = lines.find(proven) {
+                            return Err(Stop::LeftOut(said.mark.id));
                         }
+                        continue;
+                    };
+                    let Some((said, _)) = lines.find(|(said, _)| said.mark.id == *line) else {
+                        continue;
+                    };
+                    let seed = page.seed.as_ref();
+                    let found = match unseals(terms, seal, &said.what) {
+                        true => worth(terms, None, &said.what.answer, seed, self.world),
+                        false => Some(None),
+                    };
+                    if found.is_some_and(|found| found != *claim) {
+                        return Err(Stop::Wrong);
                     }
                 }
             }
@@ -300,7 +407,7 @@ impl Judge<'_> {
         Ok(())
     }
 
-    /// The same for the values of a draw.
+    /// A value for a draw that the page passes over.
     fn drops_omitted(&self, lock: &Lock, page: &Scored) -> Result<(), Stop> {
         let (facts, n) = (self.facts, self.n);
         let drop = window(&facts.terms, n).drop;
@@ -311,9 +418,7 @@ impl Judge<'_> {
             };
             let lines = facts.drops.get(&n).and_then(|rows| rows.get(who));
             for said in lines.into_iter().flatten() {
-                let counts = facts.drop_seen(&said.mark, drop, &self.reach)
-                    && fits(self.history, pledge, n, &said.what);
-                if counts && self.drop_could_be_had(&said.mark, drop) {
+                if fits(self.history, pledge, n, &said.what) && self.drop_proven(&said.mark, drop) {
                     return Err(Stop::LeftOut(said.mark.id));
                 }
             }
@@ -321,10 +426,14 @@ impl Judge<'_> {
         Ok(())
     }
 
-    fn drop_could_be_had(&self, drop: &Mark, before: u64) -> bool {
-        self.facts.witnesses_of_drop(drop, before) >= self.facts.terms.few()
-            || self.facts.host_had(&drop.id, before, &self.reach)
+    fn drop_proven(&self, drop: &Mark, before: u64) -> bool {
+        let (facts, sure) = (self.facts, self.sure());
+        let had = facts.witnesses_of_drop(drop, before) >= facts.terms.few()
+            || facts.host_had(&drop.id, before, sure);
+        had && facts.drop_seen(drop, before, sure)
     }
+
+    // --- working a page out again ---
 
     /// What the page passed over without proof, if nothing is missing here that could explain it.
     fn unheard(&self) -> Option<Ref> {
@@ -383,7 +492,7 @@ impl Judge<'_> {
     /// A line for a place that the page leaves empty.
     fn passed_over(&mut self, line: &Ref, before: u64) -> Result<(), Stop> {
         if self.facts.arrived(line, before, &self.reach) {
-            if self.could_be_had(line, before) {
+            if self.proven(line, before) {
                 return Err(Stop::LeftOut(*line));
             }
             self.unheard.get_or_insert(*line);
@@ -525,11 +634,11 @@ impl Judge<'_> {
             for line in lines.iter().map(|said| said.mark.id) {
                 let arrived = facts.arrived(&line, close, &self.reach);
                 let sure = if dealt {
-                    facts.known_to_host(&line, close, &self.reach)
+                    facts.known_to_host(&line, close, self.sure())
                 } else {
-                    self.could_be_had(&line, close)
+                    self.proven(&line, close)
                 };
-                if arrived && sure {
+                if sure {
                     proven.entry(*who).or_insert(line);
                 } else if arrived || (!heard && !facts.witnesses_of(&line, close).is_empty()) {
                     open.entry(*who).or_insert(line);
@@ -559,6 +668,41 @@ impl Judge<'_> {
         Ok(())
     }
 
+    /// Whether a first page is what the lines it names give, and who had a seat for what they did elsewhere.
+    fn first(&mut self, page: &First) -> Result<BTreeSet<Key>, Stop> {
+        self.grounds()?;
+        let (seating, vouched) = self.seating(page.basis())?;
+        let mine = match page {
+            First::Deal(page) if self.facts.terms.dealt() => self.deal(page, &seating),
+            First::Lock(page) if !self.facts.terms.dealt() => self.lock(page, &seating),
+            _ => return Err(Stop::Wrong),
+        };
+        let same = mine.and_then(|mine| (mine == *page).then_some(()).ok_or(Stop::Wrong));
+        self.fair(same).map(|()| vouched)
+    }
+
+    /// Whether a settlement is what the lines it names give, or the lines whose answers are not here.
+    fn settle(&mut self, round: &Round, page: &Settle) -> Result<Result<(), Vec<Ref>>, Stop> {
+        self.grounds()?;
+        let mine = match (&round.first, page) {
+            (First::Deal(deal), Settle::Paid(page)) => {
+                let mine = self.paid(deal, page);
+                mine.map(|mine| mine.map(Settle::Paid))
+            }
+            (First::Lock(lock), Settle::Scored(page)) => {
+                let (seating, _) = self.seating(&lock.basis)?;
+                let mine = self.scored(lock, round.first_line, &seating, page);
+                mine.map(|mine| mine.map(Settle::Scored))
+            }
+            _ => return Err(Stop::Wrong),
+        };
+        let mine = mine.and_then(|mine| match mine {
+            Ok(mine) if mine != *page => Err(Stop::Wrong),
+            mine => Ok(mine.map(|_| ())),
+        });
+        self.fair(mine)
+    }
+
     fn deal(&mut self, page: &Deal, seating: &Seating) -> Result<First, Stop> {
         let close = window(&self.facts.terms, self.n).close;
         let mut asks = BTreeMap::new();
@@ -570,7 +714,7 @@ impl Judge<'_> {
                 .map(|said| &said.mark.id);
             for newer in lines.skip_while(|other| *other != line).skip(1) {
                 // Work may be dealt while witnesses sleep, so only the stamps that the page rests on prove anything.
-                if self.facts.known_to_host(newer, close, &self.reach) {
+                if self.facts.known_to_host(newer, close, self.sure()) {
                     return Err(Stop::LeftOut(*newer));
                 } else if self.facts.arrived(newer, close, &self.reach) {
                     self.unheard.get_or_insert(*newer);
@@ -787,7 +931,7 @@ impl Judge<'_> {
                 return Err(Stop::TooSoon);
             }
             for said in lines.iter().filter(right).filter(seen) {
-                if self.drop_could_be_had(&said.mark, drop) {
+                if self.drop_proven(&said.mark, drop) {
                     return Err(Stop::LeftOut(said.mark.id));
                 }
                 self.unheard.get_or_insert(said.mark.id);
@@ -796,6 +940,27 @@ impl Judge<'_> {
         }
         Ok(())
     }
+}
+
+/// The first line for which this holds, of somebody who is not named.
+fn first_missing<T>(
+    rows: Option<&BTreeMap<Key, Vec<Said<T>>>>,
+    named: &BTreeSet<Key>,
+    holds: impl Fn(&Ref) -> bool,
+) -> Option<Ref> {
+    let rows = rows.into_iter().flatten();
+    let mut lines = rows
+        .filter(|(who, _)| !named.contains(who))
+        .flat_map(|(_, lines)| lines.iter().map(|said| said.mark.id));
+    lines.find(holds)
+}
+
+fn by_person(rows: &[(Key, Ref)]) -> BTreeMap<Key, BTreeSet<Ref>> {
+    let mut out: BTreeMap<Key, BTreeSet<Ref>> = BTreeMap::new();
+    for (who, line) in rows {
+        out.entry(*who).or_default().insert(*line);
+    }
+    out
 }
 
 /// What a settlement brought each player, in parts of a seat of that game.
@@ -834,30 +999,14 @@ fn opened(
         return game.stop(Stop::Wrong, terms.host, what, n, line);
     }
     let judged = load(said, world, First::read).and_then(|first| {
-        let mut judge = Judge {
-            facts,
-            history: &game.history,
-            world,
-            n,
-            reach: Reach {
-                upto: first.basis().upto.clone(),
-                own: said.mark.seq,
-            },
-            unheard: None,
-        };
-        judge.grounds()?;
-        let (seating, vouched) = judge.seating(first.basis())?;
-        let mine = match &first {
-            First::Deal(page) if terms.dealt() => judge.deal(page, &seating),
-            First::Lock(page) if !terms.dealt() => judge.lock(page, &seating),
-            _ => return Err(Stop::Wrong),
-        };
-        let same = mine.and_then(|mine| (mine == first).then_some(()).ok_or(Stop::Wrong));
-        judge.fair(same)?;
-        let unheard = judge.unheard();
-        Ok((first, vouched, unheard))
+        let mut judge = Judge::new(game, facts, n, &first.basis().upto, said.mark.seq, world);
+        match judge.first(&first) {
+            Ok(vouched) => Ok((vouched, judge.unheard(), first)),
+            Err(Stop::Need(need)) => judge.shut_out(&first).and(Err(Stop::Need(need))),
+            Err(why) => Err(why),
+        }
     });
-    let (first, vouched, unheard) = match judged {
+    let (vouched, unheard, first) = match judged {
         Ok(judged) => judged,
         Err(why) => return game.stop(why, terms.host, Broke::WrongStart, n, line),
     };
@@ -895,37 +1044,13 @@ fn settled(game: &mut Game, facts: &Facts, n: u64, said: &Said<Ref>, world: &dyn
     }
     let round = &game.rounds[at];
     let judged = load(said, world, Settle::read).and_then(|settle| {
-        let mut judge = Judge {
-            facts,
-            history: &game.history,
-            world,
-            n,
-            reach: Reach {
-                upto: settle.upto().clone(),
-                own: said.mark.seq,
-            },
-            unheard: None,
-        };
-        judge.omitted(round, &settle)?;
-        judge.grounds()?;
-        let mine = match (&round.first, &settle) {
-            (First::Deal(deal), Settle::Paid(page)) => {
-                let mine = judge.paid(deal, page);
-                mine.map(|mine| mine.map(Settle::Paid))
-            }
-            (First::Lock(lock), Settle::Scored(page)) => {
-                let (seating, _) = judge.seating(&lock.basis)?;
-                let mine = judge.scored(lock, round.first_line, &seating, page);
-                mine.map(|mine| mine.map(Settle::Scored))
-            }
-            _ => return Err(Stop::Wrong),
-        };
-        let mine = mine.and_then(|mine| match mine {
-            Ok(mine) if mine != settle => Err(Stop::Wrong),
-            mine => Ok(mine),
-        });
-        let unheard = judge.unheard();
-        Ok(judge.fair(mine)?.map(|settle| (settle, unheard)))
+        let mut judge = Judge::new(game, facts, n, settle.upto(), said.mark.seq, world);
+        match judge.settle(round, &settle) {
+            Ok(Ok(())) => Ok(Ok((settle, judge.unheard()))),
+            Ok(Err(lacking)) => judge.belied(round, &settle).and(Ok(Err(lacking))),
+            Err(Stop::Need(need)) => judge.belied(round, &settle).and(Err(Stop::Need(need))),
+            Err(why) => Err(why),
+        }
     });
     let (settle, unheard) = match judged {
         Ok(Ok(judged)) => judged,

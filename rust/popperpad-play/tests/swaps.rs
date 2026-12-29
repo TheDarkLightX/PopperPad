@@ -446,37 +446,169 @@ fn whoever_passed_a_promise_on_is_kept_on_the_disk() {
     assert_eq!([0, 1, 2, 3, 4].map(here), [true, true, true, true, false]);
     assert_eq!(ana.engine.book().owes(keys[0], me), 10);
     // Two are kept for the promises alone. The others are people she knows.
-    let holders = ana.engine.store.known(Some("holder")).expect("a store");
-    assert_eq!(holders.len(), 2);
+    let holders = || ana.engine.store.known(Some("holder")).expect("a store");
+    assert_eq!(holders().len(), 2);
+    // Whoever is not kept for that any more leaves the list.
+    ana.knows(&[keys[1]]);
+    ana.turns(2);
+    assert_eq!(holders(), [keys[2]]);
 }
 
-/// Ben gives Ana promises of people she has never heard of. Each of them has written a lot. She keeps what they write as
-/// far as there is room for such people, and not because she knows Ben.
+/// Ben gives Ana promises of fifteen people she has never heard of. Each of them has written a lot, though little about swaps.
+/// Their promises count, but the disk keeps what they write only as far as there is room for such people.
 #[test]
 fn a_friend_cannot_fill_the_disk_with_made_up_people() {
-    let ana = computer();
+    let small = Limits {
+        disk: 256 << 20,
+        ..Limits::default()
+    };
+    let ana = computer_with(small);
     ana.turn();
     let (me, mut ben) = (ana.engine.me(), Pen::new(1));
     ana.knows(&[ben.me.id]);
-    for n in 2..5 {
+    let mut others = Vec::new();
+    for n in 2..17 {
         let mut other = Pen::new(n);
         other.write(NOW - 90, "give", give(ben.me.id, other.me.id, 5));
-        for i in 0..800 {
+        for i in 0..120 {
             let text = object! {"text" => format!("{i}{}", "x".repeat(15_000))};
             other.write(NOW - 90, "note", text);
         }
-        let taken: usize = other.lines.chunks(100).map(|part| ana.take(part)).sum();
-        assert_eq!(taken, 801);
+        assert_eq!(ana.take(&other.lines), 121);
         ben.write(NOW - 80, "give", give(me, other.me.id, 5));
+        others.push(other.me.id);
     }
     ana.take(&ben.lines);
     ana.turns(3);
+    let book = ana.engine.book();
+    assert!(others.iter().all(|other| book.owes(*other, me) == 5));
     let known = |why| ana.engine.store.known(Some(why)).expect("a store").len();
-    assert_eq!(
-        (known("holder"), known("player")),
-        (2, 0),
-        "12 MB each, and 32 in all"
-    );
+    // An eighth of 128 MB, and each of them wrote almost two.
+    assert_eq!((known("holder"), known("player")), (8, 0));
+}
+
+/// Zed gave ten promises to Kim, and they went through two more hands to Ben, who paid Ana. Mallory was given two of Zed's
+/// once. She passes one after the other through hundreds of made-up hands and back, and all of them write far more about
+/// swaps than there is room for. Ana still sees that Zed owes her ten, and the same after a restart.
+#[test]
+fn whoever_has_two_promises_hides_no_payment_of_ten() {
+    let ana = computer();
+    ana.turn();
+    let me = ana.engine.me();
+    let mut pens: Vec<Pen> = (1..=5).map(Pen::new).collect();
+    let keys: Vec<Key> = pens.iter().map(|pen| pen.me.id).collect();
+    ana.knows(&[keys[0], keys[4]]);
+    let mut mallory = Pen::new(6);
+    let zed = keys[0];
+    pens[0].write(NOW - 95, "give", give(mallory.me.id, zed, 2));
+    for (from, to) in [
+        (0, keys[1]),
+        (1, keys[2]),
+        (2, keys[3]),
+        (3, keys[4]),
+        (4, me),
+    ] {
+        pens[from].write(NOW - 90 + from as u64, "give", give(to, zed, 10));
+    }
+    // Some of the honest ones write about swaps, too. Shorter diaries do not go first.
+    let to = Me::for_tests([99; 16]).id;
+    for i in 0..250 {
+        pens[2].write(NOW - 80, "order", long(to, to, i));
+    }
+    let mut size = 0;
+    for n in 10..40 {
+        let mut other = Pen::new(n);
+        mallory.write(NOW - 70, "give", give(other.me.id, zed, 2));
+        other.write(NOW - 60, "give", give(mallory.me.id, zed, 2));
+        for i in 0..240 {
+            other.write(NOW - 60, "order", long(to, to, i));
+        }
+        size += other.lines.iter().map(|line| line.raw.len()).sum::<usize>();
+        assert_eq!(ana.take(&other.lines), 241);
+    }
+    assert!(size > 56 << 20, "{size} is more than there is room for");
+    ana.take(&mallory.lines);
+    for pen in &pens {
+        assert_eq!(ana.take(&pen.lines), pen.lines.len());
+    }
+    ana.turns(5);
+    assert_eq!(ana.engine.book().owes(zed, me), 10);
+    let ana = ana.restart();
+    ana.turns(5);
+    let book = ana.engine.book();
+    assert_eq!(book.owes(zed, me), 10);
+    let read = (10..40).filter(|n| book.feeds.contains_key(&Me::for_tests([*n; 16]).id));
+    let read = read.count();
+    assert!((1..30).contains(&read), "{read} of Mallory's were read");
+}
+
+/// Ana asked anybody. Three people with very long diaries and hundreds with short ones write answers that no rule looks at:
+/// to a window that does not exist, or a ninth try. Together they take more room than there is. Whoever was looked at makes
+/// room, and Ben, who came last, is thanked.
+#[test]
+fn answers_that_say_nothing_keep_no_place() {
+    let ana = computer();
+    ana.turn();
+    let me = ana.engine.me();
+    let order = ana.engine.ask(open_body(me), &[]).expect("a request");
+    let late = NOW + 5;
+    ana.at(late);
+    let nowhere = with(answer(order, &ruler()), object! {"window" => 0_u64});
+    let mut size = 0;
+    for n in 0..3 {
+        let mut other = Pen::new(20 + n);
+        if n == 0 {
+            for i in 0..8 {
+                let wrong = format!("[{i}]").into_bytes();
+                other.write(late, "deliver", answer(order, &wrong));
+                ana.take(&other.lines[i..]);
+                assert!(ana.put(&wrong));
+            }
+            other.write(late, "deliver", answer(order, &ruler()));
+        } else {
+            other.write(late, "deliver", nowhere.clone());
+        }
+        // Eleven megabytes, eleven and ten: the third fits as well, and the short ones take the rest.
+        for i in 0..if n < 2 { 1_300 } else { 1_200 } {
+            other.write(late, "order", long(me, me, i));
+        }
+        size += other.lines.iter().map(|line| line.raw.len()).sum::<usize>();
+        other.lines.chunks(100).for_each(|part| {
+            ana.take(part);
+        });
+    }
+    // One person signs for all the others. Their names differ by the second key.
+    let signer = Me::for_tests([30; 16]);
+    let short = |n: u16| {
+        let mut keys = signer.keys;
+        keys.bind[..2].copy_from_slice(&n.to_be_bytes());
+        let draft = Draft {
+            keys,
+            seq: 0,
+            prev: None,
+            at: late,
+            kind: "deliver",
+            body: nowhere.clone(),
+        };
+        write(draft, |message| signer.sign(message)).expect("a line")
+    };
+    let crowd: Vec<Entry> = (0..400).map(short).collect();
+    size += crowd.len() * 10_000;
+    assert!(size > 32 << 20, "{size} is more than there is room for");
+    assert_eq!(ana.take(&crowd), crowd.len());
+    let mut ben = Pen::new(1);
+    ben.write(late, "deliver", answer(order, &ruler()));
+    assert_eq!(ana.take(&ben.lines), 1);
+    flood_to(&ana, 100, late);
+    ana.turns(1);
+    let read = |who| ana.engine.book().feeds.contains_key(&who);
+    assert!(!read(ben.me.id), "nothing brings him back but his answer");
+    assert!(ana.put(&ruler()));
+    ana.turns(6);
+    let deal = ana.engine.book().deals[&order].clone();
+    assert_eq!(deal.state, State::Done);
+    assert_eq!(deal.helps[0].by, ben.me.id);
+    assert_eq!(ana.own("thanks").len(), 1);
 }
 
 /// Ben asked anybody for help when he was a stranger, and a flood pushed that out of memory. Then Ana gets to know him.

@@ -72,6 +72,10 @@ CREATE TABLE peers(address TEXT PRIMARY KEY, how TEXT NOT NULL, added INTEGER NO
     STRICT, WITHOUT ROWID;
 ";
 
+/// Lines about swaps. An index finds them only if a question says it in the same words.
+pub(super) const SWAPS: &str =
+    "kind IN ('order', 'deliver', 'challenge', 'give', 'trust', 'circle', 'thanks')";
+
 /// Either the database failed, or something was refused in words of our own.
 #[derive(Debug)]
 pub(super) enum Fail {
@@ -152,6 +156,9 @@ fn lay(path: &Path, unused: bool) -> Db<()> {
     step();
     let all = db.transaction()?;
     all.execute_batch(SCHEMA)?;
+    all.execute_batch(&format!(
+        "CREATE INDEX entries_swap ON entries(feed, seq) WHERE {SWAPS};"
+    ))?;
     if unused {
         super::set(&all, "unused", "1")?;
     }

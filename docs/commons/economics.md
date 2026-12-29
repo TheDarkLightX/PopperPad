@@ -126,7 +126,7 @@ the keeper's own disk.
 A question that was missed is one broken promise, however many follow. But a question can have the right date and arrive
 late, and only the keeper knows that. So a right answer that comes late is not paid, and it is no broken promise either,
 as long as the keeper has not answered a later question before. Whoever did that saw the earlier one too, and has one
-more window.
+more window. The same holds for a late answer whose bytes are not here, because nobody can tell whether it is right.
 
 The keeper keeps the file for as long as was agreed, also when its owner is silent. Those windows are paid as soon as the
 owner writes again. If the owner never does, or puts late questions into them, they are not paid, and the keeper has lent

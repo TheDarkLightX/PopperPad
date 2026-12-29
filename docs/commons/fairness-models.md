@@ -37,8 +37,9 @@ of a round until its results are due". A witness who sleeps through that time co
 | Whoever helps on an order is entitled to its price, or there is proof. Whoever asks never pays without a right answer. | always |
 | Nobody in a circle is told one ending while the record shows another, without proof against the closer. | always |
 
-If a host simply disappears, the lines of the honest witnesses are enough to work out what everybody is owed. Whether
-it is ever paid is another matter: no rule here can make somebody pay.
+If a host simply disappears, the lines of the honest witnesses are enough to work out what everybody is owed. The same
+holds if it hides its page, or a line that the page rests on. Whether it is ever paid is another matter: no rule here can
+make somebody pay.
 
 ## What does not hold
 
@@ -99,17 +100,26 @@ it is ever paid is another matter: no rule here can make somebody pay.
 - **An owner can make a keeper look bad once.** If a question with an old date turns up only after the whole time of the
   file is over, the file is gone, and nobody can tell that the question came too late. That is one broken promise in the
   keeper's record.
-- **A lost file can be hidden.** Whoever fetches the file again and answers all questions late breaks no promise. They are
-  not paid either.
-- **A host can hide a line that its page rests on.** Then nobody can check what only that line could explain, and nobody
-  is blamed for it. It is the same as a host that stops. The page of the problem says so after an hour.
+- **A lost file can be hidden.** Whoever answers all questions late breaks no promise, if they fetch the file again or
+  never show the bytes. They are not paid either.
+- **A host can hide its page, or a line that the page rests on.** Then nobody can check what only that could explain, and
+  nobody is blamed for it. It is the same as a host that disappears: the game does not go on. After an hour the page of the
+  problem says that the host's last page cannot be checked.
+- **Somebody with as many promises can hide a payment.** To see that a promise is covered, you need the diaries of
+  everybody who had it before, and there is room for some three thousand people. Whoever was given at least as many
+  promises by the same person can fill that room with made-up people. Then a payment looks empty that is not.
+- **A witness can write more than a host can pass on.** The host passes on up to 8 MB of what contradictory witnesses wrote
+  about a game. If one of them writes more, others may not get to read a list in time. Then the host gets a mark and the
+  round is played again.
+- **A host can call its own deal late** although it was not, or stay silent about a late one. The first spares a friend's
+  seat, the second can cost others theirs for a round. Both leave a mark on the host.
 - **A clock can only be compared.** A computer that starts or wakes up writes nothing by itself until another one says the
   same time, or for a minute. If nobody answers in that minute, it trusts its own clock.
 - **A found answer is kept in memory until it can be written.** If PopperPad ends before that, the search starts again.
 
 ## Holes that were found and closed
 
-Independent reviewers attacked the rules and the program three times. Each hole was acted out, was closed, and has a test
+Independent reviewers attacked the rules and the program four times. Each hole was acted out, was closed, and has a test
 that fails when its rule is taken out again. The new rules are not part of the models above yet.
 
 The first review:
@@ -160,6 +170,18 @@ The third review looked only at the repairs from the second one. **Again the wor
 | Slow work elsewhere never earned a place, and the page said that it did. | A page names up to 32 settlements for one person, and the page of a problem counts the same way. |
 | Nine problems of a stranger that the owner had looked at took the room for lines that their own game needed. | Problems that are only looked at share two places of eight. |
 | The shelf said that a file was on its way that the computer had stopped waiting for. | Both ask the same question. |
+
+The fourth review looked only at the repairs from the third one. **They had closed less than they said, and opened three new
+holes:**
+
+| Hole | What closes it |
+| --- | --- |
+| A host could call a right answer wrong, or leave somebody off a list, and name one line that does not exist. Then nobody ever had proof. | Whatever is here is looked at by itself: each answer against what the page says about it, and a short list against those who were in time. |
+| A witness told the host one story and others another. Whoever lacked the line that the page named called an honest host a cheat until it came. | Only witnesses whose diaries are here without a gap prove anything. |
+| With the switch on, a third covered story took both others away. The switch could also delete a covered diary and keep a forged one that had come first. | Where two covered stories are here, nothing leaves any more. The switch sorts everything in again as if it came now. |
+| Answers that no rule ever looks at took the places of those that wait for a check, so the right answer of a stranger was never read. | Whoever was read and has not helped makes room. |
+| Somebody with two promises passed them round among made-up people until an honest payment of ten looked empty, and after a restart it did not. | The hands come first through which most promises went. That does not depend on what was read before. |
+| A late answer whose bytes a reader did not have counted as a broken promise. | It counts neither way, like one in time. |
 
 ## The draw of a Level Field
 

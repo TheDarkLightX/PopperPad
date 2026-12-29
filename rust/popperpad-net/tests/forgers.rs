@@ -204,7 +204,7 @@ fn a_covered_diary_takes_the_place_of_a_forged_one() {
         (2_600, 100, 300, 4),
     ] {
         let (reader, other) = (Computer::new(), Computer::new());
-        reader.store.be_strict(true).expect("a store");
+        reader.store.be_strict(true, NOW).expect("a store");
         let real = diary(&ana, lines, each, size);
         for part in real.chunks(500) {
             give(&other.store, &raws(part));
@@ -256,7 +256,7 @@ fn a_covered_diary_takes_the_place_of_a_forged_one() {
 #[test]
 fn copies_of_a_second_signature_take_no_room() {
     let (reader, ana) = (Computer::new(), person());
-    reader.store.be_strict(true).expect("a store");
+    reader.store.be_strict(true, NOW).expect("a store");
     let first = craft(&ana, 0, None, NOW - 9, "note", text(0, 10));
     let real = sealed(&ana, &first);
     let copy = |n| craft(&ana, 1, Some(first.id), NOW + n, "bind", real.body.clone());
@@ -304,6 +304,27 @@ fn split(computer: &Computer, me: &Me) -> Option<u64> {
     head.expect("a feed").split
 }
 
+/// The same numbers in every run.
+struct Luck(u64);
+
+impl Luck {
+    fn next(&mut self) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(0x5851_f42d_4c95_7f2d)
+            .wrapping_add(0x1405_7b7e_f767_814f);
+        usize::try_from(self.0 >> 40).expect("24 bits")
+    }
+
+    fn below(&mut self, most: usize) -> usize {
+        self.next() % most
+    }
+}
+
+fn note(me: &Me, story: &[Entry], n: usize) -> Entry {
+    after(me, story.last().expect("a line"), "note", text(n, 5))
+}
+
 /// Two covered stories of one person. Nobody but the owner of both keys can write them, so they prove the same as they do
 /// without the switch. Both stay: others may have worked for either. Whoever came first makes no difference, nor whether
 /// they came from a meeting place.
@@ -315,7 +336,7 @@ fn a_covered_line_never_leaves_for_another_one() {
         let long = another(&ana, &short, lines);
         for order in [[&short, &long], [&long, &short]] {
             let reader = Computer::new();
-            reader.store.be_strict(true).expect("a store");
+            reader.store.be_strict(true, NOW).expect("a store");
             for lines in order {
                 give(&reader.store, &raws(lines));
                 assert_eq!(here(&reader, covered(lines)), lines.len() - 1);
@@ -339,7 +360,7 @@ fn a_covered_line_never_leaves_for_another_one() {
             }
         }
         let (reader, other) = (Computer::new(), Computer::new());
-        reader.store.be_strict(true).expect("a store");
+        reader.store.be_strict(true, NOW).expect("a store");
         give(&other.store, &raws(&short));
         give(&other.store, &raws(&long));
         let relay = other.relay();
@@ -352,6 +373,202 @@ fn a_covered_line_never_leaves_for_another_one() {
         }
         assert_eq!(split(&reader, &ana), Some(2));
     }
+}
+
+/// Two covered stories are here. The same person covers a third one that parts from the first only at its last line, which is
+/// a signature and never covered itself. Neither of the two leaves for it, however often that happens.
+#[test]
+fn a_third_story_takes_no_other_away() {
+    let ana = person();
+    let first = diary(&ana, 4, 9, 10);
+    let second = another(&ana, &first, 4);
+    for whole in [false, true] {
+        let reader = Computer::new();
+        reader.store.be_strict(true, NOW).expect("a store");
+        give(&reader.store, &raws(&first));
+        give(&reader.store, &raws(&second));
+        let mut last = first[3].clone();
+        for turn in 0..3 {
+            let next = after(&ana, &last, "note", text(80 + turn, 5));
+            let more = [next.clone(), sealed(&ana, &next)];
+            let mut lines = raws(&more);
+            if whole {
+                lines.extend(raws(&second));
+            }
+            give(&reader.store, &lines);
+            for story in [&first[..4], &second[..second.len() - 1], &more[..1]] {
+                assert_eq!(here(&reader, story), story.len(), "{turn}");
+            }
+            assert_eq!(split(&reader, &ana), Some(2));
+            last = next;
+        }
+    }
+}
+
+/// Somebody else's line stands where the signature belongs that covers a diary. The signature takes its place. Without it
+/// the diary would look as if nobody had covered it, and another story could take it away.
+#[test]
+fn the_signature_itself_finds_its_place() {
+    let ana = person();
+    let real = diary(&ana, 3, 9, 10);
+    let other = another(&ana, &real, 2);
+    let last = real.last().expect("a line");
+    let forged = craft(&ana, 3, last.prev, NOW, "note", text(5, 5));
+    let copy = craft(&ana, 3, last.prev, NOW + 1, "bind", last.body.clone());
+    for (before, moves) in [(&forged, true), (&copy, false)] {
+        let reader = Computer::new();
+        reader.store.be_strict(true, NOW).expect("a store");
+        give(&reader.store, &raws(&real[..3]));
+        give(&reader.store, &raws(std::slice::from_ref(before)));
+        assert_eq!(here(&reader, std::slice::from_ref(before)), 1);
+        give(&reader.store, &raws(&real));
+        assert_eq!(
+            here(&reader, std::slice::from_ref(before)),
+            usize::from(!moves)
+        );
+        assert_eq!(
+            here(&reader, std::slice::from_ref(last)),
+            usize::from(moves)
+        );
+        give(&reader.store, &raws(&other));
+        assert_eq!(here(&reader, &real[..3]), 3);
+        assert_eq!(split(&reader, &ana), Some(2), "both are covered");
+    }
+}
+
+/// Somebody tells up to six stories that part from each other anywhere, and signs all of them twice. A forger adds lines
+/// of their own. All that arrives in every order, whole or in parts, again and again, and the owner turns the switch on
+/// and off. Whatever a second signature covered once stays for good, nothing forged gets on top of it, and two readers
+/// who got the same in the end have the same.
+#[test]
+fn covered_stories_stay_in_whatever_order_they_come() {
+    let ana = person();
+    let mut luck = Luck(7);
+    let mut parted = 0;
+    for _ in 0..2 {
+        // A story is a list of lines from the first one on, and where it left the one before.
+        let mut stories = vec![(diary(&ana, 3, 9, 10), 0)];
+        for _ in 0..5 {
+            let (parent, _) = &stories[luck.below(stories.len())];
+            let from = 1 + luck.below(parent.len());
+            let mut story = parent[..from].to_vec();
+            for _ in 0..1 + luck.below(3) {
+                let line = note(&ana, &story, luck.next());
+                story.push(line);
+            }
+            story.push(sealed(&ana, story.last().expect("a line")));
+            stories.push((story, from));
+        }
+        let forged: Vec<Vec<Entry>> = (0..4)
+            .map(|_| {
+                let (story, _) = &stories[luck.below(stories.len())];
+                let mut story = story[..1 + luck.below(story.len())].to_vec();
+                let from = story.len();
+                for _ in 0..1 + luck.below(3) {
+                    let line = note(&ana, &story, luck.next());
+                    story.push(line);
+                }
+                story.split_off(from)
+            })
+            .collect();
+        let sure = |story: &[Entry]| story[..story.len() - 1].to_vec();
+        let mut ends = Vec::new();
+        for _ in 0..40 {
+            let reader = Computer::new();
+            let mut strict = luck.below(2) == 0;
+            reader.store.be_strict(strict, NOW).expect("a store");
+            let mut kept: BTreeMap<Ref, Entry> = BTreeMap::new();
+            let look = |kept: &BTreeMap<Ref, Entry>, what: &str| {
+                let all: Vec<Entry> = kept.values().cloned().collect();
+                assert_eq!(here(&reader, &all), all.len(), "{what}");
+            };
+            for _ in 0..25 {
+                match luck.below(8) {
+                    0 | 1 => {
+                        let lines = &forged[luck.below(forged.len())];
+                        give(&reader.store, &raws(lines));
+                    }
+                    2 => {
+                        strict = !strict;
+                        reader.store.be_strict(strict, NOW).expect("a store");
+                    }
+                    n => {
+                        let (story, from) = &stories[luck.below(stories.len())];
+                        let whole = n < 6 || here(&reader, &story[..*from]) < *from;
+                        give(
+                            &reader.store,
+                            &raws(&story[if whole { 0 } else { *from }..]),
+                        );
+                        if whole {
+                            kept.extend(sure(story).into_iter().map(|line| (line.id, line)));
+                        }
+                    }
+                }
+                look(&kept, "what is covered stays");
+            }
+            reader.store.be_strict(true, NOW).expect("a store");
+            look(&kept, "with the switch on");
+            for (story, _) in &stories {
+                give(&reader.store, &raws(story));
+                kept.extend(sure(story).into_iter().map(|line| (line.id, line)));
+            }
+            look(&kept, "all of them");
+            for lines in &forged {
+                give(&reader.store, &raws(lines));
+            }
+            look(&kept, "after the forger");
+            parted += usize::from(split(&reader, &ana).is_some());
+            ends.push(split(&reader, &ana));
+        }
+        assert!(ends.iter().all(|end| *end == ends[0]), "{ends:?}");
+    }
+    assert!(parted > 50, "this is about more than one story");
+}
+
+/// Forged lines were here first, and the real diary came beside them. Turning the switch on keeps the real one.
+#[test]
+fn the_switch_keeps_what_is_covered_whoever_came_first() {
+    let ana = person();
+    let real = diary(&ana, 5, 9, 10);
+    let mut fake = vec![real[0].clone()];
+    for n in 0..8 {
+        fake.push(after(
+            &ana,
+            fake.last().expect("a line"),
+            "note",
+            text(50 + n, 5),
+        ));
+    }
+    let reader = Computer::new();
+    give(&reader.store, &raws(&fake));
+    give(&reader.store, &raws(&real));
+    assert_eq!(split(&reader, &ana), Some(1));
+    reader.store.be_strict(true, NOW).expect("a store");
+    assert_eq!(here(&reader, &real), real.len());
+    assert_eq!(here(&reader, &fake), 1);
+    assert_eq!(split(&reader, &ana), None);
+    let head = reader
+        .store
+        .head(&ana.id)
+        .expect("a store")
+        .expect("a feed");
+    assert_eq!((head.seq, head.id), (5, real[5].id));
+}
+
+/// A forged line waits for the ones before it. It does not get into the real diary when they come.
+#[test]
+fn a_waiting_line_does_not_get_ahead() {
+    let ana = person();
+    let real = diary(&ana, 5, 9, 10);
+    let reader = Computer::new();
+    reader.store.be_strict(true, NOW).expect("a store");
+    let forged = craft(&ana, 3, Some(real[2].id), NOW, "note", text(5, 5));
+    let waits = raws(std::slice::from_ref(&forged));
+    let taken = reader.store.take(waits.iter().map(Vec::as_slice), NOW);
+    assert_eq!(taken.expect("a store").waiting, 1);
+    give(&reader.store, &raws(&real));
+    assert_eq!(here(&reader, &real), real.len());
+    assert_eq!(here(&reader, &[forged]), 0);
 }
 
 /// A second signature that holds for nothing is refused by every store, and so nothing can follow it. Otherwise somebody
@@ -369,7 +586,7 @@ fn a_worthless_second_signature_is_refused() {
     .body;
     for strict in [false, true] {
         let reader = Computer::new();
-        reader.store.be_strict(strict).expect("a store");
+        reader.store.be_strict(strict, NOW).expect("a store");
         give(&reader.store, &raws(&real));
         for body in [object! {"sig" => "x"}, real[3].body.clone(), stolen.clone()] {
             let fake = after(&ana, last, "bind", body);
@@ -400,7 +617,7 @@ fn the_switch_takes_nothing_covered_away() {
             give(&reader.store, &raws(&long));
         }
         assert_eq!(split(&reader, &ana), Some(2));
-        reader.store.be_strict(true).expect("a store");
+        reader.store.be_strict(true, NOW).expect("a store");
         assert_eq!(here(&reader, covered(&short)), 3);
         assert_eq!(split(&reader, &ana), twice.then_some(2));
         let kept = here(&reader, covered(&long));
@@ -422,7 +639,7 @@ fn two_computers_with_one_name_notice_each_other() {
         let two = popperpad_net::open_home(&b).expect("a home");
         two.confirm().expect("a store");
         for (store, text) in [(&one, "one"), (&two, "two")] {
-            store.be_strict(strict).expect("a store");
+            store.be_strict(strict, NOW).expect("a store");
             let line = store.append("note", object! {"text" => text}, NOW, &[], &[]);
             line.expect("a line");
             if covers || text == "two" {
@@ -485,7 +702,7 @@ fn a_forged_line_does_not_silence_the_real_person() {
     assert!(write(NOW + 2).is_err());
     ana.store.confirm().expect("a store");
     assert!(write(NOW + 2).is_err());
-    ana.store.be_strict(true).expect("a store");
+    ana.store.be_strict(true, NOW).expect("a store");
     assert_eq!(write(NOW + 2).expect("a line").seq, 2);
     assert!(ana.store.bind(NOW + 3).expect("a store").is_some());
     for turn in 4..8 {
@@ -502,7 +719,7 @@ fn a_forged_line_does_not_silence_the_real_person() {
 #[test]
 fn nobody_writes_on_in_the_name_of_the_owner() {
     let (ana, other) = (Computer::new(), Computer::new());
-    ana.store.be_strict(true).expect("a store");
+    ana.store.be_strict(true, NOW).expect("a store");
     ana.say("note", object! {"n" => 1});
     let relay = other.relay();
     ana.knows(relay.address());
@@ -541,7 +758,7 @@ fn the_switch_works_at_once() {
     for turn in 0..3 {
         reader.meet_at(NOW + turn);
     }
-    reader.store.be_strict(true).expect("a store");
+    reader.store.be_strict(true, NOW).expect("a store");
     reader.meet_at(NOW + 60);
     assert_eq!(here(&reader, covered(&real)), 5);
 }

@@ -1079,10 +1079,16 @@ fn ways_to_ask(windows: u64) -> Vec<Vec<Option<u64>>> {
 /// Ben keeps a file and does what `duties` tells him. From window `lost` on the file is gone. Returns what is paid, and
 /// how many promises he broke.
 fn keeps(way: &[Option<u64>], lost: Option<u64>) -> (u64, u64) {
+    keeps_seen(way, lost, false)
+}
+
+/// The same, as somebody sees it who gets all lines and, if `blind`, no answer to a question about the file.
+fn keeps_seen(way: &[Option<u64>], lost: Option<u64>, blind: bool) -> (u64, u64) {
     let mut world = World::new();
     let times = way.len() as u64;
     let kept = keep_file(&mut world, 3, times);
     let ben = world.id("ben");
+    let mut hidden = Vec::new();
     kept.show(&mut world);
     for now in 0..=times {
         for window in (0..times).filter(|window| way[*window as usize] == Some(now)) {
@@ -1097,12 +1103,17 @@ fn keeps(way: &[Option<u64>], lost: Option<u64>) -> (u64, u64) {
             if lost.is_none_or(|lost| now < lost) {
                 let window = duty.window.expect("a window");
                 let raw = kept.answer(&duty.nonce.expect("a question"), window);
+                let name = Ref::of(&raw);
                 kept.deliver(&mut world, Some(window), raw);
+                hidden.push(name);
             }
         }
     }
     world.now = kept.due + (times + 1) * EVERY;
     world.note(&["ana", "ben"]);
+    for name in hidden.iter().filter(|_| blind) {
+        world.blobs.remove(name);
+    }
     let book = world.book();
     let (me, knows) = (world.id("ana"), BTreeSet::new());
     let table = records(
@@ -1130,6 +1141,32 @@ fn whoever_has_the_file_is_never_blamed() {
             .filter(|(arrives, n)| **arrives == Some(*n));
         assert_eq!(broken, 0, "{way:?}");
         assert!(paid >= in_time.count() as u64, "{way:?}");
+        // Somebody who does not have the bytes cannot tell, and does not blame them either.
+        assert_eq!(keeps_seen(&way, None, true).1, 0, "{way:?}");
+    }
+}
+
+/// Only so many answers to one question are looked at. After that a keeper is not told to write another late one, because
+/// nobody would read it.
+#[test]
+fn nobody_writes_an_answer_that_no_one_reads() {
+    for wrong in [0, MAX_TRIES - 1, MAX_TRIES] {
+        let mut world = World::new();
+        let kept = keep_file(&mut world, 3, 4);
+        let ben = world.id("ben");
+        kept.show(&mut world);
+        world.now = kept.due + EVERY + 1;
+        kept.ask(&mut world, 1);
+        for n in 0..wrong {
+            kept.deliver(&mut world, Some(1), vec![b'0' + n as u8]);
+        }
+        world.now = kept.due + 2 * EVERY + 5;
+        world.note(&["ben"]);
+        let book = world.book();
+        assert_eq!(book.deals[&kept.order].windows[&1], State::Missed);
+        let late = duties(&book, ben, world.now);
+        let late = late.iter().filter(|duty| duty.task == Task::Late);
+        assert_eq!(late.count(), usize::from(wrong < MAX_TRIES), "{wrong}");
     }
 }
 

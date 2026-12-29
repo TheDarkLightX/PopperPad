@@ -375,11 +375,14 @@ struct Covered {
     /// first signature can write a copy of it with another date.
     last: u64,
     bind: Ref,
+    /// Without those that were here already, so this can be empty.
     lines: BTreeSet<Ref>,
 }
 
-/// The parts of a batch that are covered, the longest first. There is more than one if somebody told two stories and
-/// signed both twice.
+/// The parts of a batch that are covered. There is more than one if somebody told two stories and signed both twice.
+///
+/// Those come first that leave the lines before them last. What is here already up to such a point is covered by them, and
+/// that has to show before another part is compared with it.
 fn covered(batch: &VecDeque<Entry>) -> Vec<Covered> {
     let by_name: BTreeMap<Ref, &Entry> = batch.iter().map(|line| (line.id, line)).collect();
     let mut binds: Vec<&Entry> = batch
@@ -400,7 +403,7 @@ fn covered(batch: &VecDeque<Entry>) -> Vec<Covered> {
             lines.insert(line.id);
             (before, first) = (line.prev, line.seq);
         }
-        if let Some(last) = bind.seq.checked_sub(1).filter(|_| !lines.is_empty()) {
+        if let Some(last) = bind.seq.checked_sub(1) {
             found.push(Covered {
                 before,
                 first,
@@ -410,6 +413,7 @@ fn covered(batch: &VecDeque<Entry>) -> Vec<Covered> {
             });
         }
     }
+    found.sort_by_key(|part| Reverse(part.first));
     found
 }
 
@@ -417,11 +421,11 @@ fn covered(batch: &VecDeque<Entry>) -> Vec<Covered> {
 enum Fits {
     /// Nothing here contradicts them.
     Follows,
-    /// From this number on they contradict lines that nobody signed twice. Those may be forged.
+    /// From this number on they, or the signature itself, contradict lines that nobody signed twice. Those may be forged.
     TakesPlace(u64),
     /// They contradict lines that are covered as well. Only the owner of both keys can have written both.
     TwoStories,
-    /// The line before them is not here.
+    /// The line before them is not in the first chain. If two stories are here already, they may go on with the other one.
     Nowhere,
 }
 
@@ -449,13 +453,20 @@ impl Store {
                 None => Fits::Nowhere,
             };
             let mut proves = feed(db, key)?.is_some_and(|here| here.head.split.is_some());
+            // What waits for the lines before it must not get ahead of these.
+            let mut waiting = held(&self.waiting);
+            for line in &lines {
+                waiting.remove(&(key, line.seq));
+            }
+            drop(waiting);
             match fits {
                 Fits::Nowhere => {}
                 Fits::Follows => {
                     taken.covered.insert(key, part.last);
                 }
-                // What is in our own diary was written here.
-                Fits::TakesPlace(from) if key != self.me.id => {
+                // What is in our own diary was written here. And where two covered stories are here already, nothing
+                // leaves any more: these lines go beside them.
+                Fits::TakesPlace(from) if key != self.me.id && !proves => {
                     let here = feed(db, key)?.expect("a feed that parts");
                     cut(db, here.row, from, now)?;
                     taken.covered.insert(key, part.last);
@@ -471,21 +482,28 @@ impl Store {
         Ok(())
     }
 
-    /// Believe only what the second signature covers, or trust the first one again. Lines that contradict the first
-    /// chain and are not covered prove nothing then, so they leave. Without the switch they come back from others.
-    pub fn be_strict(&self, strict: bool) -> Result<()> {
+    /// Believe only what the second signature covers, or trust the first one again. What stands beside the first chain
+    /// of a diary is sorted in again, as if it came now. So what is covered stays, whichever came first, and the rest
+    /// proves nothing any more and leaves. Without the switch it comes back from others.
+    pub fn be_strict(&self, strict: bool, now: u64) -> Result<()> {
         self.write(|db| {
             if !strict {
                 return super::unset(db, STRICT);
             }
             set(db, STRICT, "1")?;
-            let mut find = db.prepare("SELECT key FROM feeds WHERE split IS NOT NULL")?;
-            let feeds = find.query_map([], |row| Ok(Key(row.get(0)?)))?;
-            for key in feeds.collect::<rusqlite::Result<Vec<Key>>>()? {
-                let here = feed(db, key)?.expect("a feed that was just listed");
-                if !tells_two_stories(db, &here)? {
-                    tidy(db, here.row)?;
+            let mut find = db.prepare("SELECT id, key FROM feeds WHERE split IS NOT NULL")?;
+            let feeds = find.query_map([], |row| Ok((row.get(0)?, Key(row.get(1)?))))?;
+            for (id, key) in feeds.collect::<rusqlite::Result<Vec<(i64, Key)>>>()? {
+                let sql =
+                    "SELECT raw FROM entries WHERE feed = ? AND main IS NULL ORDER BY seq, id";
+                let mut find = db.prepare_cached(sql)?;
+                let raws = find.query_map([id], |row| row.get::<_, Vec<u8>>(0))?;
+                let mut beside = VecDeque::new();
+                for raw in raws {
+                    beside.push_back(entry::read(&raw?)?);
                 }
+                tidy(db, id)?;
+                self.take_covered(db, key, beside, now, &mut Taken::default())?;
             }
             Ok(())
         })
@@ -502,16 +520,7 @@ fn where_it_fits(db: &Connection, here: &Feed, part: &Covered) -> Db<Fits> {
         let first = part.first.checked_sub(1);
         let ours = first.map(|seq| line_at(db, here.row, seq)).transpose()?;
         if ours.flatten() != Some(before) {
-            let sql = "SELECT 1 FROM entries WHERE ref = ? AND feed = ?";
-            let beside = db
-                .prepare_cached(sql)?
-                .exists(params![before.0, here.row])?;
-            // Beside the first chain there is only what is covered.
-            return Ok(if beside {
-                Fits::TwoStories
-            } else {
-                Fits::Nowhere
-            });
+            return Ok(Fits::Nowhere);
         }
     }
     let mut find = db.prepare_cached(
@@ -529,7 +538,17 @@ fn where_it_fits(db: &Connection, here: &Feed, part: &Covered) -> Db<Fits> {
             });
         }
     }
-    Ok(Fits::Follows)
+    // Something else may stand where the signature belongs, and then nothing here would show that these lines are
+    // covered. Another copy of the signature does.
+    let seq = part.last + 1;
+    let sql = "SELECT 1 FROM entries WHERE feed = ? AND seq = ? AND main = 1 AND kind != ?";
+    let other = db
+        .prepare_cached(sql)?
+        .exists(params![here.row, seq, bind::KIND])?;
+    Ok(match other && !is_covered(db, here.row, seq)? {
+        true => Fits::TakesPlace(seq),
+        false => Fits::Follows,
+    })
 }
 
 /// Whether a second signature in the first chain of a feed covers the line with this number. Every one that is here holds.
@@ -539,23 +558,7 @@ fn is_covered(db: &Connection, feed: i64, seq: u64) -> Db<bool> {
     Ok(find.exists(params![feed, seq, bind::KIND])?)
 }
 
-/// Whether what is kept beside the first chain of a feed is covered, and so is what it contradicts.
-fn tells_two_stories(db: &Connection, here: &Feed) -> Db<bool> {
-    let mut find = db.prepare_cached("SELECT raw FROM entries WHERE feed = ? AND main IS NULL")?;
-    let raws = find.query_map([here.row], |row| row.get::<_, Vec<u8>>(0))?;
-    let mut beside = VecDeque::new();
-    for raw in raws {
-        beside.push_back(entry::read(&raw?)?);
-    }
-    for part in covered(&beside) {
-        if matches!(where_it_fits(db, here, &part)?, Fits::TwoStories) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// Take the lines of a feed away from number `from` on, and everything beside its first chain.
+/// Take the lines of a feed away from number `from` on. None of them is covered, and nothing stands beside them.
 fn cut(db: &Connection, feed: i64, from: u64, now: u64) -> Db<()> {
     if from == 0 {
         // Nothing is left of it. It keeps its place among the known ones by its key.

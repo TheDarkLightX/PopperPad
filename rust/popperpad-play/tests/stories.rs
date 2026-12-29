@@ -483,12 +483,10 @@ fn the_page_says_when_a_line_is_kept_back() {
             partly: false,
         }
     };
-    let line = lacks(Some(Need::Line(Ref([1; 32]))));
-    assert_eq!(
-        (line.held_back(last + 600), line.held_back(last + 4_000)),
-        (false, true)
-    );
-    for other in [None, Some(Need::Bytes(Ref([1; 32])))] {
-        assert!(!lacks(other).held_back(last + 4_000));
+    for need in [Need::Line(Ref([1; 32])), Need::Bytes(Ref([1; 32]))] {
+        let view = lacks(Some(need));
+        let held = [600, 4_000].map(|after| view.held_back(last + after));
+        assert_eq!(held, [false, true]);
     }
+    assert!(!lacks(None).held_back(last + 4_000));
 }

@@ -545,8 +545,8 @@ pub struct Deal {
     /// A request to anybody: the first line with an answer that its author thanked for. An answer is public as soon as it
     /// is there, and everybody can hand in a copy of it. So only this one says whose work it was.
     pub thanked: Option<Ref>,
-    /// Kept file: missed windows whose question got a right answer all the same. They are not paid, and they do not show
-    /// that the file was lost: nobody but the keeper can know when a question arrived.
+    /// Kept file: missed windows whose question got a right answer all the same, or one whose bytes are not here. They are
+    /// not paid, and they do not show that the file was lost: nobody but the keeper can know when a question arrived.
     pub late: BTreeSet<u64>,
     /// Kept file: until when an answer to a question that is still open or was missed can show that. For ever, unless the
     /// keeper answered a later question first. Whoever did that had this one too, and has one more window.
@@ -682,6 +682,16 @@ pub struct Item {
     pub who: Key,
     pub amount: u64,
     pub line: Ref,
+}
+
+/// Promises that somebody got, and from whom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Came {
+    pub issuer: Key,
+    pub from: Key,
+    pub to: Key,
+    pub why: Why,
+    pub amount: u64,
 }
 
 /// One holder's promises by one issuer. Sums of numbers from strangers do not fit into 64 bits.
@@ -920,11 +930,17 @@ impl Ledger {
         self.pot(holder, issuer).map_or(&[], |pot| &pot.items)
     }
 
-    /// Where promises came from: (who made them, from whom they came, who got them, why). Only those that are covered.
-    pub fn came(&self) -> impl Iterator<Item = (Key, Key, Key, Why)> + '_ {
+    /// Where promises came from. Only those that are covered.
+    pub fn came(&self) -> impl Iterator<Item = Came> + '_ {
         self.pots.iter().flat_map(|((holder, issuer), pot)| {
             let items = pot.items.iter().filter(|item| item.why.adds());
-            items.map(|item| (*issuer, item.who, *holder, item.why))
+            items.map(|item| Came {
+                issuer: *issuer,
+                from: item.who,
+                to: *holder,
+                why: item.why,
+                amount: item.amount,
+            })
         })
     }
 
@@ -1210,8 +1226,9 @@ impl Desk<'_> {
             }
             let after = tries.iter().take(MAX_TRIES);
             let after = after.filter(|mine| (before..last).contains(&mine.at));
-            let right = |answer| matches!(self.checked(asked.line, answer, check), Some(Some(_)));
-            if state == State::Missed && after.filter_map(|mine| mine.answer).any(right) {
+            // As in time, bytes that are not here are held against nobody.
+            let fits = |answer| !matches!(self.checked(asked.line, answer, check), Some(None));
+            if state == State::Missed && after.filter_map(|mine| mine.answer).any(fits) {
                 deal.late.insert(window);
             }
         }

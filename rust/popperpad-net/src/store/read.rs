@@ -1,5 +1,6 @@
 //! Looking things up. Lines come back as they were taken in, with both branches of a feed that is split.
 
+use super::schema::SWAPS;
 use super::{feed, feed_of, held, known, Db, Feed, Head, Lane, Store, FEED};
 use crate::wire::MAX_BATCH;
 use popperpad_commons::name::{Key, Ref};
@@ -307,15 +308,23 @@ impl Store {
         self.read(|db| lines(db, "kind = ? ORDER BY id DESC", [kind]))
     }
 
-    /// All lines of these kinds by one person, in the order of their numbers.
-    pub fn of_person(&self, key: &Key, kinds: &[&str]) -> Result<Vec<Arc<Entry>>> {
-        let any = vec!["?"; kinds.len()].join(", ");
-        let end = format!(
-            "feed = (SELECT id FROM feeds WHERE key = ?) AND kind IN ({any}) ORDER BY seq, id"
+    /// Everything that one person wrote about swaps, in the order of the numbers.
+    pub fn swaps_of(&self, key: &Key) -> Result<Vec<Arc<Entry>>> {
+        let end =
+            format!("feed = (SELECT id FROM feeds WHERE key = ?) AND {SWAPS} ORDER BY seq, id");
+        self.read(|db| lines(db, &end, [key.0]))
+    }
+
+    /// How many bytes that is.
+    pub fn size_of_swaps(&self, key: &Key) -> Result<u64> {
+        let sql = format!(
+            "SELECT ifnull(sum(length(raw)), 0) FROM entries \
+             WHERE feed = (SELECT id FROM feeds WHERE key = ?) AND {SWAPS}"
         );
-        let mut values: Vec<&dyn ToSql> = vec![&key.0];
-        values.extend(kinds.iter().map(|kind| kind as &dyn ToSql));
-        self.read(|db| lines(db, &end, &values[..]))
+        self.read(|db| {
+            let mut find = db.prepare_cached(&sql)?;
+            Ok(find.query_row([key.0], |row| row.get(0))?)
+        })
     }
 
     /// Lines of one kind about one game.

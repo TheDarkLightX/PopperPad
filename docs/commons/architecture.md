@@ -68,10 +68,14 @@ problems leave the ones you take part in their room.
 
 A page is right or wrong only in the light of the lines it rests on. So before a reader blames anybody, it follows those
 diaries backwards. If a line is missing, it asks for it. Meanwhile it blames nobody for what that line could explain, such
-as something on the page that nobody here has heard of. What the lines that are here prove by themselves needs no excuse:
-an answer that most witnesses confirmed in time has to be on the page. If a line stays away for more than an hour, the
-page of the problem says that the host's last page cannot be checked. A page also names both lines of every invitation it
-uses, one from each side, because otherwise a reader could not know what to ask for.
+as something on the page that nobody here has heard of. What is here can still prove that a page is wrong: a right answer
+that the page calls wrong, or one that the page leaves out although witnesses whose diaries are here without a gap
+confirmed it. A witness with a gap proves nothing, because they may have told the host another story. A page also names
+both lines of every invitation it uses, one from each side, because otherwise a reader could not know what to ask for.
+
+A host can keep back the page itself, or name a line that does not exist. Then there may be nothing to prove, and it is as
+if the host had stopped: nobody is paid, and the game does not go on. After an hour the page of the problem says that the
+host's last page cannot be checked.
 
 Whatever a page does to later rounds stands in the page itself, or follows from lines that it names. So nothing that turns
 up afterwards, such as the second story of a witness, changes a round that was settled.
@@ -101,11 +105,18 @@ minute, it goes on. If they differ, it waits five minutes, and the page asks its
 **What people wrote about swaps is read person by person: everything or nothing.** Without somebody's diary you see what
 everybody sees who has never heard of them, and the rules are made for that. With single lines missing, a closed circle
 would look open. Always read are you, the people you know, everybody whom your own swaps name, and everybody through whose
-hands promises went that you made, hold or were paid with. The disk keeps what they write, too. That chain of hands ends
-after 32 MB, the nearest people and the shortest diaries first, and what comes behind it counts as not covered. Strangers
-share the rest: up to 64 MB of memory for those who write to you, and 32 MB for all others. Whoever wrote last goes first,
-and nobody gets more than a quarter. So a stranger with many thousands of lines about swaps does not show up on your page
-until you have something to do with them.
+hands promises went that you made, hold or were paid with. Strangers share the rest: up to 64 MB of memory for those who
+write to you, and 32 MB for all others. Whoever wrote last goes first, and nobody gets more than a quarter. So a stranger
+with many thousands of lines about swaps does not show up on your page until you have something to do with them.
+
+**The chain of hands has an end**, because one promise can go to and fro between thousands of made-up people. There is room
+for 32 MB of lines about swaps, and for some three thousand people. Those come first through whose hands most of
+somebody's promises went, and among them the nearest. So whoever was given two promises cannot get in the way of a payment
+of ten. What comes behind the end counts as not covered. The disk keeps the whole diaries of these people, too, in up to an
+eighth of the space for people you swap with.
+
+If you asked anybody for help, everybody with an answer is read, in the order in which the answers came. Whoever has been
+read and has not helped makes room for the next.
 
 People who are only named in a problem you looked at keep a place on your disk as long as you follow it, and no longer.
 
@@ -159,7 +170,8 @@ What this does not do:
   on purpose and deny them later. Once the switch is on, wait for the `bind` before you rely on a line.
 - **The switch forgives a little.** Two stories stop counting as proof if one of them was never covered, even if they were
   told long before anybody could break a key. So it should stay off until there is a reason. A line that is covered never
-  leaves for another one, whoever turns the switch on.
+  leaves for another one, whichever came first, and also not when the switch goes on. A test plays random stories in random
+  order for that.
 - **Covered contradictions have a limit.** A store keeps about 256 kB of them for one key. Somebody who covers more of
   them can make a strict reader wait for a line that a page rests on, because lines that come alone are not covered.
 - **It does not keep a forger from being a nuisance.** With the switch on, a covered diary takes the place of forged lines,

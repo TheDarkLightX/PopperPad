@@ -1105,3 +1105,30 @@ fn a_line_that_comes_in_between_is_covered_the_next_time() {
     assert_eq!(bind::read(&line), Ok(line.seq - 1));
     audit(&store);
 }
+
+/// What somebody wrote about swaps is found without reading everything else they wrote, and none of the kinds is forgotten.
+#[test]
+fn lines_about_swaps_have_an_index() {
+    let kinds: Vec<&str> = super::schema::SWAPS
+        .split('\'')
+        .skip(1)
+        .step_by(2)
+        .collect();
+    assert_eq!(kinds, popperpad_commons::credit::KINDS);
+    let (_folder, store) = home();
+    store
+        .append("note", object! {"text" => "x".repeat(9_000)}, 5, &[], &[])
+        .expect("a line");
+    let me = store.me().id;
+    assert_eq!(store.size_of_swaps(&me), Ok(0));
+    let body = object! {"to" => Key([1; 32]), "limit" => 1_u64, "share" => 1_u64};
+    let line = store.append("trust", body, 6, &[], &[]).expect("a line");
+    assert_eq!(store.size_of_swaps(&me), Ok(line.raw.len() as u64));
+    assert_eq!(store.swaps_of(&me), Ok(vec![line]));
+    let sql = format!(
+        "EXPLAIN QUERY PLAN SELECT raw FROM entries WHERE feed = 1 AND {} ORDER BY seq, id",
+        super::schema::SWAPS
+    );
+    let plan = store.read(|db| Ok(db.query_row(&sql, [], |row| row.get::<_, String>(3))?));
+    assert!(plan.expect("a plan").contains("entries_swap"));
+}

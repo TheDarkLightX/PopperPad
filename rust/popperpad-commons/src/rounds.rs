@@ -347,6 +347,27 @@ pub struct Counted {
     pub answer: Ref,
 }
 
+/// What an answer is worth, or `Some(None)` for a wrong one. `None` if its bytes are not here.
+pub fn worth(
+    terms: &Terms,
+    shard: Option<u64>,
+    answer: &Ref,
+    seed: Option<&Bytes>,
+    world: &dyn World,
+) -> Option<Option<u64>> {
+    let bytes = world.blob(answer)?;
+    let most = shard.map_or(MAX_INT, |_| terms.size);
+    let found = world.score(terms, shard, &bytes, seed).ok();
+    Some(found.filter(|units| *units <= most))
+}
+
+/// Whether an answer is the one that was sealed.
+#[must_use]
+pub fn unseals(terms: &Terms, seal: &Said<Seal>, opened: &Opened) -> bool {
+    let Opened { answer, salt } = opened;
+    commitment(&terms.id, seal.what.round, &seal.mark.by, answer, salt) == seal.what.commit
+}
+
 /// Check every result and pay for the units that hold. An error names the lines whose answer is not here.
 pub fn paid_page(
     terms: &Terms,
@@ -369,17 +390,14 @@ pub fn paid_page(
     };
     let (mut checked, mut lacking) = (BTreeMap::new(), Vec::new());
     for result in results {
-        let Some(answer) = world.blob(&result.answer) else {
-            lacking.push(result.line);
-            continue;
-        };
         let (who, shard, line) = (result.who, result.shard, result.line);
-        match world.score(terms, Some(shard), &answer, None) {
-            Ok(units) if units <= terms.size => {
+        match worth(terms, Some(shard), &result.answer, None, world) {
+            None => lacking.push(line),
+            Some(Some(units)) => {
                 out.results.push((who, shard, line, units));
                 *checked.entry(who).or_insert(0) += units;
             }
-            _ => out.missed.push((who, line)),
+            Some(None) => out.missed.push((who, line)),
         }
     }
     if !lacking.is_empty() {
@@ -561,20 +579,15 @@ pub fn scored_page(
     let mut lacking = Vec::new();
     for who in shuffled(&out.seed.unwrap_or(at.lock.0), opened.keys().copied()) {
         let (seal, said) = &opened[&who];
-        let (Opened { answer, salt }, line) = (said.what, said.mark.id);
-        if commitment(&terms.id, seal.what.round, &who, &answer, &salt) != seal.what.commit {
+        let line = said.mark.id;
+        if !unseals(terms, seal, &said.what) {
             out.missed.push((who, line));
             continue;
         }
-        let Some(bytes) = world.blob(&answer) else {
-            lacking.push(line);
-            continue;
-        };
-        match world.score(terms, None, &bytes, out.seed.as_ref()) {
-            Ok(score) if score <= MAX_INT => {
-                out.scores.push((who, at.seating.seat(who), score, line));
-            }
-            _ => out.missed.push((who, line)),
+        match worth(terms, None, &said.what.answer, out.seed.as_ref(), world) {
+            None => lacking.push(line),
+            Some(Some(score)) => out.scores.push((who, at.seating.seat(who), score, line)),
+            Some(None) => out.missed.push((who, line)),
         }
     }
     if !lacking.is_empty() {

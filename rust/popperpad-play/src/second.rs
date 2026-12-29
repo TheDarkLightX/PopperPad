@@ -62,8 +62,8 @@ impl Second {
         self.strict.load(Ordering::SeqCst)
     }
 
-    pub fn set(&self, store: &Store, strict: bool) -> Result<()> {
-        store.be_strict(strict)?;
+    pub fn set(&self, store: &Store, strict: bool, now: u64) -> Result<()> {
+        store.be_strict(strict, now)?;
         self.strict.store(strict, Ordering::SeqCst);
         Ok(())
     }

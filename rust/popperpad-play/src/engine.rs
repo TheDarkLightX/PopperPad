@@ -93,14 +93,13 @@ impl View {
         !self.partly && self.game.needs.is_empty() && !self.game.rounds.iter().any(waits)
     }
 
-    /// Whether a page of the host has rested for a long time on a line that nobody has handed over. Then it is not the
-    /// next exchange that is missing: somebody keeps the line back, and until it comes nobody can check the page.
+    /// Whether a page of the host, or something that it rests on, has been missing for a long time. Then it is not the next
+    /// exchange that is missing: somebody keeps it back, and until it comes nobody can check the page.
     #[must_use]
     pub fn held_back(&self, now: u64) -> bool {
-        let line = |need: &Need| matches!(need, Need::Line(_));
         let last = self.facts.host.values().map(|said| said.mark.at).max();
         let long = last.is_some_and(|at| now >= at.saturating_add(LONG));
-        long && self.game.needs.iter().any(line)
+        long && !self.partly && !self.whole()
     }
 }
 
@@ -173,6 +172,13 @@ struct Work {
 struct PassedOn {
     lines: BTreeSet<Ref>,
     bytes: usize,
+}
+
+impl PassedOn {
+    /// Whether anybody would still read so many bytes more. For one game they read no more than that.
+    const fn has_room(&self, more: usize) -> bool {
+        self.bytes + more <= COPIES_OF_ONE
+    }
 }
 
 /// What the pages of one game name and what the store does not bring by itself.
@@ -750,7 +756,7 @@ impl Engine {
 
     /// Believe only what the second signature covers, or trust the first one again.
     pub fn be_strict(&self, strict: bool) -> Result<()> {
-        self.second.set(&self.store, strict)?;
+        self.second.set(&self.store, strict, self.now())?;
         let followed = self.followed();
         lock(&self.work)
             .stale
@@ -1308,8 +1314,7 @@ impl Engine {
             raws.extend_from_slice(&entry.raw);
             passed.lines.insert(line);
         }
-        // Nobody reads more than that for one game.
-        if raws.is_empty() || passed.bytes + raws.len() > COPIES_OF_ONE {
+        if raws.is_empty() || !passed.has_room(raws.len()) {
             return Ok(());
         }
         passed.bytes += raws.len();
@@ -1828,6 +1833,19 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A witness who fills their diary makes a host pass on only as much as others read.
+    #[test]
+    fn a_host_passes_on_no_more_than_others_read() {
+        let mut passed = PassedOn::default();
+        let mut lines = 0;
+        while passed.has_room(MOST_COPIED) {
+            passed.bytes += MOST_COPIED;
+            lines += 1;
+        }
+        assert_eq!(lines, COPIES_OF_ONE / MOST_COPIED);
+        assert!(passed.bytes <= COPIES_OF_ONE);
+    }
 
     /// A stranger can announce any number of games. Looking at many of them leaves the owner's own games their room.
     #[test]
