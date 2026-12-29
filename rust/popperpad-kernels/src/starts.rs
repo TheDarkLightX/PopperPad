@@ -1,4 +1,4 @@
-//! Rows with quiet echoes whose first signs are given: the search for a record row, cut into pieces that pay.
+//! Rows with quiet echoes whose first signs are given: the search for a record row, cut into pieces.
 //!
 //! Settings `{"length": L, "energy": E, "given": b, "salt": s}`. Piece i asks for a row of L signs with an echo energy
 //! of at most E (see [`crate::labs`]) that begins with two pluses and then the b signs of piece i. Such a row takes a
@@ -21,7 +21,14 @@
 //! of the pieces gave none, where equal chances would leave about 2. With 14 given, each of 60 pieces was finished, in 4.8
 //! seconds on average and 25 at most. With 17 of 128 given and an energy of at most 1,364, each of 72 was, in 172 seconds
 //! on average and 1,258 at most: half of them in under 113 and 79 seconds in two games, nine tenths in under 379 and 415.
-//! Equal chances spread about like that. So give few signs, about one in eight. Even then the time for one piece is luck, and a fixed pay is fair only over many.
+//! Equal chances spread about like that. So give few signs, about one in eight. Even then the time for one piece is luck.
+//!
+//! **A fixed pay for a row is no fair pay for work.** All of these times are those of our own search. A row whose second
+//! half is nearly its first half backwards, with every second sign turned round, is quiet much more often than another
+//! one, and the given signs do not stand in the way: they fix the last signs as well. A search that looks only at such
+//! rows had 43 of 100 pieces of the last kind above in 67 core-seconds, 1.6 seconds each and not 172. The other pieces
+//! have no such row that is quiet enough, or it takes longer. Nobody can say what the next idea saves, so the ready-made
+//! game pays only thanks, and a host who does promise something pays for the row and not for the time.
 //!
 //! `examples/patch_time.rs` measures this for any settings.
 
@@ -37,8 +44,7 @@ use popperpad_core::{object, Json, Result};
 
 /// Below this, a third of the row is less than the two pluses and 8 given signs.
 const LEAST_LENGTH: u64 = 30;
-/// Twice the 120 signs up to which the search of 2025 went that did not lean on a mirror symmetry (see records.rs). Given
-/// first signs leave few rows with that symmetry.
+/// Twice the 120 signs up to which the search of 2025 went that did not lean on a mirror symmetry (see records.rs).
 const MOST_LENGTH: u64 = 240;
 /// Turned by the first two signs, see above.
 const PLUSES: usize = 2;

@@ -57,11 +57,16 @@ round is repeated with the same sealed answers and takes no new ones.
 
 - **`thanks`** names the answer that helped with a request to anybody. An answer is public as soon as it is there, and
   everybody can hand in a copy. The asker's computer writes this line by itself for the first answer that holds.
-- **`copies`** carries the contradicting lines of somebody else that a host's pages rest on. A reader who refused them
-  for lack of room finds them there.
+- **`copies`** carries the lines of somebody who told two stories, as far as a host's pages rest on them. A reader who
+  refused them for lack of room finds them there.
 
-Whatever a page names and a reader lacks is asked for by name, and finds room even where the limit for contradictions is
-reached.
+Whatever a page names and a reader lacks is asked for by name. Such lines are kept apart from the diaries, in memory and
+only as long as a game needs them: 4 MB for one game and 32 MB in all. They cannot crowd anything out, and nobody can fill
+a disk with them.
+
+A page is right or wrong only in the light of the lines it rests on. So before a reader blames anybody, it follows those
+diaries backwards. If a line is missing, it says so, asks for it and blames nobody. A page also names both lines of every
+invitation it uses, one from each side, because otherwise a reader could not know what to ask for.
 
 ## The engine
 
@@ -81,8 +86,13 @@ Checking a stranger's answer can mean running a stranger's program, so three thi
 - Swaps between two strangers are not checked at all, and games you only looked at are checked while the page is open.
 
 A signed date cannot be taken back, so a computer that starts, wakes up or finds its clock changed writes nothing by
-itself at first. Computers tell each other the time when they exchange lines. When another one says the same, or after a
+itself at first. That holds for everything that goes out without a click: pages, stamps, results, answers, thanks and second
+signatures. Computers tell each other the time when they exchange lines. When another one says the same, or after a
 minute, it goes on. If they differ, it waits five minutes, and the page asks its owner to look at the clock.
+
+What strangers write about swaps among themselves takes up to 32 MB of memory, and what they write to or about people you
+know up to 64 MB more. The oldest goes first. If any of it matters later, because its author becomes a friend or a payment
+rests on it, it is read from the disk again.
 
 People who are only named in a problem you looked at keep a place on your disk as long as you follow it, and no longer.
 
@@ -122,9 +132,10 @@ A name cannot be changed later, so names are ready for that day now:
   the first key can make them up. Somebody who broke it can still write lines, but nobody with the switch on listens to
   them, and the honest person goes on under the same name.
 
-A computer writes a `bind` once a day if it wrote anything, and before each exchange while its own switch is on. The second
-signature vouches for every line before it. A name that never wrote one has nothing left when the switch goes on, until
-its owner comes back and writes one.
+A computer writes a `bind` once a week if it wrote anything, or as soon as 256 kB of its lines are not covered. While
+its own switch is on it writes one before an exchange, at most every five minutes. The second signature vouches for
+every line before it. A name that never wrote one has nothing left when the switch goes on, until its owner comes back
+and writes one.
 
 It costs 138 bytes in every line, and about 11 kB, half a second of one processor core to sign and a third of a
 millisecond to check for each `bind`.
@@ -136,8 +147,9 @@ What this does not do:
 - **The switch forgives.** Two stories stop counting as proof, even if they were told long before anybody could break a
   key. So it should stay off until there is a reason. The lines themselves hold enough to tell a real double story, with
   both sides covered, from a forged one (`Cover::proves`), but the store does not keep all of them yet.
-- **It does not keep a forger from being a nuisance.** With the switch on, covered lines find room even if forged ones
-  were there first. But somebody who can forge lines could still make a person's own computer stop and ask who else is
+- **It does not keep a forger from being a nuisance.** With the switch on, a covered diary takes the place of a forged one,
+  and forged lines do not stop its owner from writing. That works while at most about a megabyte of lines lies between
+  two second signatures. With the switch off, a forged line makes a person's own computer stop and ask who else is
   writing.
 - **Nothing here is secret.** Lines are public, and many relays are reached over plain http. What travels proves itself,
   so there is no recorded traffic that a later computer could open. There are no zero-knowledge proofs built on
@@ -149,5 +161,7 @@ What this does not do:
 
 - **Finding strangers.** Somebody has to give you an address first: a friend's link, or a relay's address. There is no
   public relay run by the project.
+- **Endless room.** A relay with the usual 2 GB keeps up to 16 MB of a stranger's diary. That is many years of games and
+  swaps, and then it ends unless the relay's owner knows that person.
 - **Hiding who you are.** Lines are public and signed. A key is a made-up name, but everything it does is linked.
 - **Erasing.** What has been passed on can't be taken back.

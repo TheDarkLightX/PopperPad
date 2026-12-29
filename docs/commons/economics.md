@@ -123,23 +123,30 @@ A keeper earns a promise for every window in which they answered the question. A
 unless the last question before it failed. A right answer shows that the keeper could get the pieces, not that they are on
 the keeper's own disk.
 
+An answer that comes late counts until the next window ends, and not after that. If the questions themselves come late
+twice in a row, the keeper may stop without blame. An answer that is only named, and whose bytes never come, counts
+neither way, and the shelf shows how many there were.
+
 ## Good causes
 
-The games pay most where checking is cheap and the answer is wanted: covering arrays (shorter test lists for devices and
+The games fit best where checking is cheap and the answer is wanted: covering arrays (shorter test lists for devices and
 software), matrix multiplication schemes, low-echo signals, error-correcting codes, theorems and counterexamples. Each
 family says plainly whether it is open science, useful, or practice.
 
 **What a frontier can pay for.** Pay for a patch has to match its work, or the first computer to see it takes the money for
-nothing. And everybody checks every patch, so checking has to cost far less than finding. The ready-made frontiers fall
-into two groups:
+nothing. And everybody checks every patch, so checking has to cost far less than finding. None of the ready-made frontiers
+meets both, so they pay thanks and no units:
 
-- *Quiet pulses* (`quiet-rows`) pays 150 units a row, one for about each second of one core. Each patch asks for a row of
-  128 signs that begins in its own way and has a weak echo. We searched 72 of them to the end: 172 core-seconds on
-  average, about half of them under 100, nine in ten under 420, and one took 1,258. Checking one takes microseconds. How
-  long one patch takes is luck, as with any search, so the pay matches the work over many patches and not over one.
-- *Test lists* and *three fractions* pay nothing but thanks. Their patches take well under a second.
+- *Test lists* and *three fractions*: their patches take well under a second.
+- *Quiet pulses* (`quiet-rows`): each patch asks for a row of 128 signs that begins in its own way and has a weak echo.
+  Checking one takes microseconds. We searched 72 of them to the end with our own search, in 172 core-seconds on average,
+  and first set the pay at 150 units a row. Then a reviewer looked only at rows whose second half nearly mirrors the
+  first, and had 43 of 100 paid rows in 67 core-seconds: 1.6 seconds each. The pay would have gone to whoever knows that.
 
-Anybody can repeat the measurement, for these settings or their own, before they promise anything:
+The second case is the common one. A search is as cheap as the best idea anybody has for it, and nobody can prove that
+there is no better one. So a host who promises units for a patch pays for the result, whatever it cost somebody, and
+should promise only what the result is worth to them. The 172 seconds are those of the search that comes with PopperPad.
+Anybody can repeat that, for these settings or their own:
 
 ```bash
 cd rust && cargo run --release -p popperpad-kernels --example patch_time -- labs-starts \
@@ -155,7 +162,7 @@ what an answer is worth by paying for it, and the page shows the cause.
   which you helped. The number of weeks only rises. There is no streak to lose.
 - A track record is computed by each reader from the public lines, per kind of work, with who asked for it. Work that
   somebody posted for themselves counts for nobody else, as long as both used the same key. Of many answers to an open
-  request only the one that was thanked for counts, and copies of a public program or answer count for nothing.
+  request only the one that was thanked for counts, and an exact copy of a public program counts for nothing.
 - Neither changes pay, seats or the odds of anything. The board shows a few people above you and a few below.
 
 ## What older systems taught

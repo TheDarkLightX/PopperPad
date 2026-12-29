@@ -51,16 +51,23 @@ it is ever paid is another matter: no rule here can make somebody pay.
   for a large prize.
 - **With most witnesses on its side, a host can do almost anything**: pass answers over, or know the tests early. The
   page shows who the witnesses are.
+- **One witness asleep and one against you is most of three.** Then an answer that was opened in time can stay unpaid, and
+  nothing proves it: the host shows an old line of the honest witness and says it has heard nothing since. The page of
+  the problem tells the finder that nobody confirmed the answer. Five witnesses make that much harder.
+- **A lying witness can put a mark on an honest host.** It confirms an answer that the host never got. The mark says only
+  that this happened. It stops nothing, and nobody can tell from it who is to blame.
 - **Games without witnesses** rest on the host's word that a result never came. Use them only among friends.
 - **The tests of a Level Field can be nudged.** A bad witness decides whether its own value counts, after it has seen
   the others. See the next section.
 - **A tie can be tilted.** Two people with the same best answer share, and the parts go by seat. The lobby counts as one
   seat. So somebody with a seat and a free key can hand in the same answer twice and take two parts of three, not one of
   two. Between two newcomers it is worse: the one with more keys takes nearly all of the lobby's part.
-- **Newcomers without a seat** share the lobby with any number of new keys, so they can be out of luck for long. An
-  invitation by somebody with a seat ends that. The host and the witnesses have a seat from the start, so it is enough
-  to know one of them. Checked work in a frontier ends it too, and also counts in the sealed games of hosts who trust
-  that frontier. The page of a problem says which place you have and how to get a better one.
+- **Newcomers without a seat** share the lobby with any number of new keys. A witness confirms 1,024 of them in a round,
+  and 256 of those get in by lot. So somebody who makes up more than a thousand keys, and is early in every round, can
+  keep an honest newcomer out for as long as they like. An invitation by somebody with a seat ends that. The host and
+  the witnesses have a seat from the start, so it is enough to know one of them. Checked work in a frontier ends it too,
+  and also counts in the sealed games of hosts who trust that frontier. The page of a problem says which place you have
+  and how to get a better one.
 - **A very full house can keep somebody out.** A page holds 1,024 people. Once 2,048 people have a seat and ask in every
   round, two groups can fill the pages in turn. Somebody who never got onto a page is not remembered as waiting.
 - **A host can stop** dealing whenever it likes.
@@ -73,38 +80,63 @@ it is ever paid is another matter: no rule here can make somebody pay.
   story may wait for lines that never come.
 - **A last round can be called off.** If the lock of the last round comes too late, the answers stay sealed and nobody is
   paid. In any other round they play again.
-- **The lots for newcomers can be nudged.** They are drawn from what most witnesses write after the close, so nobody can
-  compute them before. But the witness who writes last, or a host who picks which lines a page rests on, can choose
-  between a few draws.
+- **The lots for newcomers can be chosen by those who write last.** They are drawn from what most witnesses write after
+  the close, so nobody else can compute them before. But the witness who writes last can try one line after another
+  until it likes the draw, and a host can pick which lines a page rests on, in thousands of ways after a few rounds. So
+  the lots are fair to newcomers only against people who work with neither.
 - **A host who deals late is marked, not stopped.** The mark needs most witnesses to have been awake at that moment. A
   witness who slept proves nothing.
-- **A deed for an open request needs a thank-you.** The asker's computer thanks for the first answer that holds. If it
-  never comes back, the helper has no deed to show. And somebody can still ask and thank their own second key: such a
+- **A deed for an open request needs a thank-you.** The asker's computer thanks for the answer that came first and holds,
+  whatever date it carries. If it never comes back, the helper has no deed to show. A relay that holds the answer back
+  and passes on its own copy first gets the thanks. And somebody can still ask and thank their own second key: such a
   deed counts for nothing more than their word.
+- **A small change hides a copy.** Whoever hands in a published program again gets no deed for it. Whoever renames one
+  variable first does.
+- **A keeper can name an answer and never show it.** Nobody can tell whose fault that is, so it counts neither as kept nor
+  as missed. The shelf says how many answers never arrived.
 - **A clock can only be compared.** A computer that starts or wakes up writes nothing by itself until another one says the
   same time, or for a minute. If nobody answers in that minute, it trusts its own clock.
 - **A found answer is kept in memory until it can be written.** If PopperPad ends before that, the search starts again.
 
 ## Holes that were found and closed
 
-A review by an independent attacker found these. Each was acted out, was closed without changing the form of any line
-that existed, and has a test that fails when its rule is taken out again. The new rules are not part of the models above
-yet.
+Independent reviewers attacked the rules and the program twice. Each hole was acted out, was closed, and has a test that
+fails when its rule is taken out again. The new rules are not part of the models above yet.
+
+The first review:
 
 | Hole | What closes it |
 | --- | --- |
 | The lots that decide which newcomers get in were known when the game opened, so somebody with a few thousand keys could shut one person out for good. | They are drawn from what the witnesses write after the close. |
 | A host could show a dealt round late to everybody but a friend. | Witnesses stamp deals. If most of them were there and had not seen it after a quarter of the work time, the host is marked. |
-| Whoever wrote hundreds of contradicting lines could make your computer refuse a line that a page rests on. | Such lines are asked for by name and always find room, and hosts pass on the contradictions their pages rest on. |
+| Whoever wrote hundreds of contradicting lines could make your computer refuse a line that a page rests on. | Such lines are asked for by name and kept apart, and hosts pass on the contradictions their pages rest on. |
 | An owner could date a question in time, send it late and so cost a keeper the window. | The keeper answers all the same, which keeps the record clean, and stops after one more window. |
-| Copies of a public answer, handed in under many keys, each made a deed that others believed. | Only the answer that was thanked for counts. Copied programs and crowds of tied newcomers count for nothing. |
+| Copies of a public answer, handed in under many keys, each made a deed that others believed. | Only the answer that was thanked for counts. An exact copy of a program counts for nothing. |
 | One stranger with thousands of games or requests made the pages take ten seconds. | Of strangers the lists show a few each and say how many more there are. What strangers write among themselves has a limit in memory. |
-| Whoever could forge the first signature could freeze a diary with a line that came first. | With the switch on, lines that the second signature covers always find room, and only they count. |
+| Whoever could forge the first signature could freeze a diary with a line that came first. | With the switch on, lines that the second signature covers take the place of forged ones, and only they count. |
 | After a jump of the clock a host dealt the skipped rounds with nobody in them. | Nothing is written by itself until the clock is confirmed. |
 | An answer was lost if it was found while nothing could be written, or when strangers crowded out the one who had helped. | It waits until it can be written, and an answer that was thanked for stays. |
-| With one witness asleep and another one against the finder, an opened answer could stay unpaid. | A host may not call a round off while an opened answer may still have to be paid. It waits for the word of the witnesses. |
 | A finished frontier went on with empty rounds until its last date. | Everybody stops when it is finished. |
 | A seat never lapsed, so whoever once earned many could take work and bring nothing back. | A seat rests after a round in which fewer than half of its patches came back checked. |
+
+The second review looked at those repairs. **Some of them had opened holes that were worse than what they closed:**
+
+| Hole | What closes it |
+| --- | --- |
+| A line that a page rests on was fetched alone. A reader without the lines before it saw a page that did not fit, and called an honest host a cheat. | Before anybody is blamed, the reader looks for a gap in the diary the page rests on. While there is one, it asks for the missing line and blames nobody. A page that fits is accepted. |
+| An invitation known to few could freeze a game for all witnesses. Whether two people read the same invitations could depend on the order in which lines came. | A page names both lines of every invitation it uses, so they can be asked for, and the order makes no difference. |
+| Lines that were asked for by name had no limit, and could fill a disk or keep two computers exchanging for ever. | They are kept apart in memory: 4 MB for a game, 32 MB in all. |
+| Four worthless second signatures hid a covered diary, and one forged line could silence the real person for good. | Second signatures that prove nothing are dropped at once. The longest covered diary wins, and with the switch on its owner goes on writing. |
+| The clock was checked before game lines only. Second signatures, thanks, answers and results were still written with a wrong date. | Everything that is written without a click waits for the clock. |
+| The late deal of a host left no mark if it quoted an old line of a witness. | The mark goes by all lines a reader has. |
+| A seat did not rest if a second key did the asking, and one missed night could cost an honest seat for good. | The seat rests, whoever sits on it: one round, then two, four and up to 32, and it is back after one good round. |
+| 128 made-up keys used up all confirmations for newcomers. | The first line of every key goes before the second one of any, so that takes more than a thousand keys. |
+| Honest hosts were marked for an invitation with an old date, a very full house or a short round, and one lying witness could hold a host up. | Neither the date nor the crowd proves anything any more, and the host goes on once most witnesses have been heard. |
+| A place in later rounds could cost one easy patch, or be out of reach, when work in one game counted for another. | Work elsewhere counts in parts of a seat, measured by what a seat costs there. |
+| What strangers wrote pushed the owner's own swaps out of memory: a closed circle opened again, an answer got lost, a payment looked empty. | What had to go is read from the disk again as soon as it matters. Forty random histories give the same book with and without a flood. |
+| A keeper who stopped was blamed all the same, kept files came back after their time, and an answer given months later mended a broken promise. | After two late questions in a row stopping is no fault. Files are let go for good. A late answer counts within one more window. |
+| A copied answer with an older date took the thanks. | Thanks go by what came first. |
+| "Quiet pulses" paid 150 units for rows that a better search finds in under two seconds. | It pays thanks only. See [the economics](economics.md#good-causes). |
 
 ## The draw of a Level Field
 

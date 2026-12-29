@@ -212,7 +212,10 @@ impl Scene {
             with(both, own)
         };
         let checks = |passed: u32, missed: u32, next: u64, until: u64, price: u32| {
-            object! {"here" => true, "state" => "kept", "passed" => passed, "missed" => missed, "next_check" => next, "until" => until, "price" => price}
+            object! {
+                "here" => true, "state" => "kept", "passed" => passed, "missed" => missed, "unseen" => 0, "gone" => false,
+                "next_check" => next, "until" => until, "price" => price,
+            }
         };
         let shelf = vec![
             kept(
@@ -240,6 +243,29 @@ impl Scene {
                 with(
                     checks(0, 0, now + DAY, now + 30 * DAY, 5),
                     object! {"state" => "asked"},
+                ),
+            ),
+            // Its keeper says that two answers are there, and nobody has got them.
+            kept(
+                "sh4",
+                "Song sheets",
+                900_000,
+                ME,
+                HERON,
+                with(
+                    checks(3, 0, now + DAY, now + 9 * DAY, 5),
+                    object! {"unseen" => 2},
+                ),
+            ),
+            kept(
+                "sh5",
+                "Old maps",
+                2_400_000,
+                SAM,
+                ME,
+                with(
+                    checks(7, 0, now - DAY, now - DAY, 5),
+                    object! {"here" => false, "gone" => true, "state" => "done"},
                 ),
             ),
         ];

@@ -281,6 +281,7 @@ function sides(map, it) {
 
 const open = (it) => ["open", "closing"].includes(it.state) && !it.late;
 const over = (it) => ["done", "stopped"].includes(it.state);
+const LATE = "The last round has closed, so nothing more can be sent in. The answers are being opened and checked.";
 
 function take(it) {
   if (over(it)) {
@@ -316,7 +317,7 @@ function take(it) {
       h(
         "div",
         { class: "note" },
-        h("p", {}, "The last round has closed, so nothing more can be sent in. The answers are being opened and checked."),
+        h("p", {}, LATE),
       ),
     );
   if (it.readable === false)
@@ -697,11 +698,11 @@ function editor(it) {
     result(f),
     waiting(it),
     noRoom(it),
-    !over(it) && it.readable !== false && agent(it),
+    !over(it) && !it.late && it.readable !== false && agent(it),
     placed(it),
     quiet([
       "A practice run uses cases made up here, not the ones that count. ",
-      over(it) ? "This one is finished, so nothing is sent any more." : sending(it),
+      over(it) ? "This one is finished, so nothing is sent any more." : it.late ? LATE : sending(it),
     ]),
   );
 }

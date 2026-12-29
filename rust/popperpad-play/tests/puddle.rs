@@ -12,7 +12,6 @@ use popperpad_commons::rounds::window;
 use popperpad_commons::seats::MOST_NEW;
 use popperpad_commons::terms::Terms;
 use popperpad_commons::{object, Json};
-use popperpad_kernels::templates::Pay;
 use popperpad_kernels::Family;
 use popperpad_net::store::names;
 use popperpad_net::{open_home, Me};
@@ -784,16 +783,11 @@ fn a_search_goes_on_from_the_record() {
     assert!(first >= good.score, "it began again with {first}");
 }
 
-/// The frontier that pays, with rows that are short enough for a test. Two computers search for the rows they were
-/// dealt, everybody checks them, and each row pays the same.
+/// A host pays for rows that are short enough for a test. Two computers search for the rows they were dealt, everybody
+/// checks them, and each row pays the same.
 fn rows_that_take_a_search_are_paid() {
     let puddle = Puddle::of(&["host", "wit1", "wit2", "wit3", "ana", "ben"]);
-    let ready = popperpad_kernels::templates::all();
-    let ready = ready.iter().find(|one| one.name == "quiet-rows");
-    let Pay::Dealt { rate, .. } = ready.expect("a ready-made game").pay else {
-        panic!("dealt work")
-    };
-    assert_eq!(rate, 150);
+    let rate = 150_u64;
     let rows = family("labs-starts");
     let body = Body {
         play: "sweep",

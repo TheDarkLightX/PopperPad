@@ -272,7 +272,7 @@ impl Scene {
                 object! {
                     "round" => 11, "rounds" => 12, "closes_at" => now + 2 * DAY + 4 * HOUR,
                     "pay_text" => "nothing, only standing", "pot_left" => 0, "progress" => progress(11, 12),
-                    "people" => 26, "record" => 8_412, "cause" => "Fewer empty miles",
+                    "people" => 26, "record" => 8_412, "cause" => "Fewer empty miles", "late" => self.state == "clock",
                 },
             ),
             one(
@@ -372,7 +372,7 @@ impl Scene {
             "patches" => sweep.then_some(1), "resting" => false, "counts" => true,
         };
         let own = object! {
-            "place" => place, "no_room" => (name == "vans").then_some(2),
+            "place" => place, "no_room" => (name == "vans").then(|| object! {"round" => 2, "again" => self.state != "clock"}),
             "readable" => true, "waiting" => name == "even",
             "stranger" => self.timed.iter().any(|timed| timed == name),
             "mine" => (name == "vans").then(|| object! {"score" => 8_412, "by_hand" => true}), "witnesses" => witnesses, "rules" => rules(text(&found, "play")), "steps" => steps(&found), "faults" => Vec::<Json>::new(),

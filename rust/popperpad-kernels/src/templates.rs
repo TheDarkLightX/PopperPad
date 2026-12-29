@@ -35,10 +35,6 @@ const FRACTIONS_PIECES: u64 = 2_000;
 /// Places a fractions game can start at. They all end below the largest number of the commons.
 const FRACTIONS_PLACES: u64 = (MAX_INT - FRACTIONS_FROM) / (FRACTIONS_PIECES * 1_000) - 1;
 
-/// Core-seconds of the average patch of [`quiet_rows`], measured with `examples/patch_time.rs`. One patch may take ten
-/// times as long and another one a tenth, so this is what many patches come to and not a promise about one.
-const QUIET_SECONDS: u64 = 150;
-
 /// A game body that needs only a time and witnesses.
 #[derive(Debug, Clone)]
 pub struct Template {
@@ -66,7 +62,7 @@ impl Template {
         self.body_for(now, witnesses, &Key([0; 32]))
     }
 
-    /// The same for a host. Where a template covers numbers that any game could cover, the host's key and the day
+    /// The same for a host. Where a template covers numbers that any game could cover, the host's key and the time
     /// decide where this one starts.
     pub fn body_for(&self, now: u64, witnesses: &[Key], host: &Key) -> Result<Json> {
         if witnesses.is_empty() && self.play != Play::Sweep {
@@ -110,14 +106,14 @@ impl Template {
         })
     }
 
-    /// The settings, with what this host and day decide: the first number of the fractions, and which signs the quiet rows
-    /// begin with. So work of an earlier game rarely answers a patch of this one.
+    /// The settings, with what this host and second decide: the first number of the fractions, and which signs the quiet
+    /// rows begin with. So work of another game rarely answers a patch of this one.
     fn start(&self, now: u64, host: &Key) -> Json {
         let Json::Object(mut params) = self.params.clone() else {
             return self.params.clone();
         };
         let mut seed = host.0;
-        seed[..8].copy_from_slice(&(now / DAY).to_be_bytes());
+        seed[..8].copy_from_slice(&now.to_be_bytes());
         let drawn = next_draw(&seed);
         let drawn = u64::from_be_bytes(drawn[..8].try_into().expect("8 bytes"));
         let (name, value) = match self.name {
@@ -179,7 +175,7 @@ pub fn all() -> Vec<Template> {
                     ten, because any other number follows from one of its factors. Nobody has checked these primes, \
                     though newer formulas may cover some. A piece of 1,000 numbers takes this computer a few \
                     hundredths of a second, so the game pays nothing, only thanks. \
-                    Each game starts at a place drawn from the host's key and the day, so two games rarely cover the \
+                    Each game starts at a place drawn from the host's key and the time, so two games rarely cover the \
                     same numbers. No pile of checked numbers can prove the guess.",
             play: Play::Sweep,
             family: "erdos-straus",
@@ -292,7 +288,8 @@ pub fn club_night() -> Vec<Template> {
     ]
 }
 
-/// The frontier that pays: its patches are hard to find and take microseconds to check.
+/// A frontier whose patches are hard to find and take microseconds to check. It pays only thanks all the same: what a row
+/// costs depends on who searches (see [`crate::starts`]).
 ///
 /// Of 128 signs 17 are given, because then no beginning is much harder than another one. In two games together 72 patches
 /// were searched and all were finished, in 172 core-seconds on average and 1,258 at most, about as pure luck would spread
@@ -304,13 +301,13 @@ fn quiet_rows() -> Template {
         about: "Rows of plus and minus signs whose shifted copies nearly cancel out, as radar and sonar use them to hear \
                 echoes clearly. Each patch begins with other signs, so no two people look for the same row. A row counts \
                 when its echo energy is at most 1,364. That is good and not a record: nobody knows the best row of 128 \
-                signs. Finding one took a core about three minutes on average, half the patches less than two and one in \
-                ten more than six, and checking it takes microseconds. So the pay matches the work over many patches, \
-                while a single one can be lucky or not.",
+                signs. The search that comes with PopperPad took a core about three minutes a row on average, and a \
+                cleverer one had some of the rows in seconds. A fixed pay would go to whoever has the better search, so \
+                the game pays nothing, only thanks.",
         play: Play::Sweep,
         family: "labs-starts",
         params: object! {"length" => 128_u64, "energy" => 1_364_u64, "given" => 17_u64, "salt" => 0_u64},
-        pay: Pay::Dealt { count: 1_000, rate: QUIET_SECONDS, budget: 40 },
+        pay: Pay::Dealt { count: 1_000, rate: 0, budget: 40 },
         club: false,
     }
 }
@@ -415,21 +412,23 @@ mod tests {
     /// Steps of a search are a few nanoseconds each, so a billion is about a core-second.
     const SECOND: u64 = 1_000_000_000;
 
+    /// A ready-made game must not promise pay for work that somebody can do with far less. No dealt one is free of that:
+    /// the patches of two are done in a moment, and for the third there are shortcuts. Each says so.
     #[test]
-    fn a_dealt_piece_pays_one_credit_for_about_a_core_second() {
+    fn dealt_work_pays_thanks_and_the_text_says_so() {
         for template in all().into_iter().chain(club_night()) {
             let Pay::Dealt { rate, .. } = template.pay else {
                 continue;
             };
+            assert_eq!(rate, 0, "{}", template.name);
+            assert!(template.about.contains("pays nothing"), "{}", template.name);
             let family = crate::get(template.family).unwrap();
             let params = template.start(1_800_000_000, &Key([3; 32]));
-            let cut = family.cut(&params).unwrap();
-            let credits = rate * cut.size;
             if template.name == "quiet-rows" {
                 // One patch says little here, so it was measured with many (see the family's estimate).
                 let seconds = family.estimate(&params, None);
-                assert!((credits..2 * credits).contains(&seconds), "{seconds}");
-                assert!(template.about.contains("three minutes on average"));
+                assert!((150..210).contains(&seconds), "{seconds}");
+                assert!(template.about.contains("three minutes a row on average"));
                 continue;
             }
             let mut search = family.find(&params, Some(0), 1, None).unwrap();
@@ -438,20 +437,7 @@ mod tests {
                 .find(|p| p.over)
                 .unwrap()
                 .done;
-            // A piece that pays nothing must say so in the text, and one that pays must hold that much work.
-            if credits == 0 {
-                assert!(
-                    steps < SECOND && template.about.contains("pays nothing"),
-                    "{} {steps}",
-                    template.name
-                );
-            } else {
-                assert!(
-                    steps >= credits * SECOND / 2,
-                    "{} {steps} steps for {credits} credits",
-                    template.name
-                );
-            }
+            assert!(steps < SECOND, "{} {steps}", template.name);
         }
     }
 
@@ -469,7 +455,7 @@ mod tests {
     }
 
     #[test]
-    fn two_hosts_or_two_days_ask_for_different_quiet_rows() {
+    fn no_two_games_ask_for_the_same_quiet_rows() {
         let rows = quiet_rows();
         let first = |now: u64, host: u8| {
             let params = rows.start(now, &Key([host; 32]));
@@ -480,14 +466,14 @@ mod tests {
         let starts = [
             first(1_800_000_000, 1),
             first(1_800_000_000, 2),
-            first(1_800_086_400, 1),
+            first(1_800_000_001, 1),
         ];
         assert!(starts[0] != starts[1] && starts[0] != starts[2]);
-        assert_eq!(starts[0], first(1_800_050_000, 1));
+        assert_eq!(starts[0], first(1_800_000_000, 1));
     }
 
     #[test]
-    fn two_hosts_or_two_days_start_the_fractions_in_different_places() {
+    fn no_two_games_start_the_fractions_in_the_same_place() {
         let fractions = all().into_iter().find(|t| t.name == "fractions").unwrap();
         let first = |now: u64, host: u8| {
             let body = fractions.body_for(now, &[], &Key([host; 32])).unwrap();
@@ -500,10 +486,10 @@ mod tests {
         let starts = [
             first(1_800_000_000, 1),
             first(1_800_000_000, 2),
-            first(1_800_086_400, 1),
+            first(1_800_000_001, 1),
         ];
         assert!(starts[0] != starts[1] && starts[0] != starts[2]);
-        assert_eq!(first(1_800_000_000, 1), first(1_800_050_000, 1));
+        assert_eq!(starts[0], first(1_800_000_000, 1));
         for start in starts {
             // Above 10^18, and the last piece still inside the numbers of the commons.
             assert!(840 * u128::from(start / 6) > 1_000_000_000_000_000_000);

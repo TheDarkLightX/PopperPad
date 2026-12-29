@@ -89,7 +89,8 @@ struct Lines {
 /// Memory for what strangers write among themselves, and for what they write to or about people of the owner: some ten
 /// thousand requests, and twice as many.
 const MOST_STRANGE: [usize; 2] = [32 << 20, 64 << 20];
-/// People and requests that are looked for in one search. It reads every line about swaps on the disk: a second when that is full.
+/// People and requests that are looked for in one search. It reads every line about swaps on the disk: a second when that
+/// is full.
 const MOST_NAMES: usize = 16;
 /// Requests and circles that wait for that.
 const MOST_LOST: usize = 1_000;

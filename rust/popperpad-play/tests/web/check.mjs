@@ -784,7 +784,8 @@ job("a record that was brought back, or that two computers write, waits for its 
 job("the page tells newcomers about their place, and everybody what it left out", async (at) => {
   const page = await open(at, "working", { hash: "problems/vans" });
   await page.getByText("There were too many newcomers in round 3").waitFor();
-  await page.getByText("You're new here. If more than 256").waitFor();
+  await page.getByText("Your answer goes in again by itself.").waitFor();
+  await page.getByText("You don't have a place of your own here yet. If more than 256").waitFor();
   await sound(page, "a newcomer in a sealed game");
   await visit(page, "problems/even");
   assert.equal(await page.getByText("newcomer").count(), 0);
@@ -800,7 +801,20 @@ job("the page tells newcomers about their place, and everybody what it left out"
   const late = await open(at, "clock", { hash: "home" });
   await late.getByRole("heading", { name: "Please check the clock" }).waitFor();
   await sound(late, "a wrong clock");
+  // After the last close nothing can go in any more, so the page does not offer it.
+  await visit(late, "problems/vans");
+  await late.getByText("The last round has closed, so nothing more can be sent in.").waitFor();
+  assert.equal(await late.getByText("goes in again").count(), 0);
+  await sound(late, "after the last close");
   await close(late);
+});
+
+job("the shelf says what nobody knows, and what is over", async (at) => {
+  const page = await open(at, "working", { hash: "swaps" });
+  await page.getByText("Still there on 3 of 3 days. 2 answers said to be there have not arrived, so nobody can tell.").waitFor();
+  await page.getByText("You kept it for Sam.").waitFor();
+  assert.equal(await page.getByText("on its way to you").count(), 0);
+  await close(page);
 });
 
 job("requests: keep a file, and hear why an answer is wrong", async (at) => {

@@ -77,9 +77,10 @@ It says who is owed what, and names anybody who broke a rule together with the s
 - An honest host is never stopped for what others did.
 - Both hold as long as more than half of a game's witnesses are honest and switched on in every round, from its close until
   the results are due. If one of three sleeps through that time and another works with the host, an open answer can go
-  unpaid, and the host only gets a mark. So pick three people who do not depend on each other and keep a computer on, or
+  unpaid, and nobody can prove it. So pick three people who do not depend on each other and keep a computer on, or
   five for a large prize. With an even number, half of them can hold a round up.
-- Whoever has no seat yet is entered only while there is room: 256 people a round.
+- Whoever has no seat yet is entered only while there is room: 256 people a round, drawn by lot. Made-up keys can crowd
+  that. Knowing one person who has a seat is enough to be out of it.
 
 [The fairness models](fairness-models.md) show how these claims were checked, and which attacks remain.
 [The architecture](architecture.md) explains the diaries, the exchange and the process that runs the searches.

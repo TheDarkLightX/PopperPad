@@ -34,7 +34,7 @@ pub const STATES: [&str; 21] = [
     "clock",
 ];
 /// Fields that only this desk adds. In the state "bare" the page has to work without them.
-const EXTRA: [&str; 27] = [
+const EXTRA: [&str; 30] = [
     "pay",
     "steps",
     "clock",
@@ -62,6 +62,9 @@ const EXTRA: [&str; 27] = [
     "no_room",
     "hidden",
     "clock_say",
+    "late",
+    "gone",
+    "unseen",
 ];
 /// What a stranger might send to break the page: marks that turn text around, tags, a bell, a tower of accents.
 const HOSTILE: &str =
