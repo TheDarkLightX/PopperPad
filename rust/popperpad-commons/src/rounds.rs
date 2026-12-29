@@ -36,9 +36,10 @@ pub struct History {
     pub earned: BTreeMap<Key, u64>,
     /// People whose work for other hosts gave them a seat here.
     pub vouched: BTreeSet<Key>,
-    /// People who last brought fewer than half of what they were dealt. Their seat rests until they do better, so
-    /// nobody can keep work from others by asking for it.
-    pub resting: BTreeSet<Key>,
+    /// Seats whose people together brought back fewer than half of what they were dealt: how often in a row, and the first
+    /// round in which the seat counts again. So nobody can keep work from others by asking for it, and whoever misses
+    /// one night is back after a round.
+    pub resting: BTreeMap<Key, (u32, u64)>,
     /// Shards with a checked result, from `low` up.
     pub done: BTreeSet<u64>,
     /// Every shard below this is done.
@@ -61,6 +62,9 @@ pub struct History {
     /// from the round before their first request, so somebody new never goes ahead of somebody who is waiting.
     pub served: BTreeMap<String, u64>,
 }
+
+/// Doublings after which a rest does not get longer: 32 rounds.
+const LONGEST_REST: u32 = 5;
 
 fn player(who: &Key) -> String {
     format!("player {who}")
@@ -95,8 +99,47 @@ impl History {
         }
     }
 
-    /// Fold in one settled round. `first` is its deal or lock.
-    pub fn settled(&mut self, first: &First, settle: &Settle) {
+    /// Whether the seat of this person rests in a round.
+    #[must_use]
+    pub fn rests(&self, who: &Key, n: u64) -> bool {
+        self.resting.get(who).is_some_and(|(_, until)| n < *until)
+    }
+
+    /// Who brought back too little. All who sit on one seat answer for it together, or its holder could send others.
+    fn rest(&mut self, deal: &Deal, page: &Paid, next: u64) {
+        let held: BTreeSet<u64> = page
+            .results
+            .iter()
+            .filter(|row| row.3 > 0)
+            .map(|row| row.1)
+            .collect();
+        let seats: BTreeMap<Key, Key> = deal
+            .seats
+            .iter()
+            .filter_map(|(who, seat)| Some((*who, Key::parse(seat).ok()?)))
+            .collect();
+        let mut sums: BTreeMap<Key, (usize, usize)> = BTreeMap::new();
+        for (who, shards) in &deal.dealt {
+            let Some(seat) = seats.get(who) else { continue };
+            let (back, all) = sums.entry(*seat).or_default();
+            *back += shards.iter().filter(|shard| held.contains(shard)).count();
+            *all += shards.len();
+        }
+        for (seat, (back, all)) in sums {
+            if 2 * back >= all {
+                self.resting.remove(&seat);
+                continue;
+            }
+            let (times, until) = self.resting.entry(seat).or_default();
+            // One round, then two, four and so on. After a month of daily rounds it makes no difference any more.
+            *until = next.saturating_add(1 << (*times).min(LONGEST_REST));
+            *times = times.saturating_add(1);
+        }
+    }
+
+    /// Fold in one settled round. `first` is its deal or lock, `next` the next round that will be dealt. If its work was
+    /// shown too late, nobody is held to it.
+    pub fn settled(&mut self, first: &First, settle: &Settle, next: u64, late: bool) {
         match settle {
             Settle::Paid(page) => {
                 for (who, shard, _, units) in &page.results {
@@ -108,16 +151,8 @@ impl History {
                 let First::Deal(deal) = first else {
                     return;
                 };
-                let mut held: BTreeMap<Key, usize> = BTreeMap::new();
-                for (who, _, _, units) in &page.results {
-                    *held.entry(*who).or_insert(0) += usize::from(*units > 0);
-                }
-                for (who, shards) in &deal.dealt {
-                    if 2 * held.get(who).copied().unwrap_or(0) < shards.len() {
-                        self.resting.insert(*who);
-                    } else {
-                        self.resting.remove(who);
-                    }
+                if !late {
+                    self.rest(deal, page, next);
                 }
                 for shard in deal.dealt.iter().flat_map(|(_, shards)| shards) {
                     self.out.remove(shard);
@@ -146,7 +181,7 @@ impl History {
 
 // --- who takes part ------------------------------------------------------------------------------------------------
 
-/// Checked units that hosts named in the terms have settled for somebody.
+/// What hosts named in the terms have settled for somebody, in parts of a seat: see [`part_of_seat`].
 pub type Elsewhere = BTreeMap<Key, u64>;
 /// Guest -> who brought them.
 pub type Invited = BTreeMap<Key, Key>;
@@ -161,16 +196,37 @@ pub struct Seating {
     pub invited: Invited,
 }
 
+/// A whole seat, in the parts that [`part_of_seat`] counts.
+pub const SEAT: u64 = 1 << 32;
+
+/// How much of a seat some checked units earn where so many earn a whole one. Rounded up, so that nobody misses it by the
+/// rounding.
+#[must_use]
+pub fn part_of_seat(units: u64, bar: u64) -> u64 {
+    let parts = (u128::from(units) * u128::from(SEAT)).div_ceil(u128::from(bar.max(1)));
+    u64::try_from(parts).unwrap_or(u64::MAX)
+}
+
 impl Seating {
+    /// Who sits where in round `n`.
     #[must_use]
-    pub fn new(terms: &Terms, history: &History, invited: Invited, elsewhere: &Elsewhere) -> Self {
-        let of = |table: &BTreeMap<Key, u64>, who: &Key| table.get(who).copied().unwrap_or(0);
-        let units = |who: &Key| of(&history.earned, who).saturating_add(of(elsewhere, who));
+    pub fn new(
+        terms: &Terms,
+        history: &History,
+        n: u64,
+        invited: Invited,
+        elsewhere: &Elsewhere,
+    ) -> Self {
+        let parts = |who: &Key| {
+            let here = history.earned.get(who).copied().unwrap_or(0);
+            let there = elsewhere.get(who).copied().unwrap_or(0);
+            part_of_seat(here, terms.bar).saturating_add(there)
+        };
         let known = history.earned.keys().chain(elsewhere.keys());
-        let own = known.filter(|who| units(who) >= terms.bar).copied();
+        let own = known.filter(|who| parts(who) >= SEAT).copied();
         let own = own.chain(terms.stampers());
         Self {
-            own: own.filter(|who| !history.resting.contains(who)).collect(),
+            own: own.filter(|who| !history.rests(who, n)).collect(),
             invited,
         }
     }

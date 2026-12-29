@@ -11,9 +11,11 @@ use popperpad_play::clock::Clock;
 use popperpad_play::crew::Crew;
 use popperpad_play::desk::LocalDesk;
 use popperpad_play::engine::Engine;
+use popperpad_play::node::{Node, Pace};
 use popperpad_play::say::Desk;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 const NOW: u64 = 1_790_000_000;
 
@@ -105,6 +107,15 @@ fn game(now: u64, witnesses: Vec<Key>, title: &str) -> Json {
         "witnesses" => witnesses,
         "seats" => object! {"lobby" => 4_u64, "bar" => cut.size, "honors" => Vec::<Key>::new()},
     }
+}
+
+/// The same object with other values in some places.
+fn with(value: Json, more: Json) -> Json {
+    let (Json::Object(mut map), Json::Object(more)) = (value, more) else {
+        unreachable!("both are objects")
+    };
+    map.extend(more);
+    Json::Object(map)
 }
 
 fn request(to: Key, issuer: Key, text: &str) -> Json {
@@ -521,4 +532,376 @@ fn people_named_in_a_game_crowd_out_no_friend() {
     }
     assert!(taken < 40 * 70, "there is no room for all of it");
     assert_eq!(ana.take(&chain(&friend, (0..3).map(|_| long(1_900)))), 3);
+}
+
+fn friends(one: &Computer, who: &[Key]) {
+    let store = &one.engine.store;
+    store.know(who, "contact", NOW).expect("a store");
+}
+
+/// The clock of a running computer is wrong for a few seconds, or it starts with a wrong one. The second signature and
+/// everything else that is written without a click waits until the time is sure.
+#[test]
+fn nothing_is_signed_by_itself_with_a_wrong_clock() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let clock = Arc::new(AtomicU64::new(NOW));
+    let tell = clock.clone();
+    let pace = Pace {
+        clock: Clock::of(move || tell.load(Ordering::SeqCst)),
+        quiet: Duration::from_millis(100),
+        turn: Duration::from_millis(20),
+    };
+    let node = Node::start(&folder.path().join("home"), pace, None).expect("a node");
+    let profile = object! {"name" => "Ana", "same" => Vec::<Key>::new()};
+    let engine = &node.engine;
+    engine.say("profile", profile, &[], &[]).expect("a line");
+    std::thread::sleep(Duration::from_millis(300));
+    clock.store(NOW + 400 * 86_400, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(800));
+    clock.store(NOW + 60, Ordering::SeqCst);
+    let lines = engine.store.feed(&engine.me(), 0, 100).expect("a store");
+    assert!(lines.iter().all(|line| line.at <= NOW + 60));
+
+    let ana = computer();
+    let profile = object! {"name" => "Ana", "same" => Vec::<Key>::new()};
+    ana.engine
+        .say("profile", profile, &[], &[])
+        .expect("a line");
+    ana.at(NOW + 400 * 86_400);
+    ana.engine.tick().expect("a turn");
+    ana.engine.cover().expect("nothing to do yet");
+    assert_eq!(ana.own().len(), 1);
+    ana.engine.heard(Some(0));
+    ana.engine.cover().expect("a second signature");
+    assert_eq!(ana.own().len(), 2, "a year later it is time");
+}
+
+/// An answer to an open request arrives while the clock is wrong. Thanks are signed when it is right again.
+#[test]
+fn thanks_wait_for_the_right_time() {
+    let ana = computer();
+    ana.turn();
+    let me = ana.engine.me();
+    let body = with(
+        request(me, me, "Anybody?"),
+        object! {"to" => Json::Null, "issuer" => Json::Null, "price" => 0_u64},
+    );
+    let order = ana.engine.ask(body, &[]).expect("a request");
+    let ruler: Vec<u64> = vec![0, 1, 4, 10, 18, 23, 25];
+    let raw = popperpad_kernels::write_answer(&ruler.into()).expect("an answer");
+    let name = Ref::of(&raw);
+    let help = object! {"order" => order, "answer" => name, "window" => Json::Null};
+    ana.take(&chain(&stranger(2), [("deliver", help)]));
+    ana.turn();
+    ana.at(NOW + 30 * 86_400);
+    ana.engine.heard(Some(30 * 86_400));
+    let put = ana.engine.store.put_blob(&name, &raw, NOW);
+    assert!(put.expect("a store"));
+    ana.engine.tick().expect("a turn");
+    ana.engine.tick().expect("a turn");
+    let thanks = || {
+        let own = ana.own();
+        let thanks = own.iter().filter(|line| line.kind == "thanks");
+        thanks.map(|line| line.at).collect::<Vec<_>>()
+    };
+    assert_eq!(thanks(), []);
+    ana.at(NOW + 60);
+    ana.engine.tick().expect("a turn");
+    ana.turn();
+    assert_eq!(thanks(), [NOW + 60]);
+}
+
+/// The clock was wrong and somebody else said so. It is put right, and then nobody can be reached for days. The page
+/// does not go on about it.
+#[test]
+fn the_note_about_the_clock_goes_away() {
+    let ana = computer();
+    ana.turn();
+    ana.at(NOW + 7_200);
+    ana.engine.tick().expect("a turn");
+    ana.engine.heard(Some(7_200));
+    assert!(ana.engine.clock_trouble().is_some());
+    ana.at(NOW + 60);
+    ana.engine.tick().expect("a turn");
+    assert_eq!(ana.engine.clock_trouble(), None);
+}
+
+/// An exchange begins, the clock jumps, and the exchange ends. What the other clock said was about the time before.
+#[test]
+fn an_old_exchange_does_not_confirm_a_new_clock() {
+    let host = computer();
+    host.turn();
+    let body = game(NOW, Vec::new(), "A frontier");
+    host.engine.host(body).expect("a game");
+    host.turn();
+    let before = host.own().len();
+    host.at(NOW + 3_600);
+    host.engine.tick().expect("a turn");
+    host.engine.met(Some(0), Some(NOW)); // it began when both clocks said the same
+    host.at(NOW + 3_601);
+    host.engine.tick().expect("a turn");
+    assert_eq!(host.own().len(), before);
+    host.engine.met(Some(1), Some(NOW + 3_600)); // and this one is new
+    host.at(NOW + 3_602);
+    host.engine.tick().expect("a turn");
+    assert!(host.own().len() > before);
+}
+
+fn texts(page: &Json, list: &str) -> Vec<String> {
+    let texts = rows(page, list).iter();
+    let texts = texts.filter_map(|row| row.get("text").and_then(Json::as_str));
+    texts.map(str::to_owned).collect()
+}
+
+/// Seventeen keys put up three offers each, and one stranger asks anybody a thousand times. What a friend offers and asks
+/// stays in sight, and the page says how much it leaves out.
+#[test]
+fn strangers_push_no_friend_out_of_sight() {
+    let ana = computer();
+    let (eve, ben) = (stranger(1), stranger(200));
+    friends(&ana, &[ben.id]);
+    let offer = |text: String| {
+        let until = NOW + 86_400 * 365;
+        let body = object! {"what" => "time", "text" => text, "units" => 1_u64, "until" => until};
+        ("offer", body)
+    };
+    let open = |text: String| {
+        let none = object! {"to" => Json::Null, "issuer" => Json::Null, "price" => 0_u64};
+        ("order", with(request(ben.id, ben.id, &text), none))
+    };
+    ana.take(&chain(
+        &ben,
+        [offer("Ben helps".into()), open("Ben asks".into())],
+    ));
+    for n in 1..=17 {
+        let mine = (0..3).map(|i| offer(format!("spam {n} {i}")));
+        ana.take(&chain(&stranger(100 + n), mine));
+    }
+    ana.take(&chain(&eve, (0..1_000).map(|n| open(format!("spam {n}")))));
+    ana.turn();
+    let page = ana.page("/api/swaps");
+    let number = |name: &str| page.get(name).and_then(Json::as_u64);
+    assert!(texts(&page, "offers").contains(&"Ben helps".to_owned()));
+    assert_eq!(number("hidden_offers"), Some(1));
+    assert!(texts(&page, "orders").contains(&"Ben asks".to_owned()));
+    assert_eq!(number("hidden"), Some(997));
+}
+
+/// The card on Home suggests the problem of a friend, not one of the two hundred that a stranger posted.
+#[test]
+fn the_card_suggests_a_problem_of_a_friend() {
+    for turn in 0..4 {
+        let ana = computer();
+        let (eve, ben) = (stranger(1 + turn), stranger(100));
+        friends(&ana, &[ben.id]);
+        ana.take(&chain(&ben, [("game", game(NOW, Vec::new(), "Ben's"))]));
+        let spam = (0..200).map(|n| ("game", game(NOW, Vec::new(), &format!("spam {n}"))));
+        ana.take(&chain(&eve, spam));
+        let solved = ana.engine.store.set_setting("by-hand", Some("{\"x\":1}"));
+        solved.expect("a store");
+        ana.turn();
+        let home = ana.home();
+        let title = home
+            .get("next")
+            .and_then(|card| card.get("title")?.as_str());
+        assert_eq!(title, Some("Ben's"));
+    }
+}
+
+/// How long one patch takes is said for all of them, not for the first one.
+#[test]
+fn the_page_says_how_long_a_patch_usually_takes() {
+    let family = popperpad_kernels::get("covering-library").expect("a family");
+    let cells = vec![
+        vec![2_u64, 5, 3, 13],
+        vec![5, 20, 3, 640],
+        vec![4, 40, 3, 109],
+    ];
+    let params = object! {"cells" => cells};
+    let ana = computer();
+    let task = object! {"family" => "covering-library", "params" => params.clone(), "size" => 1_u64, "count" => 3_u64};
+    let seats = object! {"lobby" => 4_u64, "bar" => 3_u64, "honors" => Vec::<Key>::new()};
+    let body = with(
+        game(NOW, Vec::new(), "Lists"),
+        object! {"task" => task, "seats" => seats},
+    );
+    let lines = chain(&stranger(3), [("game", body)]);
+    ana.take(&lines);
+    ana.turn();
+    let page = ana.page(&format!("/api/games/{}", lines[0].id));
+    let said = page.get("pay").and_then(|pay| pay.get("seconds")?.as_u64());
+    let sum: u64 = (0..3).map(|n| family.estimate(&params, Some(n))).sum();
+    assert_eq!(said, Some(sum.div_ceil(3)));
+}
+
+/// The page of a deal that names lines nobody has seen.
+fn deal(game: Ref, who: Key, lines: &[Ref]) -> Vec<u8> {
+    let ask = |line: &Ref| Json::Array(vec![who.into(), 1_u64.into(), (*line).into()]);
+    let nothing = || Json::Array(Vec::new());
+    let page = object! {
+        "game" => game, "round" => 0_u64, "asks" => Json::Array(lines.iter().map(ask).collect()),
+        "seats" => nothing(), "dealt" => nothing(), "upto" => nothing(), "invites" => nothing(),
+        "elsewhere" => nothing(),
+    };
+    popperpad_commons::value::encode(&page).expect("a page")
+}
+
+/// A host names one large file of copies again and again, and its page rests on a line that does not exist. Each file is
+/// read once, so later turns cost nothing.
+#[test]
+fn copies_are_read_once() {
+    let ana = computer();
+    let (host, other) = (stranger(1), stranger(3));
+    let start = game(NOW - 5_000, Vec::new(), "Look at me");
+    let first = craft(&host, 0, None, NOW - 5_000, "game", start);
+    let page = deal(first.id, stranger(2).id, &[Ref([9; 32])]);
+    let mut raw = Vec::new();
+    for n in 1..5_000 {
+        let line = craft(
+            &other,
+            n,
+            Some(Ref([1; 32])),
+            NOW - 4_000,
+            "note",
+            object! {},
+        );
+        if raw.len() + line.raw.len() > 1 << 20 {
+            break;
+        }
+        raw.extend_from_slice(&line.raw);
+    }
+    let name = Ref::of(&raw);
+    let said = object! {"game" => first.id, "round" => 0_u64, "page" => Ref::of(&page)};
+    let copies = object! {"game" => first.id, "copies" => name};
+    let mut lines = vec![first.clone()];
+    for n in 0..81 {
+        let (kind, body) = match n {
+            0 => ("deal", said.clone()),
+            _ => ("copies", copies.clone()),
+        };
+        let last = lines.last().expect("a line").clone();
+        lines.push(craft(
+            &host,
+            last.seq + 1,
+            Some(last.id),
+            NOW - 3_000,
+            kind,
+            body,
+        ));
+    }
+    ana.take(&lines);
+    ana.turn();
+    ana.page(&format!("/api/games/{}", first.id));
+    for data in [&page, &raw] {
+        let put = ana.engine.store.put_blob(&Ref::of(data), data, NOW);
+        assert!(put.expect("a store"));
+    }
+    let timed = || {
+        let began = Instant::now();
+        ana.turn();
+        began.elapsed()
+    };
+    let once = timed();
+    let ask = object! {"game" => first.id, "round" => 0_u64, "units" => 1_u64};
+    ana.take(&chain(&stranger(9), [("ask", ask)]));
+    let again = timed();
+    assert!(4 * again < once, "{once:?} and then {again:?}");
+}
+
+/// One stranger has hundreds of worthless second signatures. Whoever asks for the second signature looks at each once.
+#[test]
+fn worthless_signatures_cost_a_strict_reader_little() {
+    let ana = computer();
+    ana.engine.be_strict(true).expect("a store");
+    ana.turn();
+    let eve = stranger(4);
+    let give =
+        object! {"to" => stranger(6).id, "issuer" => eve.id, "amount" => 1_u64, "text" => ""};
+    let gives = (0..800).map(|_| ("give", give.clone()));
+    let binds = (0..800).map(|_| ("bind", object! {"sig" => "x"}));
+    let lines = chain(&eve, gives.chain(binds));
+    assert_eq!(ana.take(&lines), 1_600);
+    let began = Instant::now();
+    for n in 0..20 {
+        let last = lines.last().expect("a line");
+        let more = craft(
+            &eve,
+            last.seq + 1,
+            Some(last.id),
+            NOW - n,
+            "bind",
+            object! {"sig" => "x"},
+        );
+        if n == 0 {
+            ana.take(&[more]);
+        }
+        ana.turn();
+        let _ = ana.engine.book();
+    }
+    // It was more than a minute for each turn.
+    assert!(began.elapsed() < Duration::from_secs(10));
+}
+
+/// The owner looked at a stranger's problem. A line of somebody who plays there is on the disk because of that, and it
+/// still is after a restart, when the space for strangers is full.
+#[test]
+fn a_restart_forgets_nobody_who_plays() {
+    let (host, player) = (stranger(1), stranger(3));
+    let wit = stranger(2);
+    let folder = tempfile::tempdir().expect("a folder");
+    let limits = Limits {
+        disk: 8 << 20,
+        ..Limits::default()
+    };
+    let open = || {
+        let store = open_home_with(&folder.path().join("home"), limits).expect("a home");
+        let store = Arc::new(store);
+        let crew = Crew::new(&store).expect("a crew");
+        let engine = Engine::new(store, Clock::of(|| NOW), crew).expect("an engine");
+        let turn = |engine: &Engine| {
+            engine.heard(Some(0));
+            engine.tick().expect("a turn");
+        };
+        turn(&engine);
+        engine
+    };
+    let ana = open();
+    let first = craft(
+        &host,
+        0,
+        None,
+        NOW - 1_000,
+        "game",
+        game(NOW - 1_000, vec![wit.id], "Look"),
+    );
+    let ask = object! {"game" => first.id, "round" => 0_u64, "units" => 1_u64};
+    let ask = craft(&player, 0, None, NOW - 450, "ask", ask);
+    let stamp = object! {"game" => first.id, "seen" => vec![ask.id]};
+    let stamp = craft(&wit, 0, None, NOW - 440, "stamp", stamp);
+    let take = |engine: &Engine, lines: &[Entry]| {
+        let taken = engine
+            .store
+            .take(lines.iter().map(|line| &line.raw[..]), NOW);
+        taken.expect("a store").added.len()
+    };
+    assert_eq!(take(&ana, &[first.clone(), ask.clone(), stamp]), 3);
+    ana.tick().expect("a turn");
+    let desk = LocalDesk::new(Arc::new(ana), false);
+    let path = format!("/api/games/{}", first.id);
+    assert!(desk.get(&path, &[]).is_ok());
+    let guests = |engine: &Engine| engine.store.known(Some("guest")).expect("a store").len();
+    drop(desk);
+    let ana = open();
+    ana.tick().expect("a turn");
+    assert_eq!(guests(&ana), 3);
+    let crowd = |n: u32| {
+        let mut seed = [9; 16];
+        seed[..4].copy_from_slice(&n.to_be_bytes());
+        Me::for_tests(seed)
+    };
+    for n in 0..150 {
+        let text = |_| ("note", object! {"text" => "x".repeat(14_000)});
+        take(&ana, &chain(&crowd(n), (0..3).map(text)));
+    }
+    assert!(ana.store.entry(&ask.id).expect("a store").is_some());
 }

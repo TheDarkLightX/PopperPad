@@ -392,24 +392,18 @@ fn relay(home: &Home, listen: SocketAddr, address: Option<&str>, out: Out<'_>) -
         None if bound.ip().is_unspecified() => here(bound.port()),
         None => format!("http://{bound}").parse().ok(),
     };
-    // A restored or copied folder may not write yet. It can pass lines on all the same, and that is how it hears more.
-    let announced =
-        popperpad_net::sync::announce(&node.engine.store, own.as_ref(), node.engine.now());
-    if let Err(error) = &announced {
-        line(
-            out,
-            &format!("Your address is not in your invitations yet: {error}"),
-        )?;
-    }
     line(
         out,
         &format!("Passing lines on at http://{bound}. Press Ctrl+C to stop."),
     )?;
-    if let Some(own) = own.filter(|_| announced.is_ok()) {
+    if let Some(own) = own {
+        // Not yet: a restored or copied folder may not write, and the clock has to be sure. It can pass lines on all the
+        // same, and that is how it hears more.
         line(
             out,
-            &format!("Your invitations tell people to meet at {own}."),
+            &format!("Your invitations will tell people to meet at {own}."),
         )?;
+        node.engine.will_announce(own);
     }
     let desk = Arc::new(LocalDesk::new(node.engine.clone(), false));
     counter::open(&desk)?;

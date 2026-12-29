@@ -191,4 +191,8 @@ impl World for Slice<'_> {
         self.check(question, answer, run)
             .unwrap_or_else(|| bad("not checked yet"))
     }
+
+    fn gap(&self, line: &Ref) -> Option<Ref> {
+        self.engine.gap(line)
+    }
 }

@@ -1,13 +1,15 @@
 //! Looking things up. Lines come back as they were taken in, with both branches of a feed that is split.
 
 use super::{feed, feed_of, held, known, Db, Feed, Head, Lane, Store, FEED};
+use crate::wire::MAX_BATCH;
 use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::terms::Terms;
 use popperpad_commons::{entry, Entry};
 use popperpad_core::Result;
 use rusqlite::{params, Connection, OptionalExtension, ToSql};
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::btree_map::Entry as Place;
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -124,19 +126,24 @@ fn invitations(db: &Connection, players: Vec<i64>, ids: &mut BTreeSet<i64>) -> D
                JOIN feeds ON feeds.key = mine.whom JOIN entries theirs ON theirs.id = (SELECT min(id) FROM entries \
                WHERE feed = feeds.id AND whom = (SELECT key FROM feeds WHERE id = mine.feed))";
     let mut find = db.prepare_cached(sql)?;
-    let mut met: BTreeSet<i64> = players.iter().copied().collect();
+    let mut friends: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
     for player in players {
+        // Each player is looked at alone. Otherwise it would depend on who came first whose friends are found.
+        let mut met = BTreeSet::from([player]);
         let (mut todo, mut steps) = (VecDeque::from([player]), 0);
         while let Some(person) = todo.pop_front().filter(|_| steps < STEPS) {
             steps += 1;
-            let mut rows = find.query(params![person, VOUCHES])?;
-            while let Some(row) = rows.next()? {
-                ids.extend([row.get::<_, i64>(0)?, row.get(1)?]);
-                let other = row.get(2)?;
-                if met.insert(other) {
-                    todo.push_back(other);
+            if let Place::Vacant(place) = friends.entry(person) {
+                let mut found = Vec::new();
+                let mut rows = find.query(params![person, VOUCHES])?;
+                while let Some(row) = rows.next()? {
+                    ids.extend([row.get::<_, i64>(0)?, row.get(1)?]);
+                    found.push(row.get(2)?);
                 }
+                place.insert(found);
             }
+            let known = friends[&person].iter().copied();
+            todo.extend(known.filter(|other| met.insert(*other)));
         }
     }
     Ok(())
@@ -226,17 +233,38 @@ impl Store {
             while let (Some(row), None) = (rows.next()?, more) {
                 let (seq, raw): (u64, Vec<u8>) = (row.get(0)?, row.get(1)?);
                 size += raw.len();
-                if size > most {
+                if size <= most {
+                    found.push((seq, raw));
+                } else if most >= MAX_BATCH && found.first().is_some_and(|(first, _)| *first == seq)
+                {
+                    // The limits keep the lines of one number well below a batch. If they ever do not, whoever asks
+                    // has to get on all the same.
+                    more = Some(seq + 1);
+                } else {
                     found.retain(|(other, _)| *other != seq);
                     more = Some(seq);
-                } else {
-                    found.push((seq, raw));
                 }
             }
             Ok(Part {
                 lines: found.into_iter().map(|(_, raw)| raw).collect(),
                 more,
             })
+        })
+    }
+
+    /// Whether a line is on the first chain of its feed. Then everything before it is here as well.
+    pub fn on_first_chain(&self, id: &Ref) -> Result<bool> {
+        let sql = "SELECT 1 FROM entries WHERE ref = ? AND main = 1";
+        self.read(|db| Ok(db.prepare_cached(sql)?.exists([id.0])?))
+    }
+
+    /// The names of the first lines of a feed, up to number `last`.
+    pub fn names(&self, key: &Key, last: u64) -> Result<HashSet<Ref>> {
+        let sql = "SELECT ref FROM entries WHERE feed = (SELECT id FROM feeds WHERE key = ?) AND seq <= ? AND main = 1";
+        self.read(|db| {
+            let mut find = db.prepare_cached(sql)?;
+            let names = find.query_map(params![key.0, last], |row| Ok(Ref(row.get(0)?)))?;
+            Ok(names.collect::<rusqlite::Result<_>>()?)
         })
     }
 
@@ -344,9 +372,12 @@ impl Store {
                 Ok(())
             };
             find("SELECT id FROM entries WHERE game = ?", &[&terms.id.0])?;
-            let sql = "SELECT id FROM entries WHERE kind = 'settle' AND feed = (SELECT id FROM feeds WHERE key = ?)";
-            for who in &terms.honors {
-                find(sql, &[&who.0])?;
+            // What work elsewhere counts depends on the game it was done in, so these lines are needed too.
+            for kind in ["settle", "game"] {
+                let sql = format!("SELECT id FROM entries WHERE kind = '{kind}' AND feed = (SELECT id FROM feeds WHERE key = ?)");
+                for who in &terms.honors {
+                    find(&sql, &[&who.0])?;
+                }
             }
             let sql = "SELECT DISTINCT feed FROM entries WHERE game = ?";
             let mut players = db.prepare_cached(sql)?;

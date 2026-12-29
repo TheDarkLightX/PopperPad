@@ -279,7 +279,7 @@ function sides(map, it) {
 
 /* ---- taking part ---- */
 
-const open = (it) => ["open", "closing"].includes(it.state);
+const open = (it) => ["open", "closing"].includes(it.state) && !it.late;
 const over = (it) => ["done", "stopped"].includes(it.state);
 
 function take(it) {
@@ -309,6 +309,16 @@ function take(it) {
       ),
     );
   }
+  if (it.late)
+    return section(
+      "Take part",
+      {},
+      h(
+        "div",
+        { class: "note" },
+        h("p", {}, "The last round has closed, so nothing more can be sent in. The answers are being opened and checked."),
+      ),
+    );
   if (it.readable === false)
     return section(
       "Take part",
@@ -548,7 +558,7 @@ const noRoom = (it) =>
     h(
       "span",
       {},
-      `There were too many newcomers in round ${num(it.no_room + 1)}, and the lot didn't fall on you. Your answer goes in again by itself.`,
+      `There were too many newcomers in round ${num(it.no_room.round + 1)}, and the lot didn't fall on you. ${it.no_room.again ? "Your answer goes in again by itself." : ""}`,
     ),
   );
 
@@ -561,13 +571,13 @@ function placed(it) {
       ? [
           `Newcomers share ${num(places)} places a round, and whoever has waited longest goes first. `,
           resting
-            ? "Most of your last patches didn't come back, so your own place is on hold until some do."
+            ? "Most of your last patches didn't come back, so your own place rests for a round or more."
             : `You get a place of your own after ${many(patches, "more checked patch", "more checked patches")}.`,
         ]
       : [
-          `You're new here. If more than ${num(places)} newcomers take part in a round, a lot decides who gets in. `,
+          `You don't have a place of your own here yet. If more than ${num(places)} newcomers take part in a round, a lot decides who gets in. `,
           counts
-            ? "A place of your own comes from checking patches in this host's frontiers, or from a friend who has one."
+            ? "Your own place comes from checking patches in frontiers that this host counts, or from a friend who has one."
             : "A friend who has a place of their own can share it with you.",
         ];
   return h("p", { class: "muted placed" }, text);
@@ -576,6 +586,7 @@ function placed(it) {
 /** The best answer of one's own that waits here, whether a person or this computer found it. */
 const waiting = (it) =>
   it.mine &&
+  !it.late &&
   (it.play === "field" || it.mine.score > (it.record ?? 0)) &&
   h(
     "p",
@@ -804,7 +815,11 @@ function why(it) {
         `${num(pay.pot)} ÷ ${num(f.winners)} = `,
         h("strong", {}, `${num(Math.floor(pay.pot / f.winners))} ${unit} each`),
       ),
-      h("p", {}, "Who sent first inside a round makes no difference."),
+      h(
+        "p",
+        {},
+        "Who sent first inside a round makes no difference. People who share a place share its part, and all newcomers together count as one place.",
+      ),
     ];
   } else if (it.play === "field") {
     body = h(

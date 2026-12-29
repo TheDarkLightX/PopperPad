@@ -128,11 +128,13 @@ impl Store {
         Ok(None)
     }
 
-    /// Up to `most` files that are wanted, or that people outside the strangers' lane name, and that are not here
+    /// Up to `most` files that are wanted, or that people the owner has to do with name, and that are not here
     /// yet. In a random order, so that one nobody has does not block the rest.
     pub fn missing(&self, most: usize) -> Result<Vec<Ref>> {
         let sql = "SELECT ref FROM (SELECT ref FROM wanted UNION SELECT names.ref FROM feeds \
-                   JOIN names ON names.feed = feeds.id AND held = 0 WHERE lane < ?) ORDER BY random() LIMIT ?";
+                   JOIN names ON names.feed = feeds.id AND held = 0 \
+                   WHERE lane < ? OR EXISTS(SELECT 1 FROM known WHERE known.key = feeds.key)) \
+                   ORDER BY random() LIMIT ?";
         self.read(|db| refs(db, sql, params![Lane::Newcomer as i64, most]))
     }
 

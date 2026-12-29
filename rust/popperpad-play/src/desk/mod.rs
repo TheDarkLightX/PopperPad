@@ -18,7 +18,7 @@ use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::value::MAX_INT;
 use popperpad_commons::{object, Error, Json};
 use popperpad_net::relay::Relay;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -233,6 +233,29 @@ impl LocalDesk {
         }
         kept.1.clone()
     }
+}
+
+/// Of what strangers put up only some is shown: a few by each of them, the first ones in the list. So nobody pushes
+/// anything else out of sight. `stranger` names the author of a row that has to share this room. Returns how many rows
+/// are left out.
+pub(crate) fn thin<T>(
+    rows: &mut Vec<T>,
+    each: usize,
+    most: usize,
+    stranger: impl Fn(&T) -> Option<Key>,
+) -> usize {
+    let (all, mut shown, mut by) = (rows.len(), 0, BTreeMap::new());
+    rows.retain(|row| {
+        let Some(who) = stranger(row) else {
+            return true;
+        };
+        let count = by.entry(who).or_insert(0);
+        *count += 1;
+        let fits = *count <= each && shown < most;
+        shown += usize::from(fits);
+        fits
+    });
+    all - rows.len()
 }
 
 /// Adds fields to an object.

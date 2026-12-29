@@ -167,7 +167,7 @@ fn worth_it<T>(
     rows: &BTreeMap<Key, Vec<Said<T>>>,
     me: Key,
 ) -> Vec<Ref> {
-    let seats = known_seats(facts, game, rows.keys());
+    let seats = known_seats(facts, game, n, rows.keys());
     let mine = |who: &Key| -> usize {
         let lines = rows[who].iter();
         lines
@@ -202,11 +202,34 @@ fn worth_it<T>(
         }
     }
     let newcomers = || seats.iter().filter(|(_, seat)| *seat == LOBBY);
-    let used: usize = newcomers().map(|(who, _)| mine(who)).sum();
-    let mut left = MOST_NEW_LINES.saturating_sub(used);
+    // One line for everybody comes before a second one for anybody, so that a few keys cannot use up all there is.
+    let known = newcomers().filter(|(who, _)| mine(who) > 0).count();
+    let more: usize = newcomers()
+        .map(|(who, _)| mine(who).saturating_sub(1))
+        .sum();
+    let mut first = MOST_NEW_LINES.saturating_sub(known);
+    let mut more = MOST_NEW_LINES.saturating_sub(more);
+    let (mut firsts, mut others) = (Vec::new(), Vec::new());
     for (who, _) in newcomers() {
-        left -= take(who, left);
+        let had = mine(who);
+        let fresh = rows[who].iter().map(|said| said.mark.id);
+        let mut fresh = fresh
+            .filter(|line| !stamped_by(facts, line, me))
+            .take(MOST_TRIES.saturating_sub(had));
+        if had == 0 {
+            if first == 0 {
+                continue;
+            }
+            let before = firsts.len();
+            firsts.extend(fresh.next());
+            first -= firsts.len() - before;
+        }
+        let before = others.len();
+        others.extend(fresh.take(more));
+        more -= others.len() - before;
     }
+    out.extend(firsts);
+    out.extend(others);
     out
 }
 
@@ -216,16 +239,18 @@ fn worth_it<T>(
 pub fn known_seats<'a>(
     facts: &Facts,
     game: &Game,
+    n: u64,
     people: impl Iterator<Item = &'a Key>,
 ) -> BTreeMap<Key, String> {
     let mut own = Seating::new(
         &facts.terms,
         &game.history,
+        n,
         BTreeMap::new(),
         &BTreeMap::new(),
     )
     .own;
-    let awake = |who: &&Key| !game.history.resting.contains(who);
+    let awake = |who: &&Key| !game.history.rests(who, n);
     own.extend(game.history.vouched.iter().filter(awake));
     let host = |who: &Key| -> Option<Key> {
         let first = (*who, Key([0; 32]));

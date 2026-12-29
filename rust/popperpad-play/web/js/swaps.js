@@ -45,6 +45,10 @@ export function swaps(parts) {
   ];
 }
 
+/** Strangers can write without end, so only a few things by each of them are shown. */
+const left = (n, one, more) =>
+  n > 0 && h("p", { class: "muted" }, `${many(n, one, more)} from people you don't know ${n === 1 ? "is" : "are"} not shown.`);
+
 function whole(told) {
   const it = { people: [], offers: [], orders: [], circles: [], shelf: [], ...told };
   const mine = it.orders.filter((order) => order.to_me && order.state === "asked"),
@@ -74,12 +78,7 @@ function whole(told) {
           mine.map((order) => h("li", { key: order.ref }, asked(order))),
         ),
       ),
-    it.hidden > 0 &&
-      h(
-        "p",
-        { class: "muted" },
-        `${many(it.hidden, "more request", "more requests")} from people you don't know ${it.hidden === 1 ? "is" : "are"} not shown.`,
-      ),
+    left(it.hidden, "more request", "more requests"),
     h(
       "div",
       { class: "spread flush" },
@@ -126,6 +125,7 @@ function whole(told) {
           it.offers.length
             ? h("ul", { class: "offers" }, it.offers.map(offer))
             : quiet("Nobody has offered anything yet."),
+          left(it.hidden_offers, "more offer", "more offers"),
           offerForm(),
         ),
       ),
@@ -141,6 +141,7 @@ function whole(told) {
         "When promises run in a ring, everybody can cross out the same amount and nobody has to do anything.",
       ),
       circles.map(circle),
+      left(it.hidden_circles, "more ring", "more rings"),
       !circles.length &&
         h(
           "div",

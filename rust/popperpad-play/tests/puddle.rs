@@ -558,7 +558,9 @@ fn checked_work_earns_a_place_in_sealed_games() {
     assert_eq!(place("ana", "place"), object! {"kind" => "own"});
     assert!(place("ana", "no_room").is_null());
     let left_out = !entered(puddle.key("ben"));
-    assert_eq!(place("ben", "no_room").as_u64(), left_out.then_some(0));
+    let no_room = place("ben", "no_room");
+    let round = no_room.get("round").and_then(Json::as_u64);
+    assert_eq!(round, left_out.then_some(0));
     if left_out {
         // Had he come in, his share of the prize could have earned him a place.
         let bens = place("ben", "place");
@@ -904,8 +906,12 @@ fn a_broken_signature_fools_nobody_who_is_strict() {
     };
     let honest = ask();
     ana.be_strict(true).expect("a store");
-    ana.tick().expect("a turn"); // it sees its own line
-    ana.cover().expect("a second signature");
+    let cover = || {
+        ana.tick().expect("a turn"); // it sees its own line
+        ana.heard(Some(0)); // and knows that its clock is right
+        ana.cover().expect("a second signature");
+    };
+    cover();
     // This one could be a forgery: it carries the first signature alone.
     let forged = ask();
     puddle.mix();
@@ -918,8 +924,13 @@ fn a_broken_signature_fools_nobody_who_is_strict() {
     let book = ben.book();
     assert!(book.deals.contains_key(&honest), "covered lines count");
     assert!(!book.deals.contains_key(&forged), "others do not");
-    ana.tick().expect("a turn");
-    ana.cover().expect("a second signature");
+    // The next one comes after a few minutes, however much is written until then.
+    let binds = || ana.store.of_kind("bind").expect("a store").len();
+    cover();
+    assert_eq!(binds(), 1);
+    puddle.clock.fetch_add(300, Ordering::SeqCst);
+    cover();
+    assert_eq!(binds(), 2);
     puddle.mix();
     ben.tick().expect("a turn");
     assert!(
@@ -1032,16 +1043,22 @@ fn an_answer_waits_until_it_can_be_signed() {
     cleo.tick().expect("a turn");
     cleo.go_first(&order).expect("a yes");
     clock.fetch_sub(5_000, Ordering::SeqCst);
-    let (mut starts, mut busy, mut troubles) = (0, false, 0);
+    let (mut starts, mut busy, mut after) = (0, false, 0);
     let began = Instant::now();
-    while troubles < 5 {
+    while after < 5 {
         assert!(began.elapsed() < PATIENCE);
-        troubles += usize::from(cleo.tick().is_err());
+        // At first it doubts its clock. Later it believes it, and then the line before says that it is wrong.
+        let _ = cleo.tick();
+        if after == 2 {
+            cleo.heard(Some(0));
+        }
         let now = !cleo.crew.look().jobs.is_empty();
         starts += usize::from(now && !busy);
+        after += usize::from(starts > 0 && !now);
         busy = now;
         std::thread::sleep(Duration::from_millis(5));
     }
+    assert!(cleo.tick().is_err());
     let helped = || cleo.store.of_order(&order).expect("a store").len() - 1;
     assert_eq!(
         (starts, helped()),
@@ -1049,6 +1066,9 @@ fn an_answer_waits_until_it_can_be_signed() {
         "one search, and nothing signed yet"
     );
     clock.fetch_add(5_000, Ordering::SeqCst);
+    cleo.tick().expect("a turn");
+    assert_eq!(helped(), 0, "the clock changed, so it may still be wrong");
+    cleo.heard(Some(0));
     cleo.tick().expect("a turn");
     assert_eq!(helped(), 1);
     cleo.tick().expect("a turn");
@@ -1239,11 +1259,253 @@ fn a_game_with_slow_checks_goes_on() {
     assert_eq!(desk.engine.said() + before, before, "a look signs nothing");
 }
 
+fn vouch(puddle: &Puddle, one: &str, other: &str) {
+    for (from, to) in [(one, other), (other, one)] {
+        let body = object! {"key" => puddle.key(to)};
+        let said = puddle.awake[from].say("vouch", body, &[], &[]);
+        said.expect("a line");
+    }
+}
+
+fn desk(puddle: &Puddle, name: &str) -> LocalDesk {
+    LocalDesk::new(puddle.awake[name].clone(), false)
+}
+
+fn page(puddle: &Puddle, name: &str, game: &Ref) -> Json {
+    let page = desk(puddle, name).get(&format!("/api/games/{game}"), &[]);
+    page.unwrap_or_else(|refuse| panic!("{}", refuse.say))
+}
+
+fn place(puddle: &Puddle, name: &str, game: &Ref) -> String {
+    let page = page(puddle, name, game);
+    let kind = page
+        .get("place")
+        .and_then(|place| place.get("kind")?.as_str());
+    kind.expect("a place").to_owned()
+}
+
+/// Posts what the form says, and the witnesses agree.
+fn post(puddle: &Puddle, name: &str, draft: Json) -> Ref {
+    let made = desk(puddle, name).post("/api/games", &object! {"draft" => draft});
+    let made = made.unwrap_or_else(|refuse| panic!("{}", refuse.say));
+    let id = made.get("ref").and_then(Json::as_str).expect("its name");
+    let id = Ref::parse(id).expect("a name");
+    puddle.step();
+    for name in WITNESSES {
+        puddle.awake[name].watch(&id, true).expect("a store");
+    }
+    id
+}
+
+fn sealed_draft(rounds: u64) -> Json {
+    object! {
+        "play" => "relay", "family" => "golomb", "params" => family("golomb").example(), "title" => "A short ruler",
+        "about" => "", "cause" => "", "work" => 300_u64, "rounds" => rounds, "pot" => 900_u64, "start" => 0_u64,
+        "target" => 9_u64,
+    }
+}
+
+fn ruler(target: &str, rounds: u64, puddle: &Puddle) -> Body {
+    let reward =
+        object! {"unit" => "credits", "pot" => 900_u64, "start" => 0_u64, "target" => 9_u64};
+    Body {
+        play: match target {
+            "relay" => "relay",
+            _ => "duel",
+        },
+        family: family("golomb"),
+        params: family("golomb").example(),
+        size: 1,
+        count: 1,
+        reward,
+        witnesses: puddle.keys(&WITNESSES),
+        rounds,
+    }
+}
+
+/// The patches of one frontier are hard and count one unit each, and those of another are easy and count a hundred. A
+/// place in a sealed game costs the same part of the work in either. Whoever has done it is told that they have a place.
+fn a_place_costs_as_much_in_any_frontier() {
+    let puddle = Puddle::of(&["host", "wit1", "wit2", "wit3", "ana", "ben"]);
+    WITNESSES
+        .iter()
+        .for_each(|name| vouch(&puddle, "host", name));
+    let frontier = |name: &str, budget: u64| {
+        object! {
+            "play" => "sweep", "family" => name, "params" => family(name).example(), "title" => name, "about" => "",
+            "cause" => "", "work" => 120_u64, "rounds" => 9_u64, "count" => 64_u64, "rate" => 1_u64, "budget" => budget,
+        }
+    };
+    let hard = post(&puddle, "host", frontier("labs-starts", 8));
+    let easy = post(&puddle, "host", frontier("erdos-straus", 40));
+    let units = |game: &Ref, name: &str| {
+        let earned = &puddle.view("host", game).game.history.earned;
+        earned.get(&puddle.key(name)).copied().unwrap_or(0)
+    };
+    puddle.awake["ana"].join(&hard, 4).expect("joined");
+    puddle.awake["ben"].join(&easy, 1).expect("joined");
+    puddle.until("two hard patches and an easy one", |_| {
+        units(&hard, "ana") >= 2 && units(&easy, "ben") > 0
+    });
+    puddle.awake["ben"].leave(&easy).expect("a store");
+    assert!(units(&easy, "ben") > units(&hard, "ana"));
+    let game = post(&puddle, "host", sealed_draft(6));
+    for name in ["ana", "ben"] {
+        puddle.awake[name].join(&game, 1).expect("joined");
+    }
+    puddle.step();
+    assert_eq!(place(&puddle, "ana", &game), "own");
+    assert_eq!(place(&puddle, "ben", &game), "new");
+    puddle.until("a round", |puddle| puddle.settled("host", &game) > 1);
+    let named = |name: &str| {
+        let view = puddle.view("host", &game);
+        let key = puddle.key(name);
+        let mut firsts = view.game.rounds.iter().map(|round| round.first.basis());
+        firsts.any(|basis| basis.elsewhere.iter().any(|(who, _)| *who == key))
+    };
+    assert_eq!((named("ana"), named("ben")), (true, false));
+}
+
+/// The host of a sealed game counts the frontier of a friend. It goes on reading that frontier, also when it has not
+/// looked at it for more than a week.
+fn a_host_goes_on_reading_the_frontiers_it_counts() {
+    const DAY: u64 = 86_400;
+    let puddle = Puddle::of(&["host", "wit1", "wit2", "wit3", "ana", "ben"]);
+    let friends = ["wit1", "wit2", "wit3", "ben"];
+    friends.iter().for_each(|name| vouch(&puddle, "host", name));
+    let store = &puddle.awake["host"].store;
+    let known = store.know(&[puddle.key("ben")], "contact", puddle.now());
+    known.expect("a store");
+    let mut slow = sweep(27, 9, 40, puddle.keys(&WITNESSES)).json(puddle.now());
+    if let Json::Object(map) = &mut slow {
+        let clock = object! {
+            "opens" => puddle.now() + 60, "ask" => DAY, "work" => DAY, "open" => DAY / 2, "rounds" => 40_u64,
+        };
+        map.insert("clock".into(), clock);
+    }
+    let frontier = puddle.open("ben", &WITNESSES, slow);
+    puddle.step();
+    puddle.awake["host"].follow(&frontier).expect("a store");
+    puddle.awake["wit1"].join(&frontier, 1).expect("joined");
+    let days = |half: u64| {
+        for _ in 0..half {
+            puddle.clock.fetch_add(DAY / 2, Ordering::SeqCst);
+            for _ in 0..3 {
+                puddle.step();
+            }
+        }
+    };
+    days(6);
+    let mut draft = sealed_draft(8);
+    if let Json::Object(map) = &mut draft {
+        map.insert("work".into(), (2 * DAY).into());
+    }
+    let game = post(&puddle, "host", draft);
+    let terms = &puddle.awake["host"].game(&game).expect("its own").terms;
+    assert!(terms.honors.contains(&puddle.key("ben")));
+    days(16);
+    puddle.awake["ana"].join(&frontier, 9).expect("joined");
+    days(6);
+    let earned = |name: &str| {
+        let view = puddle.view(name, &frontier);
+        view.game.history.earned.get(&puddle.key("ana")).copied()
+    };
+    assert!(earned("ben").is_some());
+    assert_eq!(earned("host"), earned("ben"));
+}
+
+/// Ana wins a prize with an answer she typed in, and leaves. More than a week later she starts PopperPad again. What the
+/// host owes her is still in her book, and the game in her list.
+fn a_prize_is_never_forgotten() {
+    let mut puddle = Puddle::of(&["host", "wit1", "wit2", "wit3", "ana"]);
+    let body = ruler("relay", 1, &puddle);
+    let game = puddle.open("host", &WITNESSES, body.json(puddle.now()));
+    puddle.step();
+    let start = window(&puddle.awake["host"].game(&game).expect("its own").terms, 0).start;
+    puddle.until("the start", |puddle| puddle.now() >= start);
+    let answer = object! {"answer" => vec![0_u64, 1, 4, 10, 18, 23, 25]};
+    let sent = desk(&puddle, "ana").post(&format!("/api/games/{game}/enter"), &answer);
+    sent.unwrap_or_else(|refuse| panic!("{}", refuse.say));
+    puddle.until("the end", |puddle| puddle.settled("ana", &game) == 1);
+    let owes = |puddle: &Puddle| {
+        let book = puddle.awake["ana"].book();
+        book.owes(puddle.key("host"), puddle.key("ana"))
+    };
+    let prize = puddle.view("ana", &game).game.owed[&puddle.key("ana")];
+    assert_eq!(owes(&puddle), prize, "it is in the book at once");
+    puddle.awake["ana"].leave(&game).expect("a store");
+    puddle.step();
+    puddle.clock.fetch_add(9 * 86_400, Ordering::SeqCst);
+    puddle.step();
+    puddle.sleep("ana");
+    puddle.wake("ana");
+    for _ in 0..3 {
+        let body = sweep(9, 3, 3, puddle.keys(&WITNESSES)).json(puddle.now());
+        puddle.awake["host"].host(body).expect("a game");
+        puddle.step();
+    }
+    assert_eq!(owes(&puddle), prize);
+    let list = desk(&puddle, "ana").get("/api/games", &[]);
+    let list = list.unwrap_or_else(|refuse| panic!("{}", refuse.say));
+    let games = list.get("games").and_then(Json::as_array).expect("a list");
+    let name = game.to_string();
+    let mut names = games
+        .iter()
+        .filter_map(|row| row.get("ref").and_then(Json::as_str));
+    assert!(names.any(|row| row == name));
+}
+
+/// Every patch is searched once and handed in once, however fast the helper is.
+fn a_patch_is_handed_in_once() {
+    let puddle = Puddle::of(&["host", "wit1", "wit2", "wit3", "ana", "ben"]);
+    let body = sweep(60, 12, 5, puddle.keys(&WITNESSES));
+    let game = puddle.open("host", &WITNESSES, body.json(puddle.now()));
+    for name in ["ana", "ben"] {
+        puddle.awake[name].join(&game, 6).expect("joined");
+    }
+    puddle.until("four rounds", |puddle| puddle.settled("host", &game) >= 4);
+    let results = &puddle.view("host", &game).facts.results;
+    let places = results.values().flat_map(BTreeMap::values);
+    let lines: Vec<usize> = places.map(Vec::len).collect();
+    assert!(
+        lines.len() > 20 && lines.iter().all(|count| *count == 1),
+        "{lines:?}"
+    );
+}
+
+/// The last round has closed. Nobody is told that an answer goes in which never can.
+fn nothing_goes_in_after_the_last_close() {
+    let puddle = Puddle::of(&["host", "wit1", "wit2", "wit3", "ana"]);
+    let body = ruler("relay", 2, &puddle);
+    let game = puddle.open("host", &WITNESSES, body.json(puddle.now()));
+    puddle.step();
+    puddle.awake["ana"].follow(&game).expect("a store");
+    let terms = puddle.awake["host"].game(&game).expect("its own");
+    let close = |n| window(&terms.terms, n).close;
+    let late = |puddle: &Puddle| {
+        page(puddle, "ana", &game)
+            .get("late")
+            .and_then(Json::as_bool)
+    };
+    puddle.until("the first close", |puddle| puddle.now() >= close(0) + 10);
+    assert_eq!(late(&puddle), Some(false));
+    puddle.until("the last close", |puddle| puddle.now() >= close(1) + 10);
+    assert_eq!(late(&puddle), Some(true));
+    let answer = object! {"answer" => vec![0_u64, 1, 4, 10, 18, 23, 25]};
+    let sent = desk(&puddle, "ana").post(&format!("/api/games/{game}/enter"), &answer);
+    let refuse = sent.expect_err("it is too late");
+    assert!(
+        refuse.say.contains("last round has closed"),
+        "{}",
+        refuse.say
+    );
+}
+
 fn main() {
     if popperpad_helper::child::is_child() {
         popperpad_helper::child::child_main();
     }
-    let tests: [(&str, fn()); 18] = [
+    let tests: [(&str, fn()); 23] = [
         (
             "a_frontier_is_shared_and_everybody_agrees",
             a_frontier_is_shared_and_everybody_agrees,
@@ -1300,6 +1562,20 @@ fn main() {
         (
             "a_game_with_slow_checks_goes_on",
             a_game_with_slow_checks_goes_on,
+        ),
+        (
+            "a_place_costs_as_much_in_any_frontier",
+            a_place_costs_as_much_in_any_frontier,
+        ),
+        (
+            "a_host_goes_on_reading_the_frontiers_it_counts",
+            a_host_goes_on_reading_the_frontiers_it_counts,
+        ),
+        ("a_prize_is_never_forgotten", a_prize_is_never_forgotten),
+        ("a_patch_is_handed_in_once", a_patch_is_handed_in_once),
+        (
+            "nothing_goes_in_after_the_last_close",
+            nothing_goes_in_after_the_last_close,
         ),
     ];
     let wanted: Vec<String> = std::env::args()

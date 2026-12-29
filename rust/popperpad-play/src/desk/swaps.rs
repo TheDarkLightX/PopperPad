@@ -1,15 +1,16 @@
 //! Swaps: who owes whom, requests, offers, circles and kept files.
 
-use super::{field, number_of, text_of, unknown, with, Answer, LocalDesk, Refuse};
+use super::{field, number_of, text_of, thin, unknown, with, Answer, LocalDesk, Refuse};
 use crate::safe;
-use popperpad_commons::credit::{find_circles, Closing, Deal, Ledger, Offer, Order, State, SHARE};
+use popperpad_commons::credit::{
+    find_circles, Closing, Deal, Ledger, Offer, Order, Ring, State, SHARE,
+};
 use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::rounds::World;
 use popperpad_commons::shelf::{self, Keep, MAX_SIZE};
 use popperpad_commons::standing::{records, Deeds, Reader};
 use popperpad_commons::value::{key, MAX_INT};
 use popperpad_commons::{object, Json};
-use std::collections::BTreeMap;
 use std::io::Read;
 
 /// Requests by strangers that are shown. Those to me and by me are always there.
@@ -53,30 +54,32 @@ impl LocalDesk {
         });
         let newest = |deal: &&Deal| std::cmp::Reverse((deal.order.at, deal.order.id));
         strange.sort_by_key(newest);
-        let (mut each, asked) = (BTreeMap::new(), strange.len());
-        strange.retain(|deal| {
-            let count = each.entry(deal.order.author).or_insert(0);
-            *count += 1;
-            *count <= OFFERS_EACH
+        let mut hidden = thin(&mut strange, OFFERS_EACH, MOST_ASKED, |deal| {
+            Some(deal.order.author)
         });
-        strange.truncate(MOST_ASKED);
-        let hidden = asked - strange.len();
         own.extend(strange);
-        let open = others
-            .into_iter()
-            .filter(|deal| deal.order.to.is_none() && deal.state == State::Open);
-        let mut orders: Vec<&Deal> = own.into_iter().chain(open.take(MOST_ASKED)).collect();
+        // Whoever asks anybody gets the same few places, and people the owner knows are always there.
+        let open = |deal: &&Deal| deal.order.to.is_none() && deal.state == State::Open;
+        let mut open: Vec<&Deal> = others.into_iter().filter(open).collect();
+        open.sort_by_key(newest);
+        hidden += thin(&mut open, OFFERS_EACH, MOST_ASKED, |deal| {
+            let who = deal.order.author;
+            (!contacts.contains(&who) && !self.engine.took(&deal.order.id)).then_some(who)
+        });
+        let mut orders: Vec<&Deal> = own.into_iter().chain(open).collect();
         orders.sort_by_key(newest);
         let kept = book.deals.values().filter(|deal| deal.order.keep.is_some());
         let kept = kept.filter(|deal| {
             deal.order.author == me
                 || (deal.order.to == Some(me) && self.engine.took(&deal.order.id))
         });
+        let (offers, more_offers) = self.offers(now)?;
+        let (circles, more_circles) = self.circles(&book, now);
         Ok(object! {
             "people" => self.swap_people(&book)?,
-            "offers" => self.offers(now)?,
+            "offers" => offers, "hidden_offers" => more_offers,
             "orders" => orders.into_iter().map(|deal| self.order_json(deal)).collect::<Vec<_>>(),
-            "circles" => self.circles(&book, now), "hidden" => hidden,
+            "circles" => circles, "hidden_circles" => more_circles, "hidden" => hidden,
             "shelf" => kept.map(|deal| self.shelf_json(deal, now)).collect::<Vec<_>>(),
         })
     }
@@ -124,34 +127,27 @@ impl LocalDesk {
         Ok(rows.into_iter().map(|(_, row)| row).collect())
     }
 
-    fn offers(&self, now: u64) -> Result<Vec<Json>, Refuse> {
+    /// What people offer, the newest first, and how many offers of strangers are left out.
+    fn offers(&self, now: u64) -> Result<(Vec<Json>, usize), Refuse> {
+        let (me, contacts) = (self.engine.me(), self.engine.contacts());
         let lines = self.engine.store.of_kind("offer")?;
         let open = lines
             .iter()
             .filter_map(|line| Some((line, Offer::read(line).ok()?)))
             .filter(|(_, offer)| now < offer.until);
-        let rows = open.map(|(line, offer)| {
+        let mut open: Vec<_> = open.collect();
+        // What the owner put up comes first, then what people they know offer.
+        open.sort_by_key(|(line, _)| (line.feed != me, !contacts.contains(&line.feed)));
+        let hidden = thin(&mut open, OFFERS_EACH, MOST_ASKED, |(line, _)| {
+            (line.feed != me && !contacts.contains(&line.feed)).then_some(line.feed)
+        });
+        let rows = open.iter().map(|(line, offer)| {
             object! {
-                "ref" => line.id, "who" => self.person(&line.feed), "what" => offer.what, "text" => offer.text,
-                "units" => offer.units, "until" => offer.until, "mine" => line.feed == self.engine.me(),
+                "ref" => line.id, "who" => self.person(&line.feed), "what" => offer.what.as_str(), "text" => offer.text.as_str(),
+                "units" => offer.units, "until" => offer.until, "mine" => line.feed == me,
             }
         });
-        let mut rows: Vec<Json> = rows.collect();
-        // The newest come first. Nobody fills the list alone, and what the owner put up is always there.
-        let mut shown = BTreeMap::new();
-        let me = self.engine.me().to_string();
-        rows.retain(|row| {
-            let who = row
-                .get("who")
-                .and_then(|who| who.get("id"))
-                .and_then(Json::as_str);
-            let count = shown.entry(who.unwrap_or_default().to_owned()).or_insert(0);
-            *count += 1;
-            who == Some(me.as_str()) || *count <= OFFERS_EACH
-        });
-        rows.sort_by_key(|row| row.get("mine") != Some(&Json::Bool(true)));
-        rows.truncate(MOST_ASKED);
-        Ok(rows)
+        Ok((rows.collect(), hidden))
     }
 
     fn pay_words(&self, order: &Order) -> String {
@@ -259,13 +255,33 @@ impl LocalDesk {
         }
     }
 
-    fn circles(&self, book: &Ledger, now: u64) -> Vec<Json> {
+    /// Circles with the owner in them, and how many of strangers are left out. Anybody can propose any circle. One that
+    /// waits for the owner's yes is only shown if they are really owed and really owe what it says.
+    fn circles(&self, book: &Ledger, now: u64) -> (Vec<Json>, usize) {
         let me = self.engine.me();
-        let mine = book
-            .circles
-            .iter()
-            .filter(|(_, ring)| ring.circle.people().contains(&me));
-        mine.map(|(id, ring)| {
+        let contacts = self.engine.contacts();
+        let real = |ring: &Ring| {
+            let mut mine = ring
+                .circle
+                .debts
+                .iter()
+                .filter(|debt| [debt.debtor, debt.creditor].contains(&me));
+            mine.all(|debt| book.owes(debt.debtor, debt.creditor) >= debt.amount)
+        };
+        let mine = book.circles.iter().filter(|(_, ring)| {
+            let waits = ring.state == Closing::Open && !ring.agreed.contains_key(&me);
+            ring.circle.people().contains(&me)
+                && (!waits || (now < ring.circle.until && real(ring)))
+        });
+        let mut mine: Vec<_> = mine.collect();
+        mine.sort_by_key(|(id, ring)| (std::cmp::Reverse(ring.circle.until), **id));
+        let hidden = thin(&mut mine, OFFERS_EACH, MOST_ASKED, |(_, ring)| {
+            let author = ring.circle.author;
+            let known = author == me || contacts.contains(&author) || ring.agreed.contains_key(&me);
+            (!known).then_some(author)
+        });
+        let rows = mine.into_iter();
+        let rows = rows.map(|(id, ring)| {
             let edges = ring.circle.debts.iter().map(|debt| {
                 object! {
                     "from" => self.person(&debt.debtor), "to" => self.person(&debt.creditor),
@@ -285,8 +301,8 @@ impl LocalDesk {
                 "agreed" => ring.agreed.keys().copied().collect::<Vec<_>>(), "need_me" => !ring.agreed.contains_key(&me),
                 "edges" => edges.collect::<Vec<_>>(),
             }
-        })
-        .collect()
+        });
+        (rows.collect(), hidden)
     }
 
     /// The first request to me that waits for an answer: (request, who asks, what).

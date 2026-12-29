@@ -208,7 +208,7 @@ fn a_deal_that_is_shown_late_leaves_a_mark() {
 }
 
 /// A large computer earns seats under many keys. Then it only asks and never delivers, to keep work from Ana. Its seats
-/// rest after one such round.
+/// rest after one such round, and longer each time.
 #[test]
 fn a_seat_rests_when_its_work_does_not_come() {
     let mut world = World::new();
@@ -226,8 +226,8 @@ fn a_seat_rests_when_its_work_does_not_come() {
     let giant: Vec<Key> = (0..11).map(fake).collect();
     history.earned = giant.iter().chain([&ana]).map(|who| (*who, 3)).collect();
     let mut hers = Vec::new();
-    for n in 0..4 {
-        let seating = Seating::new(&game, &history, Invited::new(), &Elsewhere::new());
+    for n in 0..11 {
+        let seating = Seating::new(&game, &history, n, Invited::new(), &Elsewhere::new());
         let everybody = giant.iter().chain([&ana]);
         let asks = everybody.map(|who| (*who, (12, line(who, n)))).collect();
         let deal: Deal = popperpad_commons::rounds::deal_page(&game, n, &asks, &history, &seating);
@@ -250,11 +250,11 @@ fn a_seat_rests_when_its_work_does_not_come() {
             paid: vec![],
             upto: Upto::default(),
         };
-        history.settled(&First::Deal(deal), &Settle::Paid(paid));
+        history.settled(&First::Deal(deal), &Settle::Paid(paid), n + 1, false);
     }
-    // One of twelve seats at first. After that the eleven share the one place in the lobby.
-    assert_eq!(hers, [1, 6, 6, 6]);
-    assert_eq!(history.resting, giant.iter().copied().collect());
+    // One of twelve seats at first. While the eleven rest, they share the one place in the lobby.
+    assert_eq!(hers, [1, 6, 1, 6, 6, 1, 6, 6, 6, 6, 1]);
+    assert_eq!(history.resting.len(), giant.len());
 }
 
 /// Every shard is checked after the first round. Nobody asks, confirms or deals any more, and nobody is blamed for it.

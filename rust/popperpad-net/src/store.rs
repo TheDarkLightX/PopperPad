@@ -103,7 +103,7 @@ impl Default for Limits {
             disk: 2 << 30,
             newcomers: 8,
             players: 2,
-            one_newcomer: 64,
+            one_newcomer: 16,
             one_known: 16,
             apart: 256 << 10,
             waiting: 4 << 20,
@@ -206,9 +206,38 @@ pub struct Store {
     readers: Mutex<Vec<Connection>>,
     watch: Mutex<read::Watch>,
     waiting: Mutex<take::Waiting>,
-    /// Lines that a page of a followed game names and that are not here, by their author where that is known.
-    sought: Mutex<BTreeMap<Option<Key>, BTreeSet<Ref>>>,
+    spare: Mutex<Spare>,
 }
+
+/// Lines that are kept beside the disk, see [`Store::seek`].
+#[derive(Default)]
+struct Spare {
+    /// What each game looks for, and how many bytes of it are here.
+    sought: BTreeMap<Ref, (BTreeSet<Ref>, usize)>,
+    lines: BTreeMap<Ref, Arc<Entry>>,
+    bytes: usize,
+    /// How many lines ever came.
+    count: u64,
+}
+
+impl Spare {
+    /// Work out again what is here, and let go of what nobody looks for.
+    fn count_again(&mut self) {
+        let Self { sought, lines, .. } = self;
+        lines.retain(|name, _| sought.values().any(|(names, _)| names.contains(name)));
+        self.bytes = lines.values().map(|line| line.raw.len()).sum();
+        for (names, bytes) in sought.values_mut() {
+            let here = names.iter().filter_map(|name| lines.get(name));
+            *bytes = here.map(|line| line.raw.len()).sum();
+        }
+    }
+}
+
+/// Bytes of such lines for one game, and for all together. Most lines have less than a kilobyte, so a game has room for
+/// four thousand at least. No game can take the room of the others, as long as the owner follows fewer than eight that
+/// need it.
+const SPARE_OF_ONE: usize = 4 << 20;
+const MOST_SPARE: usize = 8 * SPARE_OF_ONE;
 
 /// This computer's identity and store, made without a question on the first start.
 pub fn open_home(home: &Path) -> Result<Store> {
@@ -260,7 +289,7 @@ impl Store {
             readers: Mutex::new(Vec::new()),
             watch: Mutex::new(read::Watch::new(connect(&path, false)?)),
             waiting: Mutex::default(),
-            sought: Mutex::default(),
+            spare: Mutex::default(),
             path,
             me,
             limits,
@@ -285,21 +314,83 @@ impl Store {
         &self.limits
     }
 
-    /// Lines that are needed to read something the owner follows. They find room even if their author has filled the
-    /// space for contradictions, so nobody can make a game unreadable that way. Replaces what was sought before.
-    pub fn seek(&self, lines: impl IntoIterator<Item = (Option<Key>, Ref)>) {
-        let mut sought: BTreeMap<Option<Key>, BTreeSet<Ref>> = BTreeMap::new();
-        for (who, line) in lines {
-            sought.entry(who).or_default().insert(line);
-        }
-        *held(&self.sought) = sought;
+    /// Lines that something the owner follows rests on and that are not on the disk. A sync asks others for them by
+    /// name. They are kept in memory beside everything else, with a limit of their own, so nobody can make a game
+    /// unreadable by filling the space of its people, and nobody can fill the disk this way. Whatever is not named any
+    /// more goes.
+    pub fn seek(&self, lines: BTreeMap<Ref, BTreeSet<Ref>>) {
+        let mut spare = held(&self.spare);
+        spare.sought = lines
+            .into_iter()
+            .map(|(game, names)| (game, (names, 0)))
+            .collect();
+        spare.count_again();
     }
 
-    /// The lines that are sought and may be by this person.
-    pub(crate) fn sought_of(&self, who: &Key) -> BTreeSet<Ref> {
-        let sought = held(&self.sought);
-        let mine = [sought.get(&Some(*who)), sought.get(&None)];
-        mine.into_iter().flatten().flatten().copied().collect()
+    /// Up to `most` lines that are sought and not here, in a random order.
+    pub(crate) fn sought(&self, most: usize) -> Result<Vec<Ref>> {
+        let missing: Vec<Ref> = {
+            let spare = held(&self.spare);
+            let open = |name: &&Ref| !spare.lines.contains_key(*name);
+            let sought = spare.sought.values().flat_map(|(names, _)| names);
+            let missing: BTreeSet<Ref> = sought.filter(open).copied().collect();
+            missing.into_iter().collect()
+        };
+        let mut found = Vec::new();
+        for name in missing {
+            if !self.has_line(&name)? {
+                found.push(name);
+            }
+        }
+        for at in 0..found.len().min(most) {
+            let random = u64::from_be_bytes(identity::random()?);
+            let left = (found.len() - at) as u64;
+            found.swap(at, at + (random % left) as usize);
+        }
+        found.truncate(most);
+        Ok(found)
+    }
+
+    /// Keep a valid line if a game looks for it and has room. True if it is new.
+    pub fn spare(&self, line: Entry) -> bool {
+        let mut spare = held(&self.spare);
+        let (name, size) = (line.id, line.raw.len());
+        if spare.lines.contains_key(&name) || spare.bytes + size > MOST_SPARE {
+            return false;
+        }
+        let mut found = false;
+        for (names, bytes) in spare.sought.values_mut() {
+            if names.contains(&name) && *bytes + size <= SPARE_OF_ONE {
+                *bytes += size;
+                found = true;
+            }
+        }
+        if found {
+            spare.bytes += size;
+            spare.count += 1;
+            spare.lines.insert(name, Arc::new(line));
+        }
+        found
+    }
+
+    /// The lines that were sought and found.
+    #[must_use]
+    pub fn spares(&self) -> BTreeMap<Ref, Arc<Entry>> {
+        held(&self.spare).lines.clone()
+    }
+
+    /// How many ever were.
+    #[must_use]
+    pub fn spare_count(&self) -> u64 {
+        held(&self.spare).count
+    }
+
+    /// A line by its name, wherever it is kept.
+    pub fn line(&self, name: &Ref) -> Result<Option<Arc<Entry>>> {
+        if let Some(line) = held(&self.spare).lines.get(name) {
+            return Ok(Some(line.clone()));
+        }
+        self.entry(name)
     }
 
     /// Everything `work` does, or nothing. It is on the disk when this returns.

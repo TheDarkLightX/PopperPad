@@ -792,21 +792,24 @@ fn a_host_cannot_choose_a_draw_by_denying_a_value() {
     );
 }
 
-fn vouch(world: &mut World, who: &str, for_whom: &str) {
+fn vouch(world: &mut World, who: &str, for_whom: &str) -> Ref {
     let guest = world.id(for_whom);
-    world.say(who, "vouch", object! {"key" => guest});
+    world.say(who, "vouch", object! {"key" => guest})
 }
 
 /// A one-sided word does nothing. Otherwise a crowd could put itself on somebody's seat, or put a stranger on theirs.
 #[test]
 fn an_invitation_needs_both_halves() {
-    let both = [("ana", "ben"), ("ben", "ana")];
-    for halves in [&[][..], &both[..1], &both[1..]] {
+    for (hers, his) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut world = World::new();
         let game = world.open("host", &sweep());
         world.invited = [(world.id("ben"), world.id("ana"))].into();
-        for (who, for_whom) in halves {
-            vouch(&mut world, who, for_whom);
+        let [mut one, mut two] = [Ref([1; 32]), Ref([2; 32])];
+        if hers {
+            two = vouch(&mut world, "ana", "ben");
+        }
+        if his {
+            one = vouch(&mut world, "ben", "ana");
         }
         world.now = 1_990;
         ask(&mut world, &game, 0, &[("ana", 2), ("ben", 2)]);
@@ -817,21 +820,28 @@ fn an_invitation_needs_both_halves() {
         let First::Deal(page) = world.first(&game, 0) else {
             unreachable!()
         };
-        assert!(
-            page.basis.invites.is_empty(),
-            "an honest host names what everybody can check"
-        );
+        // Nobody has a seat yet, so an honest host names no invitation at all.
+        assert!(page.basis.invites.is_empty());
         let (ana, ben) = (world.id("ana"), world.id("ben"));
-        lie(&mut world, "deal", |page| {
-            set(page, "invites", vec![vec![ben, ana]])
-        });
+        // A page names both lines. Whoever lacks one asks for it and blames nobody. If the lines say something else, the
+        // host has lied.
+        let name = |guests: Ref, theirs: Ref| {
+            move |page: &mut Json| {
+                let row: Vec<Json> = vec![ben.into(), ana.into(), guests.into(), theirs.into()];
+                set(page, "invites", vec![row]);
+            }
+        };
+        lie(&mut world, "deal", name(one, two));
         let got = world.read(&game);
-        assert!(got.rounds.is_empty() && got.faults.is_empty() && !got.halted);
-        assert_eq!(got.needs, [Need::Vouch(ana, ben)]);
-        for (who, for_whom) in both {
-            vouch(&mut world, who, for_whom);
+        if hers && his {
+            assert_eq!((got.rounds.len(), got.halted), (1, false));
+            lie(&mut world, "deal", name(two, one));
+            assert_eq!(broke(&world.read(&game)), [Broke::WrongStart]);
+            continue;
         }
-        assert_eq!(world.read(&game).rounds.len(), 1);
+        assert!(got.rounds.is_empty() && got.faults.is_empty() && !got.halted);
+        let missing = if his { two } else { one };
+        assert_eq!(got.needs, [Need::Line(missing)]);
     }
 }
 
@@ -860,7 +870,13 @@ fn a_guest_sits_with_whoever_brought_them() {
     let First::Deal(page) = world.first(&game, 2) else {
         unreachable!()
     };
-    assert_eq!(page.basis.invites, [(ben, ana)]);
+    let invites = page.basis.invites.iter();
+    assert_eq!(
+        invites
+            .map(|(guest, bond)| (*guest, bond.by))
+            .collect::<Vec<_>>(),
+        [(ben, ana)]
+    );
     assert_eq!(world.read(&game).rounds.len(), 3);
 }
 
@@ -1219,7 +1235,7 @@ fn somebody_new_never_goes_ahead_of_somebody_who_waits() {
         ..History::default()
     };
     let deal = |history: &History, n: u64, people: &[Key], luck: u8| {
-        let seating = Seating::new(&game, history, Invited::new(), &Elsewhere::new());
+        let seating = Seating::new(&game, history, n, Invited::new(), &Elsewhere::new());
         let ask = |who: &Key| (*who, (1, Ref([luck ^ who.0[0]; 32])));
         let asks = people.iter().map(ask).collect();
         deal_page(&game, n, &asks, history, &seating)

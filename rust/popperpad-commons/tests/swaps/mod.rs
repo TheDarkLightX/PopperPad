@@ -36,6 +36,11 @@ impl rounds::World for Checker<'_> {
     ) -> Result<u64> {
         self.world.score(terms, shard, answer, seed)
     }
+
+    /// These tests give a reader every line.
+    fn gap(&self, _: &Ref) -> Option<Ref> {
+        None
+    }
 }
 
 impl Judge for Checker<'_> {

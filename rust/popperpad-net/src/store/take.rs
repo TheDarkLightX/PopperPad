@@ -1,5 +1,6 @@
 //! Lines from other computers. Whatever the bytes contain, they are taken in or counted as refused.
 
+use super::schema::{OVERHEAD, PER_NAME};
 use super::{
     add_line, cost, feed, get, grow, held, names, new_feed, set, Db, Feed, Lane, Store, Unsure,
 };
@@ -10,12 +11,15 @@ use popperpad_commons::Entry;
 use popperpad_core::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
+use std::cmp::Reverse;
 use std::collections::btree_map::Entry as Slot;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 /// Lines that one thread checks at a time: about two milliseconds of work, so that starting a thread costs little.
 const SHARE: usize = 32;
+/// The setting that says that the owner is strict, see [`Store::be_strict`].
+const STRICT: &str = "app/strict";
 /// Threads that check signatures: enough for the network of a home, and the rest of the computer stays free.
 const THREADS: usize = 4;
 
@@ -35,6 +39,11 @@ pub struct Taken {
     pub full: BTreeSet<Key>,
     /// Feeds that were just caught telling two stories.
     pub split: BTreeSet<Key>,
+    /// Feeds of which lines were left out that contradict what is here. Only for an owner who believes nothing but
+    /// what the second signature covers: then such a line proves nothing, and one that is covered takes its place.
+    pub beside: BTreeSet<Key>,
+    /// For such an owner: the last number of each feed that this batch covers and that is here now.
+    pub covered: BTreeMap<Key, u64>,
 }
 
 /// Lines whose predecessor has not come yet. Whoever came first leaves first when there are too many.
@@ -170,8 +179,6 @@ impl Store {
         taken: &mut Taken,
     ) -> Db<Vec<&'a [u8]>> {
         let mut feeds: BTreeMap<Key, Option<Feed>> = BTreeMap::new();
-        let mut needed: BTreeMap<Key, bool> = BTreeMap::new();
-        let strict = strict(db)?;
         let mut same =
             db.prepare_cached("SELECT 1 FROM entries WHERE feed = ? AND seq = ? AND raw = ?")?;
         let mut worth = Vec::new();
@@ -197,12 +204,7 @@ impl Store {
                 }
                 let size = raw.len() as u64;
                 let full = match head.split {
-                    // Something of theirs may be needed. Which line that is shows only when it is read.
-                    Some(_) => {
-                        let needed = needed.entry(key);
-                        let needed = *needed.or_insert_with(|| !self.sought_of(&key).is_empty());
-                        apart + size > self.limits.apart && !needed && !strict
-                    }
+                    Some(_) => apart + size > self.limits.apart,
                     // A line with a number that is taken may prove something, however full the feed is.
                     None => seq > head.seq && head.bytes + size > self.limits.feed(head.lane),
                 };
@@ -230,6 +232,12 @@ impl Store {
         now: u64,
         taken: &mut Taken,
     ) -> Db<()> {
+        let strict = strict(db)?;
+        if strict {
+            if let Some(last) = self.prefer_covered(db, key, &mut todo, now)? {
+                taken.covered.insert(key, last);
+            }
+        }
         let known = feed(db, key)?;
         if known.as_ref().is_some_and(|feed| feed.head.split.is_some()) {
             return self.take_apart(db, key, todo, now, taken);
@@ -266,6 +274,9 @@ impl Store {
                     end.newest = Some(new.clone());
                     taken.added.push(new);
                 }
+                Place::Contradicts if strict => {
+                    taken.beside.insert(key);
+                }
                 Place::Contradicts => {
                     end.write(db, now)?;
                     todo.push_front(new);
@@ -294,10 +305,6 @@ impl Store {
             return Ok(());
         };
         let (mut split, mut more) = (head.split, 0);
-        let mut needed = self.sought_of(&key);
-        if strict(db)? {
-            needed.extend(covered(&todo));
-        }
         for new in todo {
             let mut here = db.prepare_cached("SELECT 1 FROM entries WHERE ref = ?")?;
             if here.exists([new.id.0])? {
@@ -305,14 +312,8 @@ impl Store {
                 continue;
             }
             let size = more + cost(&new, names(&new.body).len());
-            let fits = if needed.contains(&new.id) {
-                // As much again as the first chain may take up, however full that is.
-                head.bytes + size <= 2 * self.limits.feed(head.lane)
-                    && self.has_room(db, head.lane, size)?
-            } else {
-                apart + size <= self.limits.apart
-                    && self.fits_lane(db, head.lane, head.bytes, size)?
-            };
+            let fits = apart + size <= self.limits.apart
+                && self.fits_lane(db, head.lane, head.bytes, size)?;
             // The first one is the proof, and that has to be kept.
             if split.is_some() && !fits {
                 taken.full.insert(key);
@@ -347,29 +348,183 @@ impl Store {
 
 /// Whether the owner only believes what the second signature covers.
 fn strict(db: &Connection) -> Db<bool> {
-    Ok(get(db, "app/strict")?.is_some())
+    Ok(get(db, STRICT)?.is_some())
 }
 
-/// Second signatures of one feed that are looked at in one batch. Each takes a millisecond, and the last ones cover
-/// everything before them.
-const MOST_BINDS: usize = 4;
+/// Second signatures that are looked at for one feed in one step, each a third of a millisecond. Whoever can forge the
+/// first signature can send worthless ones, but no more than these fit into one batch.
+const MOST_BINDS: usize = 128;
 
-/// The lines of a batch that the second key of their feed stands behind. Whoever can forge the first signature can
-/// write lines without end, but none of these.
-fn covered(batch: &VecDeque<Entry>) -> BTreeSet<Ref> {
+/// Part of a batch that the second key of its feed stands behind.
+struct Covered {
+    /// The line before it, if it does not begin with the first line of all.
+    before: Option<Ref>,
+    first: u64,
+    /// The last covered line, and the line with the signature. That one is not covered itself: whoever can forge the
+    /// first signature can write a copy of it with another date.
+    last: u64,
+    bind: Ref,
+    lines: BTreeSet<Ref>,
+}
+
+/// The part of a batch that is covered furthest. Of two that go as far, everybody takes the one with the lower name.
+fn covered(batch: &VecDeque<Entry>) -> Option<Covered> {
     let by_name: BTreeMap<Ref, &Entry> = batch.iter().map(|line| (line.id, line)).collect();
-    let mut found = BTreeSet::new();
-    let binds = batch.iter().rev().filter(|line| line.kind == bind::KIND);
-    for last in binds.take(MOST_BINDS) {
-        if found.contains(&last.id) || bind::read(last).is_err() {
-            continue;
-        }
-        let mut next = Some(last);
-        while let Some(line) = next.filter(|line| found.insert(line.id)) {
-            next = line.prev.and_then(|before| by_name.get(&before).copied());
-        }
+    let mut binds: Vec<&Entry> = batch
+        .iter()
+        .filter(|line| line.kind == bind::KIND)
+        .collect();
+    binds.sort_by_key(|line| (Reverse(line.seq), line.id));
+    let good = binds
+        .into_iter()
+        .take(MOST_BINDS)
+        .find(|line| bind::read(line).is_ok())?;
+    let mut lines = BTreeSet::new();
+    let (mut before, mut first) = (good.prev, good.seq);
+    while let Some(line) = before.and_then(|name| by_name.get(&name)) {
+        lines.insert(line.id);
+        (before, first) = (line.prev, line.seq);
     }
-    found
+    Some(Covered {
+        before,
+        first,
+        last: good.seq.checked_sub(1).filter(|_| !lines.is_empty())?,
+        bind: good.id,
+        lines,
+    })
+}
+
+impl Store {
+    /// For an owner who only believes what the second signature covers: put the covered lines of a batch first, and
+    /// take out what contradicts them here, unless that is covered better. So it does not matter who came first, and
+    /// nothing that somebody forged stays in the way.
+    fn prefer_covered(
+        &self,
+        db: &Connection,
+        key: Key,
+        todo: &mut VecDeque<Entry>,
+        now: u64,
+    ) -> Db<Option<u64>> {
+        let covered = covered(todo);
+        if key == self.me.id {
+            // Whatever somebody forges in our own name, only what we signed twice can be from another copy of us.
+            todo.retain(|line| {
+                let sure = covered.as_ref();
+                sure.is_some_and(|sure| sure.lines.contains(&line.id))
+            });
+            return Ok(None);
+        }
+        let Some(sure) = covered else {
+            return Ok(None);
+        };
+        let Some(here) = feed(db, key)? else {
+            todo.make_contiguous()
+                .sort_by_key(|line| (!sure.lines.contains(&line.id), line.seq));
+            return Ok(sure.before.is_none().then_some(sure.last));
+        };
+        let joint = match sure.before {
+            // The line before has to be on the chain that is followed here, or nobody knows where this belongs.
+            Some(before) => line_at(db, here.row, sure.first - 1)?.filter(|line| *line == before),
+            None => None,
+        };
+        if sure.before.is_some() && joint.is_none() {
+            return Ok(None);
+        }
+        // Whatever contradicts the covered lines in the same batch comes after them.
+        todo.make_contiguous()
+            .sort_by_key(|line| (!sure.lines.contains(&line.id), line.seq));
+        let mut find = db.prepare_cached(
+            "SELECT seq, ref FROM entries WHERE feed = ? AND seq >= ? AND main = 1 ORDER BY seq",
+        )?;
+        let ours = find.query_map(params![here.row, sure.first], |row| {
+            Ok((row.get::<_, u64>(0)?, Ref(row.get(1)?)))
+        })?;
+        let mut parts = None;
+        for line in ours {
+            let (seq, id) = line?;
+            if seq > sure.last {
+                break;
+            }
+            if !sure.lines.contains(&id) {
+                parts = Some(seq);
+                break;
+            }
+        }
+        let Some(parts) = parts else {
+            return Ok(Some(sure.last));
+        };
+        let sql = "SELECT raw FROM entries WHERE feed = ? AND seq > ? AND main = 1 AND kind = ? \
+                   ORDER BY seq DESC LIMIT ?";
+        let mut find = db.prepare_cached(sql)?;
+        let binds = find.query_map(params![here.row, parts, bind::KIND, MOST_BINDS], |row| {
+            row.get::<_, Vec<u8>>(0)
+        })?;
+        for raw in binds {
+            let line = entry::read(&raw?)?;
+            if bind::read(&line).is_ok() {
+                let better = (Reverse(sure.last + 1), sure.bind) < (Reverse(line.seq), line.id);
+                if !better {
+                    return Ok(None);
+                }
+                break;
+            }
+        }
+        cut(db, here.row, parts, now)?;
+        Ok(Some(sure.last))
+    }
+
+    /// Believe only what the second signature covers, or trust the first one again. Lines that contradict the first
+    /// chain prove nothing then, so they leave, and nobody counts as having told two stories. Without the switch they
+    /// come back from others.
+    pub fn be_strict(&self, strict: bool) -> Result<()> {
+        self.write(|db| {
+            if !strict {
+                return super::unset(db, STRICT);
+            }
+            set(db, STRICT, "1")?;
+            let mut find = db.prepare("SELECT id FROM feeds WHERE split IS NOT NULL")?;
+            let feeds = find.query_map([], |row| row.get(0))?;
+            for feed in feeds.collect::<rusqlite::Result<Vec<i64>>>()? {
+                tidy(db, feed)?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn is_strict(&self) -> Result<bool> {
+        self.read(strict)
+    }
+}
+
+/// Take the lines of a feed away from number `from` on, and everything beside its first chain.
+fn cut(db: &Connection, feed: i64, from: u64, now: u64) -> Db<()> {
+    if from == 0 {
+        // Nothing is left of it. It keeps its place among the known ones by its key.
+        return super::known::drop_feed(db, feed);
+    }
+    db.prepare_cached("DELETE FROM entries WHERE feed = ? AND seq >= ? AND main = 1")?
+        .execute(params![feed, from])?;
+    tidy(db, feed)?;
+    let sql = "SELECT raw FROM entries WHERE feed = ? AND seq = ? AND main = 1";
+    let raw: Vec<u8> = db
+        .prepare_cached(sql)?
+        .query_row(params![feed, from - 1], |row| row.get(0))?;
+    grow(db, feed, &entry::read(&raw)?, 0, now)
+}
+
+/// Leave only the first chain of a feed, and work out again what it takes up.
+fn tidy(db: &Connection, feed: i64) -> Db<()> {
+    db.prepare_cached("DELETE FROM forks WHERE feed = ?")?
+        .execute([feed])?;
+    db.prepare_cached("DELETE FROM entries WHERE feed = ? AND main IS NULL")?
+        .execute([feed])?;
+    let sql = "UPDATE feeds SET split = NULL, mark = NULL, apart = 0, bytes = \
+               (SELECT ifnull(sum(length(raw) + ?2), 0) FROM entries WHERE feed = ?1) + \
+               (SELECT count(*) * ?3 FROM names WHERE feed = ?1) + \
+               (SELECT ifnull(sum(size), 0) FROM blobs WHERE feed = ?1) WHERE id = ?1";
+    db.prepare_cached(sql)?
+        .execute(params![feed, OVERHEAD, PER_NAME])?;
+    Ok(())
 }
 
 /// Where a line belongs in the first chain of a feed.

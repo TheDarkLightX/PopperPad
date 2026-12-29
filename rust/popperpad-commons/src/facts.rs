@@ -6,7 +6,7 @@
 use crate::entry::{told_two_stories, Entry};
 use crate::name::{bytes32, Key, Ref};
 use crate::seed::Bytes;
-use crate::terms::Terms;
+use crate::terms::{self, Terms};
 use crate::value::{key, reference, uint, Fields};
 use popperpad_core::{Json, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,6 +26,9 @@ pub trait World {
         answer: &[u8],
         seed: Option<&Bytes>,
     ) -> Result<u64>;
+    /// The first line that is missing here on the way back from a line through its author's diary, if any is. Asked only
+    /// before somebody is blamed for a page that rests on that line.
+    fn gap(&self, line: &Ref) -> Option<Ref>;
 }
 
 /// The moments of one round. Every interval includes its start and excludes its end.
@@ -158,7 +161,11 @@ pub struct Facts {
     /// (who vouched, for whom) -> when they first did.
     pub vouches: BTreeMap<(Key, Key), Mark>,
     /// Settlements by hosts the terms honor: line -> page.
-    pub outside: BTreeMap<Ref, Ref>,
+    pub outside: BTreeMap<Ref, (Ref, u64)>,
+    /// Everybody known to have told two stories. `split` has only those who stamp.
+    pub forked: BTreeSet<Key>,
+    /// Every vouch: who wrote the line, and for whom.
+    pub vouched: BTreeMap<Ref, (Key, Key)>,
 }
 
 /// Index the lines of one game. Their order does not matter. Lines that say nothing valid are ignored.
@@ -192,7 +199,19 @@ pub fn gather<'a>(
         host: BTreeMap::new(),
         vouches: BTreeMap::new(),
         outside: BTreeMap::new(),
+        forked: split.clone(),
+        vouched: BTreeMap::new(),
     };
+    let entries: Vec<&Entry> = entries.into_iter().collect();
+    // The checked work that earns a seat in each frontier of a host these terms honor. Their units differ, so work there
+    // counts by the measure of that frontier.
+    let bars: BTreeMap<Ref, u64> = entries
+        .iter()
+        .filter(|entry| entry.kind == "game" && honors.contains(&entry.feed))
+        .filter_map(|entry| terms::read(entry).ok())
+        .filter(Terms::dealt)
+        .map(|terms| (terms.id, terms.bar))
+        .collect();
     let mut feeds: BTreeMap<Key, Vec<&Entry>> = BTreeMap::new();
     for entry in entries {
         if entry.kind == "vouch" {
@@ -203,6 +222,7 @@ pub fn gather<'a>(
                     seq: entry.seq,
                     at: entry.at,
                 };
+                facts.vouched.insert(entry.id, (entry.feed, guest));
                 let first = facts.vouches.entry((entry.feed, guest)).or_insert(mark);
                 if (mark.at, mark.id) < (first.at, first.id) {
                     *first = mark;
@@ -210,8 +230,10 @@ pub fn gather<'a>(
             }
         }
         if entry.kind == "settle" && honors.contains(&entry.feed) {
-            if let Some(Ok(page)) = entry.body.get("page").map(reference) {
-                facts.outside.insert(entry.id, page);
+            let named = |name| entry.body.get(name).and_then(|line| reference(line).ok());
+            let bar = named("game").and_then(|game| bars.get(&game));
+            if let (Some(page), Some(bar)) = (named("page"), bar) {
+                facts.outside.insert(entry.id, (page, *bar));
             }
         }
         if entry.body.get("game") == Some(&game) && !facts.lines.contains_key(&entry.id) {

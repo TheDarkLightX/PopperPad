@@ -142,6 +142,10 @@ impl World for Reader<'_> {
     ) -> Result<u64> {
         self.engine.score(terms, shard, answer, seed)
     }
+
+    fn gap(&self, line: &Ref) -> Option<Ref> {
+        self.engine.gap(line)
+    }
 }
 
 impl Judge for Reader<'_> {
@@ -607,7 +611,7 @@ impl Engine {
             return Ok(());
         };
         let (now, over) = (self.now(), keep.answer_before(line.at));
-        if now >= over && self.here_since() < over {
+        if self.steady(now) && now >= over && self.here_since() < over {
             self.owner_is_quiet(&id)?;
         }
         Ok(())

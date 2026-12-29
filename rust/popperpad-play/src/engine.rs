@@ -16,13 +16,14 @@ use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::page;
 use popperpad_commons::pages::{lines_named, First, Settle};
 use popperpad_commons::replay::{replay, Game, Need, Settlements};
-use popperpad_commons::rounds::{gather, window, Facts, Seal, Step, World};
+use popperpad_commons::rounds::{gather, part_of_seat, window, Facts, Seal, Step, World, SEAT};
 use popperpad_commons::seed::Bytes;
 use popperpad_commons::terms::{self, Reward, Terms};
 use popperpad_commons::value::{bad, encode, reference};
 use popperpad_commons::{object, plan, Entry, Error, Json, Result};
 use popperpad_core::json::{dumps, loads, Layout};
 use popperpad_kernels::write_answer;
+use popperpad_net::address::Address;
 use popperpad_net::Store;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, TryLockError};
@@ -48,12 +49,16 @@ const SWEEP: u64 = 3_600;
 const GUEST: &str = "guest";
 /// The kind of a line in which a host passes on lines of others, and where it notes which ones.
 const COPIES: &str = "copies";
-/// Lines that are sought for one game: as many as its two longest pages name. For few of them the page does not say who
-/// wrote them, and those are looked for with everybody.
+/// Lines that are sought for one game: as many as its two longest pages name. And for one that the owner only looks at.
 const MOST_SOUGHT: usize = 4_096;
-const MOST_UNSIGNED: usize = 64;
+const MOST_LOOKED: usize = 1_024;
 /// Bytes of copies in one line.
 const MOST_COPIED: usize = popperpad_commons::page::MAX_PAGE;
+/// Bytes of copies that are read for one game, and for all together: some ten thousand lines of each.
+const COPIES_OF_ONE: usize = 8 << 20;
+const MOST_COPIES: usize = 8 * COPIES_OF_ONE;
+/// How often in one turn a game is read again because something was found for it.
+const MOST_LOOKS: usize = 8;
 /// Seconds for which a game stays followed after its owner last looked at it. Dealt work is due within days.
 const LOOKED: u64 = 7 * 86_400;
 
@@ -103,11 +108,23 @@ pub struct Part {
     /// Until when something of theirs may be on its way: work that was dealt, or a sealed answer that has to be opened.
     /// Zero if they never took part.
     pub until: u64,
+    /// Whether something in it is theirs: a promise for work that counted, or work that is not settled yet. Such a game
+    /// is never forgotten, whatever happens to the rest.
+    pub mine: bool,
 }
 
 impl Part {
     const fn wanted(&self, now: u64) -> bool {
-        self.shards > 0 || self.watch || now < self.until || now < self.seen.saturating_add(LOOKED)
+        self.shards > 0
+            || self.watch
+            || self.mine
+            || now < self.until
+            || now < self.seen.saturating_add(LOOKED)
+    }
+
+    /// Whether the owner has nothing to do with it and only looked.
+    const fn idle(&self, now: u64) -> bool {
+        self.shards == 0 && !self.watch && !self.mine && now >= self.until
     }
 }
 
@@ -124,10 +141,25 @@ struct Work {
     left: Duration,
     /// Games in which some answers still wait for their check.
     unread: BTreeSet<Ref>,
-    /// What the pages of each game name and is not here.
-    sought: BTreeMap<Ref, Vec<(Option<Key>, Ref)>>,
+    /// Lines that games rest on beside those that the store brings for them.
+    extra: BTreeMap<Ref, Extra>,
+    /// How many such lines had been found when they were last looked at.
+    spares: u64,
     /// When the memory was last cleared of people whom the disk has forgotten.
     swept: u64,
+}
+
+/// What the pages of one game name and what the store does not bring by itself.
+#[derive(Default)]
+struct Extra {
+    /// Names of lines that are not on the disk. The store keeps those that came in its memory.
+    names: BTreeSet<Ref>,
+    /// Lines from the disk, and copies that the host passed on.
+    lines: BTreeMap<Ref, Arc<Entry>>,
+    /// Files with copies that were read, how much they were, and those that have not come yet.
+    files: BTreeSet<Ref>,
+    bytes: usize,
+    waiting: BTreeSet<Ref>,
 }
 
 pub struct Engine {
@@ -139,6 +171,10 @@ pub struct Engine {
     /// Games the owner looked at, joined or keeps time for.
     parts: RwLock<BTreeMap<Ref, Part>>,
     contacts: RwLock<BTreeSet<Key>>,
+    /// Hosts whose frontiers count toward a seat in a running game of the owner.
+    honored: RwLock<BTreeSet<Key>>,
+    /// An address to tell others as soon as the clock is sure.
+    address: Mutex<Option<Address>>,
     work: Mutex<Work>,
     pub(crate) checks: Checks,
     pub(crate) second: Second,
@@ -186,6 +222,19 @@ impl World for Engine {
         let run = || popperpad_kernels::score(terms, shard, answer, seed);
         self.checks.run(&self.store, question, run).0
     }
+
+    fn gap(&self, line: &Ref) -> Option<Ref> {
+        let mut next = *line;
+        loop {
+            let Ok(Some(entry)) = self.store.line(&next) else {
+                return Some(next);
+            };
+            if self.store.on_first_chain(&next).unwrap_or(false) {
+                return None; // and so is everything before it
+            }
+            next = entry.prev?;
+        }
+    }
 }
 
 impl Engine {
@@ -215,6 +264,8 @@ impl Engine {
             games: RwLock::default(),
             parts: RwLock::new(parts),
             contacts: RwLock::default(),
+            honored: RwLock::default(),
+            address: Mutex::default(),
             work: Mutex::default(),
             checks,
             second,
@@ -271,9 +322,21 @@ impl Engine {
     }
 
     fn put(&self, known: Known) {
-        let mut games = self.games.write().unwrap_or_else(PoisonError::into_inner);
-        games.insert(known.terms.id, Arc::new(known));
+        let (id, known) = (known.terms.id, Arc::new(known));
+        let before = {
+            let mut games = self.games.write().unwrap_or_else(PoisonError::into_inner);
+            games.insert(id, known.clone())
+        };
         self.changes.fetch_add(1, Ordering::SeqCst);
+        // What a game owes is part of who owes whom.
+        let owes = |known: &Known| {
+            let game = &known.view.as_ref()?.game;
+            let settled = game.next_round();
+            Some((settled, game.halted, game.faults.len()))
+        };
+        if before.as_deref().and_then(owes) != owes(&known) {
+            lock(&self.books).recount();
+        }
     }
 
     /// A number that goes up whenever some game was read again.
@@ -291,17 +354,26 @@ impl Engine {
     }
 
     fn set_part(&self, id: &Ref, edit: impl FnOnce(&mut Part)) -> Result<()> {
+        let now = self.now();
+        self.edit_part(id, |part| {
+            part.seen = now;
+            edit(part);
+        })
+    }
+
+    fn edit_part(&self, id: &Ref, edit: impl FnOnce(&mut Part)) -> Result<()> {
         let text = {
             let mut parts = self.parts.write().unwrap_or_else(PoisonError::into_inner);
             let now = self.now();
-            let part = parts.entry(*id).or_default();
-            part.seen = now;
-            edit(part);
+            edit(parts.entry(*id).or_default());
             parts.retain(|_, part| part.wanted(now));
             let rows = parts.iter().map(|(id, part)| {
                 (
                     id.to_string(),
-                    object! {"shards" => part.shards, "watch" => part.watch, "seen" => part.seen, "until" => part.until},
+                    object! {
+                        "shards" => part.shards, "watch" => part.watch, "seen" => part.seen, "until" => part.until,
+                        "mine" => part.mine,
+                    },
                 )
             });
             encode(&Json::Object(rows.collect()))?
@@ -319,7 +391,15 @@ impl Engine {
     #[must_use]
     pub fn follows(&self, terms: &Terms) -> bool {
         let now = self.now();
-        self.speaks(terms) || self.part(&terms.id).is_some_and(|part| part.wanted(now))
+        self.speaks(terms)
+            || self.counts(terms)
+            || self.part(&terms.id).is_some_and(|part| part.wanted(now))
+    }
+
+    /// Whether work in this frontier earns somebody a seat in a game of the owner.
+    fn counts(&self, terms: &Terms) -> bool {
+        let honored = self.honored.read().unwrap_or_else(PoisonError::into_inner);
+        terms.dealt() && honored.contains(&terms.host)
     }
 
     /// Whether this computer keeps time for a game. Anybody can name it as a witness, so for a stranger it only does
@@ -455,7 +535,7 @@ impl Engine {
     /// Whether the owner only looked at a game, so that its people are remembered no longer than it is followed.
     fn only_looked(&self, terms: &Terms) -> bool {
         let part = self.part(&terms.id).unwrap_or_default();
-        part.shards == 0 && !part.watch && part.until == 0 && !self.speaks(terms)
+        part.shards == 0 && !part.watch && !part.mine && part.until == 0 && !self.speaks(terms)
     }
 
     /// Once an hour: forget the people of games that nobody follows any more, and drop from memory what the disk has
@@ -463,6 +543,13 @@ impl Engine {
     fn sweep(&self, work: &mut Work, followed: &[Arc<Known>]) -> Result<()> {
         let now = self.now();
         if now < work.swept.saturating_add(SWEEP) && now >= work.swept {
+            return Ok(());
+        }
+        // After a start it takes a while until it is clear who plays in the games that are followed.
+        let unread = |known: &Arc<Known>| {
+            known.view.is_none() && popperpad_kernels::admit(&known.terms).is_ok()
+        };
+        if followed.iter().any(unread) {
             return Ok(());
         }
         work.swept = now;
@@ -499,6 +586,7 @@ impl Engine {
             .into_iter()
             .map(|head| head.feed)
             .collect();
+        self.second.only(&here);
         let mut games = self.games.write().unwrap_or_else(PoisonError::into_inner);
         games.retain(|_, known| here.contains(&known.terms.host) || known.view.is_some());
         Ok(())
@@ -542,6 +630,17 @@ impl Engine {
 
     // --- waking up ---------------------------------------------------------------------------------------------------
 
+    /// An exchange with others is over. `apart` is how far the nearest of their clocks was from this one when it began,
+    /// and `time` what that clock said. If this clock has been changed since, it says nothing about the new time, and
+    /// what came may be older than the change.
+    pub fn met(&self, apart: Option<u64>, time: Option<u64>) {
+        let before = apart.is_some_and(|apart| apart <= ASLEEP);
+        let after = time.is_some_and(|time| time.abs_diff(self.now()) <= ASLEEP);
+        if !before || after {
+            self.heard(apart);
+        }
+    }
+
     /// Lines were exchanged with others just now. `apart` is how far the nearest of their clocks is from this one.
     pub fn heard(&self, apart: Option<u64>) {
         self.met.store(true, Ordering::SeqCst);
@@ -556,7 +655,14 @@ impl Engine {
     /// wrong clock mostly notices within seconds. What was signed until then would carry the wrong date for good, and
     /// nothing could follow it until the time has caught up. So it waits until another computer says the same, or a
     /// minute. When others say something else, it waits longer, but not for ever, because they may be wrong as well.
-    fn steady(&self, now: u64) -> bool {
+    ///
+    /// Everything that is written without a person's click asks this first.
+    pub(crate) fn steady(&self, now: u64) -> bool {
+        // A jump that the last turn has not noticed yet.
+        let last = self.turned.load(Ordering::SeqCst);
+        if now > last.saturating_add(ASLEEP) || now + ASLEEP < last {
+            return false;
+        }
         let doubt = self.apart.load(Ordering::SeqCst) > ASLEEP;
         let hold = if doubt { PATIENCE * 5 } else { PATIENCE };
         let since = self.woken.load(Ordering::SeqCst);
@@ -606,7 +712,9 @@ impl Engine {
 
     /// Sign everything said so far with the second key as well, if it is time. Takes a good part of a second.
     pub fn cover(&self) -> Result<()> {
-        if self.acts() && self.second.due(self.now()) && self.store.bind(self.now())?.is_some() {
+        let now = self.now();
+        let due = self.acts() && self.steady(now) && self.second.due(now);
+        if due && self.store.bind(now)?.is_some() {
             self.said.fetch_add(1, Ordering::SeqCst);
             self.ring();
         }
@@ -680,7 +788,8 @@ impl Engine {
             self.woken.store(now, Ordering::SeqCst);
             self.met.store(false, Ordering::SeqCst);
             self.agreed.store(false, Ordering::SeqCst);
-            // What was due next was worked out by the other time.
+            self.apart.store(0, Ordering::SeqCst); // that was said about the other time
+                                                   // What was due next was worked out by the other time.
             let mut work = lock(&self.work);
             work.next.clear();
             work.swept = 0;
@@ -690,6 +799,7 @@ impl Engine {
             .contacts
             .write()
             .unwrap_or_else(PoisonError::into_inner) = contacts;
+        *self.honored.write().unwrap_or_else(PoisonError::into_inner) = self.honored_hosts(now);
         let mut done = Ok(());
         let mut keep = |result: Result<()>| {
             if done.is_ok() {
@@ -699,8 +809,11 @@ impl Engine {
         let mut work = lock(&self.work);
         self.learn(&mut work)?;
         let followed = self.followed();
-        if self.acts() {
-            keep(self.sweep(&mut work, &followed));
+        let extra = work.extra.len();
+        let still: BTreeSet<Ref> = followed.iter().map(|known| known.terms.id).collect();
+        work.extra.retain(|id, _| still.contains(id));
+        if work.extra.len() < extra {
+            self.seek_all(&work);
         }
         work.unread
             .retain(|id| followed.iter().any(|known| known.terms.id == *id));
@@ -708,8 +821,8 @@ impl Engine {
         for known in followed {
             // Checking the answers of a game that the owner only looked at can wait until they look again.
             let part = self.part(&known.terms.id).unwrap_or_default();
-            let idle = part.shards == 0 && !part.watch && self.now() >= part.until;
-            if unseen && idle && !self.speaks(&known.terms) {
+            let needed = self.speaks(&known.terms) || self.counts(&known.terms);
+            if unseen && part.idle(self.now()) && !needed {
                 if work.unread.remove(&known.terms.id) {
                     work.stale.insert(known.terms.id);
                 }
@@ -725,15 +838,46 @@ impl Engine {
             }
         }
         let unread = !work.unread.is_empty();
+        if self.acts() {
+            keep(self.sweep(&mut work, &self.followed()));
+        }
         drop(work);
         if self.acts() {
-            keep(caught(|| self.barter()));
+            if self.steady(self.now()) {
+                keep(caught(|| self.barter()));
+                keep(self.announce());
+            }
             keep(caught(|| self.crew.turn(self)));
         }
         if unread {
             self.ring(); // go on at once
         }
         done
+    }
+
+    /// Whose frontiers count in the running games of the owner.
+    fn honored_hosts(&self, now: u64) -> BTreeSet<Key> {
+        let me = self.me();
+        let games = self.games.read().unwrap_or_else(PoisonError::into_inner);
+        let running = games
+            .values()
+            .map(|known| &known.terms)
+            .filter(|terms| terms.host == me && now < window(terms, terms.clock.rounds - 1).due);
+        running.flat_map(|terms| terms.honors.clone()).collect()
+    }
+
+    /// Tell others that a relay of ours answers at this address, once it is sure what time it is.
+    pub(crate) fn will_announce(&self, address: Address) {
+        *lock(&self.address) = Some(address);
+    }
+
+    fn announce(&self) -> Result<()> {
+        let mut waits = lock(&self.address);
+        if let Some(address) = waits.as_ref() {
+            popperpad_net::sync::announce(&self.store, Some(address), self.now())?;
+            *waits = None;
+        }
+        Ok(())
     }
 
     #[must_use]
@@ -760,10 +904,19 @@ impl Engine {
             // Only now, so that a turn that fails half way looks at the same lines again.
             work.row = row;
         }
+        let spares = self.store.spare_count();
+        if std::mem::replace(&mut work.spares, spares) != spares {
+            let seeks = work
+                .extra
+                .iter()
+                .filter(|(_, extra)| !extra.names.is_empty());
+            let seeks: Vec<Ref> = seeks.map(|(id, _)| *id).collect();
+            work.stale.extend(seeks);
+        }
         let here: Vec<Ref> = work
             .lacking
             .iter()
-            .filter(|id| self.has_what_it_lacked(id))
+            .filter(|id| self.has_what_it_lacked(id, work.extra.get(id)))
             .copied()
             .collect();
         for id in here {
@@ -826,19 +979,21 @@ impl Engine {
         Ok(())
     }
 
-    /// Whether bytes arrived that a page needs. Missing lines name their game, so they make it stale by themselves.
-    fn has_what_it_lacked(&self, id: &Ref) -> bool {
+    /// Whether bytes arrived that a page needs, or copies of missing lines. Other lines name their game, so they make it
+    /// stale by themselves.
+    fn has_what_it_lacked(&self, id: &Ref, extra: Option<&Extra>) -> bool {
         let Some(view) = self.game(id).and_then(|known| known.view.clone()) else {
             return true;
         };
         let needed = view.game.needs.iter().filter_map(|need| match need {
             Need::Bytes(name) => Some(*name),
-            Need::Line(_) | Need::Vouch(..) => None,
+            Need::Line(_) => None,
         });
         let waiting = view.game.rounds.iter().flat_map(|round| &round.waiting_for);
         let arrived = |name: Ref| self.store.has_blob(&name).unwrap_or(false);
         needed
             .chain(waiting.filter_map(|line| answer_of(&view.facts, line)))
+            .chain(extra.iter().flat_map(|extra| extra.waiting.iter().copied()))
             .any(arrived)
     }
 
@@ -850,8 +1005,20 @@ impl Engine {
                 return Ok(view);
             }
         }
-        let lines = self.store.of_game(terms)?;
+        let mut lines = self.store.of_game(terms)?;
         let strict = self.second.strict();
+        // Whatever is kept beside the diaries is not covered by a second signature.
+        if let Some(extra) = work.extra.get(&terms.id).filter(|_| !strict) {
+            lines.extend(extra.lines.values().cloned());
+            if !extra.names.is_empty() {
+                let spares = self.store.spares().into_iter();
+                lines.extend(
+                    spares
+                        .filter(|(name, _)| extra.names.contains(name))
+                        .map(|(_, line)| line),
+                );
+            }
+        }
         // Whoever broke the first signature can make anybody look as if they told two stories, so then it proves nothing.
         let split = match strict {
             true => BTreeSet::new(),
@@ -880,6 +1047,7 @@ impl Engine {
         }
         if self.acts() {
             self.meet_players(work, &facts)?;
+            self.hold(terms, &game)?;
         }
         let view = Arc::new(View {
             facts,
@@ -921,82 +1089,175 @@ impl Engine {
         self.store.know(&players, why, self.now())
     }
 
-    /// Lines that the pages of a game name and that are not here. They find room even if somebody has filled the space
-    /// for their author, and hosts pass on copies of lines whose author contradicts themselves.
-    fn seek(&self, work: &mut Work, view: &View) -> Result<()> {
-        let (facts, id) = (&view.facts, view.facts.terms.id);
-        let lacks = |need: &Need| matches!(need, Need::Line(_));
-        let mut wanted = Vec::new();
-        if view.game.needs.iter().any(lacks) {
-            // The pages of the round that cannot be read, and what comes after it.
-            let from = view.game.rounds.len().saturating_sub(2) as u64;
-            for ((_, n), said) in &facts.host {
-                let page = (*n >= from).then(|| self.blob(&said.what)).flatten();
-                let page = page.and_then(|raw| page::read(&raw, &said.what).ok());
-                wanted.extend(page.iter().flat_map(lines_named));
-            }
-            wanted.retain(|(_, line)| !facts.lines.contains_key(line));
-            let mut unsigned = 0;
-            wanted.retain(|(who, _)| {
-                unsigned += usize::from(who.is_none());
-                who.is_some() || unsigned <= MOST_UNSIGNED
-            });
-            wanted.truncate(MOST_SOUGHT);
-        }
-        let changed = if wanted.is_empty() {
-            work.sought.remove(&id).is_some()
-        } else {
-            work.sought.insert(id, wanted.clone()).as_ref() != Some(&wanted)
+    /// Remember whether something in a game belongs to the owner.
+    fn hold(&self, terms: &Terms, game: &Game) -> Result<()> {
+        let me = self.me();
+        let open = |round: &popperpad_commons::replay::Round| {
+            round.settle.is_none()
+                && match &round.first {
+                    First::Deal(page) => page.dealt.iter().any(|(who, _)| *who == me),
+                    First::Lock(page) => page.seals.iter().any(|(who, _)| *who == me),
+                }
         };
-        if changed {
-            self.store.seek(work.sought.values().flatten().copied());
-        }
-        if wanted.is_empty() {
+        let mine = game.owed.contains_key(&me) || (!game.halted && game.rounds.iter().any(open));
+        if terms.host == me || self.part(&terms.id).unwrap_or_default().mine == mine {
             return Ok(());
         }
+        self.edit_part(&terms.id, |part| part.mine = mine)
+    }
+
+    /// Look for lines that the pages of a game rest on and that were not read with it: on the disk, in the copies that
+    /// its host passed on, and with others. Nobody can make a game unreadable by filling the space of its people. True
+    /// if something was found, so that the game has to be read again.
+    fn seek(&self, work: &mut Work, view: &View) -> Result<bool> {
+        let (facts, id) = (&view.facts, view.facts.terms.id);
+        let needs = view.game.needs.iter();
+        let mut wanted: BTreeSet<Ref> = needs
+            .filter_map(|need| match need {
+                Need::Line(line) => Some(*line),
+                Need::Bytes(_) => None,
+            })
+            .collect();
+        if wanted.is_empty() || self.second.strict() {
+            return Ok(false);
+        }
+        // The pages of the round that cannot be read, and what comes after it.
+        let from = view.game.rounds.len().saturating_sub(2) as u64;
+        for ((_, n), said) in &facts.host {
+            let page = (*n >= from).then(|| self.blob(&said.what)).flatten();
+            let page = page.and_then(|raw| page::read(&raw, &said.what).ok());
+            wanted.extend(page.iter().flat_map(lines_named).map(|(_, line)| line));
+        }
+        wanted.retain(|line| {
+            !facts.lines.contains_key(line)
+                && !facts.vouched.contains_key(line)
+                && !facts.outside.contains_key(line)
+        });
+        let copied: usize = work.extra.values().map(|extra| extra.bytes).sum();
+        let extra = work.extra.entry(id).or_default();
+        let before = (extra.lines.len(), extra.names.len());
+        for name in &wanted {
+            if let Some(line) = self.store.entry(name)? {
+                extra.lines.insert(*name, line);
+            }
+        }
+        self.read_copies(extra, facts, MOST_COPIES.saturating_sub(copied))?;
+        let most = if self.only_looked(&facts.terms) {
+            MOST_LOOKED
+        } else {
+            MOST_SOUGHT
+        };
+        let lines = &extra.lines;
+        extra.names.retain(|name| !lines.contains_key(name));
+        let missing = wanted.into_iter().filter(|name| !lines.contains_key(name));
+        let room = most.saturating_sub(extra.names.len());
+        extra.names.extend(missing.take(room));
+        let found = extra.lines.len() > before.0;
+        if found || extra.names.len() != before.1 {
+            self.seek_all(work);
+        }
+        Ok(found)
+    }
+
+    fn seek_all(&self, work: &Work) {
+        let names = work
+            .extra
+            .iter()
+            .map(|(id, extra)| (*id, extra.names.clone()));
+        self.store.seek(names.collect());
+    }
+
+    /// Read what the host passed on. Every line in it has the signature of its author, so it says what it says whoever
+    /// brings it. Each file is read once.
+    fn read_copies(&self, extra: &mut Extra, facts: &Facts, room: usize) -> Result<()> {
+        let id = facts.terms.id;
         let copies = self.store.of_kind_in(COPIES, &id)?;
-        for line in copies.iter().filter(|line| line.feed == facts.terms.host) {
-            let name = line
-                .body
-                .get("copies")
-                .and_then(|name| reference(name).ok());
-            if let Some(raw) = name.and_then(|name| self.blob(&name)) {
-                self.store
-                    .take(popperpad_net::wire::lines(&raw), self.now())?;
+        let named = copies.iter().filter(|line| line.feed == facts.terms.host);
+        let named = named.filter_map(|line| reference(line.body.get("copies")?).ok());
+        let names: BTreeSet<Ref> = named.filter(|name| !extra.files.contains(name)).collect();
+        extra.waiting.clear();
+        let about = Json::from(id);
+        let most = extra.bytes + room;
+        for name in names {
+            let Some(raw) = self.blob(&name) else {
+                extra.waiting.insert(name);
+                continue;
+            };
+            if extra.bytes + raw.len() > COPIES_OF_ONE.min(most) {
+                break;
+            }
+            extra.files.insert(name);
+            extra.bytes += raw.len();
+            for line in popperpad_net::wire::lines(&raw) {
+                let Ok(line) = popperpad_commons::entry::read(line) else {
+                    continue;
+                };
+                let outside = ["vouch", "settle", "game"].contains(&line.kind.as_str());
+                if outside || line.body.get("game") == Some(&about) {
+                    extra.lines.insert(line.id, Arc::new(line));
+                }
             }
         }
         Ok(())
     }
 
-    /// As a host, pass on the lines that my pages name whose authors contradict themselves. Somebody who fills other
+    /// As a host, pass on the lines that my pages rest on whose authors contradict themselves. Somebody who fills other
     /// people's space with contradictions could otherwise keep them from reading the game.
     fn copy_split(&self, view: &View) -> Result<()> {
         let facts = &view.facts;
         let split: BTreeSet<Key> = self.store.forked()?.into_iter().collect();
-        if split.is_empty() || !facts.lines.values().any(|mark| split.contains(&mark.by)) {
+        if split.is_empty() {
             return Ok(());
         }
         let slot = facts.terms.id.to_string();
         let before = self.store.private(COPIES, &slot)?.unwrap_or_default();
         let mut done: BTreeSet<Ref> = before.as_chunks().0.iter().map(|name| Ref(*name)).collect();
-        let mut raws = Vec::new();
+        let mut wanted: Vec<Ref> = Vec::new();
+        let mut quoted: BTreeMap<Key, u64> = BTreeMap::new();
         for round in &view.game.rounds {
-            let settle = round.settle.as_ref().map(Settle::json);
-            for page in [Some(round.first.json()), settle].into_iter().flatten() {
-                for (who, line) in lines_named(&page) {
-                    if !who.is_some_and(|who| split.contains(&who)) || done.contains(&line) {
-                        continue;
-                    }
-                    let Some(entry) = self.store.entry(&line)? else {
-                        continue;
-                    };
-                    if raws.len() + entry.raw.len() + 1 > MOST_COPIED {
-                        break; // the rest goes into the next one
-                    }
-                    raws.extend_from_slice(&entry.raw);
-                    done.insert(line);
+            let settle = round.settle.as_ref();
+            let last = settle.map_or(&round.first.basis().upto, Settle::upto);
+            for (who, (seq, _)) in last.iter().filter(|(who, _)| split.contains(who)) {
+                let quoted = quoted.entry(*who).or_insert(0);
+                *quoted = (*quoted).max(*seq);
+            }
+            let pages = [Some(round.first.json()), settle.map(Settle::json)];
+            for (who, line) in pages.iter().flatten().flat_map(lines_named) {
+                if done.contains(&line) {
+                    continue;
+                }
+                let who = match who {
+                    Some(who) => Some(who),
+                    None => self.store.entry(&line)?.map(|line| line.feed),
+                };
+                if who.is_some_and(|who| split.contains(&who)) {
+                    wanted.push(line);
                 }
             }
+        }
+        // And whatever such a witness wrote about this game up to the line that a page names, from where the two stories
+        // part. Without it nobody could work out what had arrived.
+        for (who, last) in quoted {
+            let Some(from) = self.store.head(&who)?.and_then(|head| head.split) else {
+                continue;
+            };
+            let theirs = facts.lines.values().filter(|mark| mark.by == who);
+            let theirs = theirs.filter(|mark| (from..=last).contains(&mark.seq));
+            wanted.extend(theirs.map(|mark| mark.id));
+        }
+        let mut raws = Vec::new();
+        for line in wanted {
+            if done.contains(&line) {
+                continue;
+            }
+            let Some(entry) = self.store.line(&line)? else {
+                continue;
+            };
+            if raws.len() + entry.raw.len() + 1 > MOST_COPIED {
+                break; // the rest goes into the next one
+            }
+            raws.extend_from_slice(&entry.raw);
+            done.insert(line);
         }
         if raws.is_empty() {
             return Ok(());
@@ -1008,7 +1269,7 @@ impl Engine {
     }
 
     fn run(&self, work: &mut Work, terms: &Terms) -> Result<()> {
-        let mut last = String::new();
+        let (mut last, mut looks) = (String::new(), 0);
         work.left = SLICE;
         if work.unread.contains(&terms.id) {
             work.stale.insert(terms.id);
@@ -1028,7 +1289,14 @@ impl Engine {
             };
             if moves.is_empty() {
                 if self.acts() {
-                    self.seek(work, &view)?;
+                    let found = self.seek(work, &view)?;
+                    if found {
+                        work.stale.insert(terms.id);
+                        looks += 1;
+                        if looks < MOST_LOOKS {
+                            continue;
+                        }
+                    }
                     if terms.host == self.me() && self.steady(now) {
                         self.copy_split(&view)?;
                     }
@@ -1179,6 +1447,21 @@ impl Engine {
         out
     }
 
+    /// Whether the owner has done enough checked work in the frontiers that these terms count toward a seat.
+    pub(crate) fn earned_elsewhere(&self, terms: &Terms) -> bool {
+        let me = self.me();
+        let parts = self.games().into_iter().filter_map(|known| {
+            let counts = known.terms.dealt() && terms.honors.contains(&known.terms.host);
+            let view = known
+                .view
+                .as_ref()
+                .filter(|view| counts && !view.game.halted)?;
+            let units = view.game.history.earned.get(&me)?;
+            Some(part_of_seat(*units, known.terms.bar))
+        });
+        parts.fold(0, u64::saturating_add) >= SEAT
+    }
+
     /// Seal the best answer as soon as there is one, seal again when it got better, and open it when that is safe.
     ///
     /// The first seal goes out at once, because this computer may be switched off before the round closes. After that
@@ -1296,6 +1579,7 @@ fn read_parts(text: &str) -> BTreeMap<Ref, Part> {
             watch: part.get("watch")?.as_bool()?,
             seen: part.get("seen")?.as_u64()?,
             until: part.get("until")?.as_u64()?,
+            mine: part.get("mine").and_then(Json::as_bool).unwrap_or(false),
         };
         Some((Ref::parse(id).ok()?, part))
     })

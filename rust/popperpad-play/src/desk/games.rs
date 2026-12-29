@@ -1,6 +1,6 @@
 //! Problems: the list, one problem with its picture, and taking part.
 
-use super::{field, unknown, with, Answer, LocalDesk, Refuse};
+use super::{field, thin, unknown, with, Answer, LocalDesk, Refuse};
 use crate::engine::{best_answer, dealt_to, seal_from, Best, Known, View};
 use crate::events::{broke, grouped};
 use popperpad_commons::moves;
@@ -81,6 +81,19 @@ pub fn pay_text(terms: &Terms) -> String {
     }
 }
 
+/// Patches that are looked at to say how long one takes. They can differ a lot.
+const SAMPLE: u64 = 64;
+
+/// Seconds that a patch takes one core on average.
+fn usual(terms: &Terms, family: &dyn Family) -> u64 {
+    let count = terms.count.min(SAMPLE);
+    let patch = |n: u64| n * (terms.count / count);
+    let sum: u64 = (0..count)
+        .map(|n| family.estimate(&terms.params, Some(patch(n))))
+        .sum();
+    sum.div_ceil(count)
+}
+
 /// Everything about a problem that follows from its terms and, if this computer has read it, its rounds.
 struct Standing {
     state: &'static str,
@@ -90,6 +103,8 @@ struct Standing {
     total: u64,
     pot_left: u64,
     record: Option<u64>,
+    /// Whether the last round has closed, so that nobody can send anything in any more.
+    late: bool,
 }
 
 fn standing(known: &Known, now: u64) -> Standing {
@@ -172,6 +187,7 @@ fn standing(known: &Known, now: u64) -> Standing {
         total,
         pot_left,
         record,
+        late: !terms.dealt() && now >= window(terms, last).close,
     }
 }
 
@@ -208,26 +224,16 @@ impl LocalDesk {
         // Anybody can announce games without end. Those of strangers are only shown in part, and nobody fills the list
         // alone.
         let contacts = self.engine.contacts();
-        let (mut hosts, mut strange, all) = (BTreeMap::new(), 0, games.len());
-        games.retain(|known| {
+        let hidden = thin(&mut games, GAMES_EACH, STRANGE_GAMES, |known| {
             let host = known.terms.host;
-            if host == self.engine.me()
+            let ours = host == self.engine.me()
                 || contacts.contains(&host)
-                || self.engine.follows(&known.terms)
-            {
-                return true;
-            }
-            let of_host = hosts.entry(host).or_insert(0);
-            *of_host += 1;
-            if *of_host > GAMES_EACH || strange >= STRANGE_GAMES {
-                return false;
-            }
-            strange += 1;
-            true
+                || self.engine.follows(&known.terms);
+            (!ours).then_some(host)
         });
         Ok(object! {
             "games" => games.iter().map(|known| self.brief(known, now)).collect::<Vec<_>>(),
-            "hidden" => all - games.len(),
+            "hidden" => hidden,
         })
     }
 
@@ -239,7 +245,7 @@ impl LocalDesk {
             "family" => terms.family.as_str(), "host" => self.person(&terms.host),
             "joined" => self.engine.joined(&terms.id), "state" => stands.state, "opens" => terms.clock.opens,
             "round" => stands.round.map_or(-1, |n| i64::try_from(n).unwrap_or(-1)), "rounds" => terms.clock.rounds,
-            "closes_at" => stands.closes_at, "unit" => terms.unit.as_str(), "pay_text" => pay_text(terms),
+            "closes_at" => stands.closes_at, "late" => stands.late, "unit" => terms.unit.as_str(), "pay_text" => pay_text(terms),
             "pot_left" => stands.pot_left, "progress" => object! {"done" => stands.done, "total" => stands.total},
             "record" => stands.record,
             "target" => match terms.reward { Reward::Sealed(prices) => Some(prices.target), Reward::Dealt { .. } => None },
@@ -292,7 +298,7 @@ impl LocalDesk {
             "pay" => match terms.reward {
                 Reward::Dealt { rate, budget } => object! {
                     "rate" => rate, "size" => terms.size, "budget" => budget, "count" => terms.count,
-                    "seconds" => popperpad_kernels::get(&terms.family).map(|family| family.estimate(&terms.params, None)),
+                    "seconds" => popperpad_kernels::get(&terms.family).map(|family| usual(terms, family)),
                 },
                 Reward::Sealed(prices) => object! {
                     "pot" => prices.pot, "start" => prices.start, "target" => prices.target,
@@ -325,17 +331,21 @@ impl LocalDesk {
     /// Which place the owner has: one of their own, one that a friend shares with them, or one for newcomers.
     fn place(&self, view: &View) -> Json {
         let me = self.engine.me();
-        let seat = moves::known_seats(&view.facts, &view.game, [me].iter()).remove(&me);
+        // The next round that people can ask for.
+        let n = view.game.rounds.len() as u64;
+        let seat = moves::known_seats(&view.facts, &view.game, n, [me].iter()).remove(&me);
         let holder = seat.and_then(|seat| Key::parse(&seat).ok());
         match holder {
             Some(who) if who == me => object! {"kind" => "own"},
             Some(who) => object! {"kind" => "friend", "who" => self.person(&who)},
+            // Work in frontiers that this game counts. The host shows it when it is needed.
+            None if self.engine.earned_elsewhere(&view.facts.terms) => object! {"kind" => "own"},
             None => {
                 let terms = &view.facts.terms;
                 let earned = view.game.history.earned.get(&me).copied().unwrap_or(0);
                 // Patches still to be checked before they have a place of their own. In a sealed game prizes count.
                 let left = terms.bar.saturating_sub(earned).div_ceil(terms.size);
-                let resting = view.game.history.resting.contains(&me);
+                let resting = view.game.history.rests(&me, n);
                 object! {
                     "kind" => "new", "places" => if terms.dealt() { terms.lobby } else { MOST_NEW as u64 }, "patches" => terms.dealt().then_some(left),
                     "resting" => resting, "counts" => !terms.honors.is_empty(),
@@ -344,8 +354,9 @@ impl LocalDesk {
         }
     }
 
-    /// The last closed round, if the owner's answer arrived for it and all the places were taken.
-    fn no_room(&self, view: &View) -> Option<u64> {
+    /// The last closed round, if the owner's answer arrived for it and all the places were taken, and whether that
+    /// answer can still go in again.
+    fn no_room(&self, view: &View) -> Option<Json> {
         let me = self.engine.me();
         let locked = view
             .game
@@ -364,7 +375,14 @@ impl LocalDesk {
                 && view.facts.seen_by_most(&said.mark.id, close)
         });
         let taken = locked.seals.iter().any(|(who, _)| *who == me);
-        (!taken && sent.next().is_some()).then_some(locked.round)
+        if taken || sent.next().is_none() {
+            return None;
+        }
+        let terms = &view.facts.terms;
+        let more = self.engine.now() < window(terms, terms.clock.rounds - 1).close;
+        let best = self.engine.best(&terms.id);
+        let good = best.is_some_and(|best| best.score > self.engine.record(view));
+        Some(object! {"round" => locked.round, "again" => more && good})
     }
 
     fn faults(&self, view: &View) -> Vec<Json> {
@@ -693,6 +711,12 @@ impl LocalDesk {
         } else {
             format!("It holds: {this}. The record was {best}.")
         };
+        if enter && good && standing(&known, self.engine.now()).late {
+            return Err(Refuse::new(
+                "late",
+                "The last round has closed, so nothing more can be sent in here.",
+            ));
+        }
         if enter && good {
             let kept = self.engine.offer(
                 id,

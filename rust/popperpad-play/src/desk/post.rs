@@ -106,7 +106,6 @@ impl LocalDesk {
             .unwrap_or_default()
             .trim();
         let (work, rounds) = (number_of(draft, "work")?, number_of(draft, "rounds")?);
-        let proven = self.proven();
         let pause = work.min(LONGEST_PAUSE);
         let sweep = play == Play::Sweep;
         let witnesses = self.witnesses()?;
@@ -139,7 +138,7 @@ impl LocalDesk {
                 "unit" => unit, "pot" => number_of(draft, "pot")?, "start" => number_of(draft, "start")?,
                 "target" => number_of(draft, "target")?,
             };
-            (1, 1, proven.1, reward)
+            (1, 1, templates::prize_bar(number_of(draft, "pot")?), reward)
         };
         let body = object! {
             "title" => title, "about" => with_cause(&about, cause), "play" => play.name(),
@@ -152,7 +151,7 @@ impl LocalDesk {
             "witnesses" => witnesses,
             "seats" => object! {
                 "lobby" => LOBBY, "bar" => bar,
-                "honors" => if sweep { Vec::new() } else { proven.0 },
+                "honors" => if sweep { Vec::new() } else { self.proven() },
             },
         };
         // The same reading that every other computer will do, before anything is signed.
@@ -171,11 +170,12 @@ impl LocalDesk {
         Ok(object! {"ref" => entry.id})
     }
 
-    /// Whose frontiers count toward a seat in a sealed game, and how much checked work there earns one. In the game itself
-    /// only a prize does. So without this, nearly everybody would share the places for newcomers until the end.
+    /// Whose frontiers count toward a seat in a sealed game. As much checked work as earns a seat there earns one here. In
+    /// the game itself only a prize does. So without this, nearly everybody would share the places for newcomers until
+    /// the end.
     ///
     /// These are the frontiers of the owner and of people they know. A stranger could settle anything for made-up keys.
-    pub(crate) fn proven(&self) -> (Vec<Key>, u64) {
+    pub(crate) fn proven(&self) -> Vec<Key> {
         let games = self.engine.games();
         let counts = |known: &&Arc<Known>| {
             let (terms, view) = (&known.terms, known.view.as_ref());
@@ -187,15 +187,12 @@ impl LocalDesk {
         let mut rows: Vec<_> = games.iter().filter(counts).collect();
         rows.sort_by_key(|known| std::cmp::Reverse(known.announced));
         let mut hosts = BTreeSet::new();
-        // Each frontier counts in units of its own. The highest of their bars is as hard to reach as in any of them.
-        let mut bar = 1;
         for known in rows {
-            if hosts.len() < MOST_HONORED || hosts.contains(&known.terms.host) {
+            if hosts.len() < MOST_HONORED {
                 hosts.insert(known.terms.host);
-                bar = bar.max(known.terms.bar);
             }
         }
-        (hosts.into_iter().collect(), bar)
+        hosts.into_iter().collect()
     }
 
     /// People who know me both ways and were here last, at most three and an odd number.

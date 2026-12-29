@@ -4,18 +4,20 @@ use crate::facts::{window, Facts, Opened, Reach, Said, Seal, Shown, World};
 use crate::moves::Move;
 use crate::name::{Key, Ref};
 use crate::page;
-use crate::pages::{Basis, Deal, First, Lock, Paid, Scored, Settle};
-use crate::replay::{units_of, Game, Round, Settlements};
+use crate::pages::{Basis, Bond, Deal, First, Lock, Paid, Scored, Settle};
+use crate::replay::{parts_of, Game, Round, Settlements};
 use crate::rounds::{
-    admitted, deal_page, fits, paid_page, queue, scored_page, At, Counted, Drop, Elsewhere, Heard,
-    History, Invited, Seating,
+    admitted, deal_page, fits, paid_page, part_of_seat, queue, scored_page, At, Counted, Drop,
+    Elsewhere, Heard, History, Invited, Seating, SEAT,
 };
 use crate::seats::{MOST_SEATED, MOST_STEPS};
 use popperpad_core::{object, Json};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Settlements named for one person. Three rows fit beside everything else a deal says about somebody.
-const MOST_PROOFS: usize = 3;
+/// Settlements named for one person. Whoever earns a seat in a frontier does so in fewer rounds, or slowly.
+pub(crate) const MOST_PROOFS: usize = 8;
+/// And settlements shown for everybody together. A page has room for them beside a full house.
+pub(crate) const MOST_SHOWN: usize = 1_024;
 
 /// What a host knows and wants beyond the game's own lines.
 pub struct Desk<'a> {
@@ -37,12 +39,12 @@ pub fn host_move(facts: &Facts, game: &Game, desk: &Desk<'_>, world: &dyn World)
     if let Some(round) = game.rounds.iter().find(|round| round.settle.is_none()) {
         let due = window(terms, round.n).due;
         if desk.now >= due && facts.quorum(due, &reach) && !lacks(facts, due, &reach) {
-            let settle = settlement(facts, game, round, &reach, world)?;
-            if !settle.missing().is_empty() && desk.now < due.saturating_add(desk.patience) {
-                // An answer is announced, but its bytes are still on the way.
-                return None;
+            let settle = settlement(facts, game, round, &reach, world);
+            // If an answer is announced, its bytes may still be on the way. New work does not wait for them.
+            let over = desk.now >= due.saturating_add(desk.patience);
+            if let Some(settle) = settle.filter(|settle| over || settle.missing().is_empty()) {
+                return publish("settle", terms.id, round.n, &settle.json());
             }
-            return publish("settle", terms.id, round.n, &settle.json());
         }
         if !terms.dealt() {
             return None;
@@ -86,7 +88,9 @@ fn publish(kind: &'static str, game: Ref, n: u64, value: &Json) -> Option<Move> 
 /// of those with the one who has the fewest guests.
 #[must_use]
 pub fn invitations(facts: &Facts, history: &History) -> Invited {
-    let own = Seating::new(&facts.terms, history, Invited::new(), &Elsewhere::new()).own;
+    let (nobody, nothing) = (Invited::new(), Elsewhere::new());
+    // Who may have brought somebody does not depend on whose seat rests right now.
+    let own = Seating::new(&facts.terms, history, u64::MAX, nobody, &nothing).own;
     let mut guests: BTreeMap<Key, usize> = own.iter().map(|who| (*who, 0)).collect();
     let mut known: BTreeMap<Key, Vec<Key>> = BTreeMap::new();
     let pairs = facts.vouches.keys();
@@ -185,7 +189,7 @@ fn seats<'a>(
 ) -> (Basis, Seating) {
     let terms = &facts.terms;
     let people: BTreeSet<Key> = people.copied().collect();
-    let mut proofs = Proofs::new(facts, history, desk, world);
+    let mut proofs = Proofs::new(facts, history, n, desk, world);
     let mut ways: BTreeMap<Key, Vec<Key>> = BTreeMap::new();
     for who in &people {
         if let Some(way) = proofs.way(*who) {
@@ -194,7 +198,8 @@ fn seats<'a>(
     }
     let seat = |way: &Vec<Key>| way.last().map(ToString::to_string).unwrap_or_default();
     let seated = ways.iter().map(|(who, way)| (*who, seat(way))).collect();
-    let (mut invites, mut elsewhere) = (Invited::new(), BTreeMap::new());
+    let (mut invites, mut elsewhere) = (Invited::new(), BTreeMap::<Key, Vec<Ref>>::new());
+    let mut shown = 0;
     let line = queue(terms, n, history, &seated, &reach.upto);
     for who in line.iter().take(MOST_SEATED) {
         let way = &ways[who];
@@ -204,18 +209,29 @@ fn seats<'a>(
         if invites.len() + new.len() > MOST_SEATED {
             continue;
         }
-        invites.extend(new);
         let holder = way.last().expect("a way begins with the guest");
-        if let Some(lines) = proofs.lines.get(holder).cloned().flatten() {
-            elsewhere.insert(*holder, lines);
+        if !elsewhere.contains_key(holder) {
+            if let Some(lines) = proofs.lines.get(holder).cloned().flatten() {
+                if shown + lines.len() > MOST_SHOWN {
+                    continue;
+                }
+                shown += lines.len();
+                elsewhere.insert(*holder, lines);
+            }
         }
+        invites.extend(new);
     }
-    let units = |(who, lines): (&Key, &Vec<Ref>)| (*who, proofs.units(who, lines));
-    let outside: Elsewhere = elsewhere.iter().map(units).collect();
-    let seating = Seating::new(terms, history, invites.clone(), &outside);
+    let parts = |(who, lines): (&Key, &Vec<Ref>)| (*who, proofs.parts(who, lines));
+    let outside: Elsewhere = elsewhere.iter().map(parts).collect();
+    let seating = Seating::new(terms, history, n, invites.clone(), &outside);
+    let line = |by: Key, whom: Key| facts.vouches.get(&(by, whom)).map(|mark| mark.id);
+    let bond = |(guest, by): (Key, Key)| {
+        let (guests, theirs) = (line(guest, by)?, line(by, guest)?);
+        Some((guest, Bond { by, guests, theirs }))
+    };
     let basis = Basis {
         upto: reach.upto.clone(),
-        invites: invites.into_iter().collect(),
+        invites: invites.into_iter().filter_map(bond).collect(),
         elsewhere: elsewhere.into_iter().collect(),
     };
     (basis, seating)
@@ -225,9 +241,10 @@ fn seats<'a>(
 struct Proofs<'a> {
     facts: &'a Facts,
     history: &'a History,
+    n: u64,
     desk: &'a Desk<'a>,
     world: &'a dyn World,
-    /// Units by player of each settlement by another host.
+    /// Parts of a seat by player, of each settlement by another host.
     pages: BTreeMap<Ref, BTreeMap<Key, u64>>,
     /// The settlements that lift somebody over the bar.
     lines: BTreeMap<Key, Option<Vec<Ref>>>,
@@ -237,12 +254,14 @@ impl<'a> Proofs<'a> {
     fn new(
         facts: &'a Facts,
         history: &'a History,
+        n: u64,
         desk: &'a Desk<'a>,
         world: &'a dyn World,
     ) -> Self {
         Self {
             facts,
             history,
+            n,
             desk,
             world,
             pages: BTreeMap::new(),
@@ -269,9 +288,9 @@ impl<'a> Proofs<'a> {
 
     fn has_seat(&mut self, who: &Key) -> bool {
         let (terms, history) = (&self.facts.terms, self.history);
-        let earned = history.earned.get(who).copied().unwrap_or(0);
+        let earned = part_of_seat(history.earned.get(who).copied().unwrap_or(0), terms.bar);
         let named = terms.host == *who || terms.witnesses.contains(who);
-        !history.resting.contains(who) && (named || earned >= terms.bar || self.proven(who, earned))
+        !history.rests(who, self.n) && (named || earned >= SEAT || self.proven(who, earned))
     }
 
     fn proven(&mut self, who: &Key, earned: u64) -> bool {
@@ -280,14 +299,14 @@ impl<'a> Proofs<'a> {
             let mut rows: Vec<(u64, Ref)> = Vec::new();
             for line in named.into_iter().collect::<BTreeSet<_>>() {
                 self.load(line);
-                rows.push((self.units(who, &[line]), line));
+                rows.push((self.parts(who, &[line]), line));
             }
             rows.sort_unstable_by(|a, b| b.cmp(a));
             rows.truncate(MOST_PROOFS);
             let sum = rows
                 .iter()
-                .fold(earned, |sum, (units, _)| sum.saturating_add(*units));
-            let enough = sum >= self.facts.terms.bar;
+                .fold(earned, |sum, (parts, _)| sum.saturating_add(*parts));
+            let enough = sum >= SEAT;
             let mut lines: Vec<Ref> = rows.into_iter().map(|(_, line)| line).collect();
             lines.sort_unstable();
             self.lines.insert(*who, enough.then_some(lines));
@@ -299,12 +318,13 @@ impl<'a> Proofs<'a> {
     fn load(&mut self, line: Ref) {
         if !self.pages.contains_key(&line) {
             let page = self.facts.outside.get(&line);
-            let units = page.and_then(|page| units_of(&self.world.blob(page)?, page).ok());
-            self.pages.insert(line, units.unwrap_or_default());
+            let parts =
+                page.and_then(|(page, bar)| parts_of(&self.world.blob(page)?, page, *bar).ok());
+            self.pages.insert(line, parts.unwrap_or_default());
         }
     }
 
-    fn units(&self, who: &Key, lines: &[Ref]) -> u64 {
+    fn parts(&self, who: &Key, lines: &[Ref]) -> u64 {
         let of = |line: &Ref| self.pages.get(line)?.get(who).copied();
         lines
             .iter()
@@ -464,7 +484,7 @@ fn scored(
             Err(Bytes::Nothing) => {}
         }
     }
-    let seating = seating(facts, history, &lock.basis, world)?;
+    let seating = seating(facts, history, n, &lock.basis, world)?;
     let at = At {
         n,
         lock: round.first_line,
@@ -474,22 +494,33 @@ fn scored(
     scored_page(terms, at, heard, &quoted.upto, world).ok()
 }
 
+/// Whether an answer was opened that everybody may still turn out to be entitled to. Readers go by the same rule.
 fn opened(facts: &Facts, n: u64, seal: &Said<Seal>, reach: &Reach) -> bool {
     let mut lines = facts.openings(n, seal);
-    lines.any(|(said, due)| facts.arrived(&said.mark.id, due, reach))
+    lines.any(|(said, due)| {
+        let line = &said.mark.id;
+        facts.arrived(line, due, reach) && wanted(facts, line, due, reach)
+    })
 }
 
 /// Who sat where when the host published the lock.
-fn seating(facts: &Facts, history: &History, basis: &Basis, world: &dyn World) -> Option<Seating> {
+fn seating(
+    facts: &Facts,
+    history: &History,
+    n: u64,
+    basis: &Basis,
+    world: &dyn World,
+) -> Option<Seating> {
     let mut elsewhere = Elsewhere::new();
     for (who, lines) in &basis.elsewhere {
         for line in lines {
-            let page = facts.outside.get(line)?;
-            let units = units_of(&world.blob(page)?, page).ok()?;
+            let (page, bar) = facts.outside.get(line)?;
+            let parts = parts_of(&world.blob(page)?, page, *bar).ok()?;
             let sum = elsewhere.entry(*who).or_insert(0_u64);
-            *sum = sum.saturating_add(units.get(who).copied().unwrap_or(0));
+            *sum = sum.saturating_add(parts.get(who).copied().unwrap_or(0));
         }
     }
-    let invited = basis.invites.iter().copied().collect();
-    Some(Seating::new(&facts.terms, history, invited, &elsewhere))
+    let bonds = basis.invites.iter();
+    let invited = bonds.map(|(guest, bond)| (*guest, bond.by)).collect();
+    Some(Seating::new(&facts.terms, history, n, invited, &elsewhere))
 }

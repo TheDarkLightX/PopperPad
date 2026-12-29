@@ -111,6 +111,11 @@ impl World for Eyes<'_> {
         }
         uint(value.get("score").unwrap_or(&Json::Null), MAX_INT)
     }
+
+    /// These tests give a reader every line.
+    fn gap(&self, _: &Ref) -> Option<Ref> {
+        None
+    }
 }
 
 /// The way to every number in a value: which entry to take at each level.

@@ -425,6 +425,7 @@ enum Asked {
     KeepBlob(Ref),
     Blobs,
     KeepBlobs,
+    Lines,
 }
 
 impl Asked {
@@ -451,6 +452,7 @@ impl Asked {
             (&Method::PUT, "blob", Some(name)) => Some(Self::KeepBlob(Ref::parse(name).ok()?)),
             (&Method::POST, "blobs", None) => Some(Self::Blobs),
             (&Method::PUT, "blobs", None) => Some(Self::KeepBlobs),
+            (&Method::POST, "lines", None) => Some(Self::Lines),
             _ => None,
         }
     }
@@ -458,7 +460,7 @@ impl Asked {
     const fn most(self) -> usize {
         match self {
             Self::Hello | Self::Feed(..) | Self::Blob(_) => 0,
-            Self::Heads | Self::Feeds | Self::Blobs => MAX_QUESTION,
+            Self::Heads | Self::Feeds | Self::Blobs | Self::Lines => MAX_QUESTION,
             Self::Entries => MAX_BATCH,
             Self::KeepBlob(_) => MAX_BLOB,
             Self::KeepBlobs => MAX_BATCH + FRAME * MAX_FILES,
@@ -530,6 +532,7 @@ impl Server {
                 Reply::no(StatusCode::INSUFFICIENT_STORAGE)
             }),
             Asked::Blobs => self.blobs(body),
+            Asked::Lines => self.lines(body),
             Asked::KeepBlobs => {
                 let files = frames(body)?.into_iter().map(|data| (Ref::of(data), data));
                 store.put_blobs(&files.collect::<Vec<_>>(), now())?;
@@ -615,6 +618,19 @@ impl Server {
             "full" => taken.full.into_iter().take(MAX_FEEDS).collect::<Vec<_>>(),
             "wants" => self.store.missing_of(&feeds, MAX_FILES)?,
         })
+    }
+
+    /// Single lines by their names, as many of them as are here.
+    fn lines(&self, body: &[u8]) -> Result<Reply> {
+        let question = read(body)?;
+        let mut out = Vec::new();
+        for name in few(list(&question)?, reference)? {
+            let line = self.store.line(&name)?;
+            if let Some(line) = line.filter(|line| out.len() + line.raw.len() <= MAX_BATCH) {
+                out.extend_from_slice(&line.raw);
+            }
+        }
+        Ok(Reply::ok(out))
     }
 
     /// The files in the order of their names, each with its length, until the answer is full.

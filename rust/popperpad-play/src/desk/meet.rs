@@ -74,7 +74,8 @@ impl LocalDesk {
                 "This is a practice pond. Start PopperPad without --demo to meet real people.",
             ));
         }
-        self.open_meeting()?;
+        let address = self.open_meeting()?;
+        sync::announce(&self.engine.store, Some(&address), self.engine.now())?;
         self.engine.store.set_setting(SLOT, Some("1"))?;
         let say = "Open. People on the same network can meet here as long as PopperPad runs. For somebody farther away, \
                    use a meeting place on the internet.";
@@ -86,11 +87,13 @@ impl LocalDesk {
         if self.practice || self.engine.store.setting(SLOT)?.is_none() {
             return Ok(());
         }
-        self.open_meeting()
-            .map_err(|refuse| popperpad_commons::Error::value(refuse.say))
+        let address = self.open_meeting();
+        let address = address.map_err(|refuse| popperpad_commons::Error::value(refuse.say))?;
+        self.engine.will_announce(address);
+        Ok(())
     }
 
-    fn open_meeting(&self) -> Result<(), Refuse> {
+    fn open_meeting(&self) -> Result<Address, Refuse> {
         let mut relay = lock(&self.relay);
         if relay.is_none() {
             let store = &self.engine.store;
@@ -112,8 +115,7 @@ impl LocalDesk {
                 "This computer isn't on a network right now.",
             ));
         };
-        sync::announce(&self.engine.store, Some(&address), self.engine.now())?;
-        Ok(())
+        Ok(address)
     }
 }
 

@@ -91,6 +91,8 @@ pub struct World {
     pub crowd: Vec<Entry>,
     /// Keys that this reader knows to have told two stories.
     pub split: BTreeSet<Key>,
+    /// Lines of witnesses, and the first one before them that this reader does not have.
+    pub gaps: BTreeMap<Ref, Ref>,
 }
 
 /// A good answer names its own shard and how much of it holds. In sealed games it is simply a score.
@@ -118,6 +120,10 @@ impl rounds::World for World {
         }
         uint(value.get("score").unwrap_or(&Json::Null), MAX_INT)
     }
+
+    fn gap(&self, line: &Ref) -> Option<Ref> {
+        self.gaps.get(line).copied()
+    }
 }
 
 impl World {
@@ -130,6 +136,7 @@ impl World {
             settlements: Settlements::new(),
             crowd: Vec::new(),
             split: BTreeSet::new(),
+            gaps: BTreeMap::new(),
         }
     }
 

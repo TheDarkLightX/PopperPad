@@ -15,6 +15,13 @@ const MINUTE: u64 = 60;
 /// Newcomers share this many seats, so a crowd of new keys gets no more than four people do.
 const LOBBY: u64 = 4;
 
+/// How much of a prize earns a place of one's own in later rounds. One small step of a record must not be enough, or a
+/// crowd could take it in turns. A tenth is more than most rounds bring.
+#[must_use]
+pub fn prize_bar(pot: u64) -> u64 {
+    pot.div_ceil(10).max(1)
+}
+
 /// Checked pieces that earn a seat of your own: all that one place in the lobby can be dealt in a round. So the work of
 /// one round earns at most as many seats as the lobby has, and a large computer cannot collect them quickly. At least
 /// two, or a seat would cost no more than it gives at once.
@@ -85,7 +92,7 @@ impl Template {
                 let reward = object! {
                     "unit" => "credits", "pot" => pot, "start" => 0_u64, "target" => target,
                 };
-                (1, 1, 1, reward)
+                (1, 1, prize_bar(pot), reward)
             }
         };
         Ok(object! {

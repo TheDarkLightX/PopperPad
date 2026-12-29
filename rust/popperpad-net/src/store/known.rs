@@ -36,7 +36,9 @@ impl Peer {
 fn lane_for(why: &str) -> Result<Lane> {
     match why {
         "contact" | "host" => Ok(Lane::Friend),
-        "player" | "guest" => Ok(Lane::Player),
+        "player" => Ok(Lane::Player),
+        // They take no room from anybody whom the owner has to do with.
+        "guest" => Ok(Lane::Newcomer),
         _ => bad("unknown reason to know somebody"),
     }
 }
@@ -54,7 +56,8 @@ impl Store {
     /// - `host`: the host or a witness of a game we take part in.
     /// - `player`: somebody whom a host or witness has seen in a game. Asking to join costs nothing, so a crowd that
     ///   only asked should stay out.
-    /// - `guest`: somebody in a game that the owner only looked at. For as long as it is followed.
+    /// - `guest`: somebody in a game that the owner only looked at. They stay among the strangers, but leave last, and
+    ///   their files are fetched, for as long as the game is followed.
     pub fn know(&self, keys: &[Key], why: &str, now: u64) -> Result<()> {
         lane_for(why)?;
         self.write(|db| {
@@ -123,7 +126,8 @@ impl Store {
     pub(super) fn make_room(&self, db: &Connection, now: u64) -> Db<()> {
         let most = self.limits.lane(Lane::Newcomer);
         let mut find = db.prepare_cached(
-            "SELECT id, key, seq FROM feeds WHERE lane = 3 ORDER BY touched, id LIMIT 1",
+            "SELECT id, key, seq FROM feeds WHERE lane = 3 \
+             ORDER BY EXISTS(SELECT 1 FROM known WHERE known.key = feeds.key), touched, id LIMIT 1",
         )?;
         let mut anybody_left = false;
         while used(db, Lane::Newcomer)? > most {
@@ -223,7 +227,7 @@ pub(super) fn used(db: &Connection, lane: Lane) -> Db<u64> {
     Ok(find.query_row([lane as i64], |row| row.get(0))?)
 }
 
-fn drop_feed(db: &Connection, feed: i64) -> Db<()> {
+pub(super) fn drop_feed(db: &Connection, feed: i64) -> Db<()> {
     let mut find = db.prepare_cached("SELECT ref FROM blobs WHERE feed = ?")?;
     let paid = find
         .query_map([feed], |row| Ok(Ref(row.get(0)?)))?

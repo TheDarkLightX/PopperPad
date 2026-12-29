@@ -13,7 +13,7 @@ use crate::store::{whose, Lane, Peer, Row, Store, Taken, Unsure};
 use crate::wire::{
     add_frame, frames, lie, lines, read, Link, Trouble, FRAME, MAX_BATCH, MAX_FEEDS, MAX_FILES,
 };
-use popperpad_commons::entry::Entry;
+use popperpad_commons::entry::{self, Entry};
 use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::value::{encode, key, reference, uint, Fields, MAX_INT};
 use popperpad_core::{object, Json, Result};
@@ -63,6 +63,8 @@ pub struct Report {
     pub given: usize,
     /// Seconds between this computer's clock and the nearest one among the peers that answered.
     pub apart: Option<u64>,
+    /// What that clock said.
+    pub time: Option<u64>,
     /// People who were just caught telling two stories.
     pub forks: BTreeSet<Key>,
     /// Peers whose answers broke the rules, and how.
@@ -165,7 +167,10 @@ impl Sync {
             report.added += one.report.added;
             report.blobs += one.report.blobs;
             report.given += one.report.given;
-            report.apart = [report.apart, one.report.apart].into_iter().flatten().min();
+            let one_clock = |report: &Report| Some((report.apart?, report.time?));
+            let clocks = [one_clock(&report), one_clock(&one.report)];
+            let nearest = clocks.into_iter().flatten().min();
+            (report.apart, report.time) = nearest.unzip();
             report.forks.extend(one.report.forks);
             match one.trouble {
                 Some(Trouble::Lie(why)) => report.lies.push((one.peer.address, why)),
@@ -339,15 +344,15 @@ const MOST_IDLE: usize = 100_000;
 /// Differences worked on in one meeting, 80 MB. The next one goes on with the rest.
 const MOST_DIFFERENT: usize = 400_000;
 
-/// Where both sides are with one feed, and what was needed of it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Standstill(Option<Ref>, Option<Ref>, BTreeSet<Ref>);
+/// Where both sides are with one feed, and whether this one was strict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Standstill(Option<Ref>, Option<Ref>, bool);
 
-fn marks(store: &Store, pair: &Difference) -> Standstill {
+fn marks(strict: bool, pair: &Difference) -> Standstill {
     Standstill(
         pair.ours.map(|row| row.mark),
         pair.theirs.map(|row| row.mark),
-        store.sought_of(&feed_of(pair)),
+        strict,
     )
 }
 
@@ -385,6 +390,10 @@ struct Errand {
     upto: Option<u64>,
     /// How much further back to look when even the first line does not follow ours.
     back: u64,
+    /// Asked for with no other feed, so that as much as possible of it comes at once.
+    alone: bool,
+    /// Covered lines of it have found their place, so there is no need to look further back.
+    placed: bool,
 }
 
 impl Errand {
@@ -395,6 +404,8 @@ impl Errand {
             at: from,
             upto,
             back: 16,
+            alone: false,
+            placed: false,
         }
     }
 }
@@ -421,7 +432,8 @@ impl Meeting<'_> {
         self.pull(&others)?;
         let refused = self.push(&differ)?;
         self.remember_idle(&differ, &refused)?;
-        self.fetch_files()
+        self.fetch_files()?;
+        self.fetch_lines()
     }
 
     fn store(&self) -> &Store {
@@ -460,7 +472,8 @@ impl Meeting<'_> {
         // Only the first question asks what they lack of ours.
         let first = self.ask(&session, &[Range::ALL], &[me], shown)?;
         self.report.answered = 1;
-        self.report.apart = Some(first.time.abs_diff(self.now));
+        self.report.apart = first.time.map(|time| time.abs_diff(self.now));
+        self.report.time = first.time;
         let sides = [session, first.session];
         self.remember(|memory| memory.sides = Some(sides));
         if first.same {
@@ -528,10 +541,11 @@ impl Meeting<'_> {
     /// People we know first, so that a crowd of strangers cannot keep them waiting. Our own feed before all.
     fn worth_it(&self, mut differ: Vec<Difference>) -> Result<Vec<Difference>, Trouble> {
         let known: BTreeSet<Key> = self.store().known(None)?.into_iter().collect();
+        let strict = self.store().is_strict()?;
         self.remember(|memory| {
             differ.retain(|pair| {
                 let before = memory.idle.get(&feed_of(pair));
-                before.is_none_or(|before| *before != marks(&self.shared.store, pair))
+                before.is_none_or(|before| *before != marks(strict, pair))
             });
         });
         let me = self.store().me().id;
@@ -546,6 +560,7 @@ impl Meeting<'_> {
         let keys: Vec<Key> = differ.iter().map(feed_of).collect();
         let rows = self.store().rows_of(&keys)?;
         let after: BTreeMap<Key, Ref> = rows.iter().map(|row| (row.feed, row.mark)).collect();
+        let strict = self.store().is_strict()?;
         self.remember(|memory| {
             for pair in differ {
                 if memory.idle.len() >= MOST_IDLE {
@@ -554,7 +569,7 @@ impl Meeting<'_> {
                 let feed = feed_of(pair);
                 let same = after.get(&feed).copied() == pair.ours.map(|row| row.mark);
                 if same && refused.contains(&feed) && !self.skipped.contains(&feed) {
-                    memory.idle.insert(feed, marks(&self.shared.store, pair));
+                    memory.idle.insert(feed, marks(strict, pair));
                 }
             }
         });
@@ -591,7 +606,12 @@ impl Meeting<'_> {
             todo.extend(self.errand(pair)?);
         }
         while !todo.is_empty() {
-            let mut batch: Vec<Errand> = todo.drain(..todo.len().min(MAX_FEEDS)).collect();
+            let together = todo
+                .iter()
+                .take(MAX_FEEDS)
+                .take_while(|errand| !errand.alone);
+            let count = together.count().max(1);
+            let mut batch: Vec<Errand> = todo.drain(..count).collect();
             batch.retain(|errand| {
                 let free = self.shared.feeds.claim(errand.feed, self.me);
                 if !free {
@@ -606,6 +626,26 @@ impl Meeting<'_> {
             for errand in more.into_iter().rev() {
                 todo.push_front(errand);
             }
+        }
+        Ok(())
+    }
+
+    /// Ask by name for lines that something rests on and that did not come with their feeds.
+    fn fetch_lines(&mut self) -> Result<(), Trouble> {
+        let names = self.store().sought(MAX_FEEDS)?;
+        if names.is_empty() {
+            return Ok(());
+        }
+        let question = encode(&names.clone().into())?;
+        let body = self.link.must("POST", "/v1/lines", &question, MAX_BATCH)?;
+        for raw in lines(&body) {
+            let line = entry::read(raw)
+                .ok()
+                .filter(|line| names.contains(&line.id));
+            let Some(line) = line else {
+                return Err(Trouble::Lie("lines that nobody asked for".to_owned()));
+            };
+            self.report.added += usize::from(self.store().spare(line));
         }
         Ok(())
     }
@@ -642,6 +682,19 @@ impl Meeting<'_> {
             if taken.full.contains(&errand.feed) {
                 continue;
             }
+            if taken.beside.contains(&errand.feed) {
+                more.extend(match taken.covered.get(&errand.feed) {
+                    // Go on behind the last line that is certain. What came after it may have been forged.
+                    Some(last) if *last >= errand.at => Some(Errand {
+                        at: last + 1,
+                        alone: true,
+                        placed: true,
+                        ..*errand
+                    }),
+                    _ => Self::from_further_back(errand),
+                });
+                continue;
+            }
             match last.get(&errand.feed) {
                 // The answer was full before its turn came, or there is nothing.
                 None if !body.is_empty() => more.push(*errand),
@@ -653,6 +706,26 @@ impl Meeting<'_> {
             }
         }
         Ok(more)
+    }
+
+    /// For an owner who believes only covered lines: what came contradicts what is here. If it is covered it takes that
+    /// place, but only together with the line where the two part. So ask again from further back, and for this feed
+    /// alone.
+    fn from_further_back(errand: &Errand) -> Option<Errand> {
+        if errand.placed || (errand.alone && errand.from == 0) {
+            return None;
+        }
+        let from = match errand.alone {
+            true => errand.from.saturating_sub(errand.back),
+            false => errand.from,
+        };
+        Some(Errand {
+            from,
+            at: from,
+            back: errand.back.saturating_mul(16),
+            alone: true,
+            ..*errand
+        })
     }
 
     /// Two chains that part before the first line we asked for. Look for the place where they part.
@@ -843,22 +916,32 @@ struct Heads {
     /// They have exactly what the fingerprint says that we have.
     same: bool,
     session: Session,
-    /// What their clock says.
-    time: u64,
+    /// What their clock says, if they tell.
+    time: Option<u64>,
     wants: Vec<Ref>,
 }
 
 fn read_heads(body: &[u8]) -> Result<Heads> {
     let value = read(body)?;
-    let names = ["answers", "same", "session", "time", "wants"];
-    let fields = Fields::of(&value, &names, "answer")?;
+    // A meeting place of an older version does not tell the time.
+    let old = ["answers", "same", "session", "wants"];
+    let new = ["answers", "same", "session", "time", "wants"];
+    let names = if value.get("time").is_none() {
+        &old[..]
+    } else {
+        &new[..]
+    };
+    let fields = Fields::of(&value, names, "answer")?;
     let answers = fields.list("answers")?.iter().map(Answer::read);
     let wants = fields.list("wants")?.iter().map(reference);
     Ok(Heads {
         answers: answers.collect::<Result<_>>()?,
         same: fields.flag("same")?,
         session: read_session(fields.at("session"))?,
-        time: fields.uint("time")?,
+        time: value
+            .get("time")
+            .map(|time| uint(time, MAX_INT))
+            .transpose()?,
         wants: wants.collect::<Result<_>>()?,
     })
 }

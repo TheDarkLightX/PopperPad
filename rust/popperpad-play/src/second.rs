@@ -11,33 +11,48 @@ use popperpad_commons::entry::Entry;
 use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::Result;
 use popperpad_net::Store;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-const SLOT: &str = "strict";
-/// How long own lines may wait for the second signature. It makes a line of about eleven kilobytes, as much as a day of
-/// ordinary lines, and signing takes a good part of a second.
-const DAY: u64 = 86_400;
+/// How long own lines may wait for the second signature. It makes a line of about eleven kilobytes and takes a good part
+/// of a second. One a week is half a megabyte a year.
+const WEEK: u64 = 7 * 86_400;
+/// Or how many bytes. A diary comes in parts of one megabyte, and it has to be clear within each that it is real.
+const MOST_OPEN: usize = 256 << 10;
+/// Seconds between two of them among people who believe nothing else. More often it would fill their disks.
+const SOON: u64 = 300;
+
+/// The lines with a second signature of one feed: (number, name).
+type Binds = Vec<(u64, Ref)>;
+/// The last line of a feed, and what was covered when it was the last one.
+type Seen = (Ref, Option<Arc<Chain>>);
 
 #[derive(Default)]
 pub struct Second {
     strict: AtomicBool,
-    /// The lines with a second signature that this computer has, oldest first, for every feed.
-    binds: Mutex<BTreeMap<Key, Vec<(u64, Ref)>>>,
-    /// Whether such a line holds. That never changes, and finding out takes about a millisecond.
-    checked: Mutex<HashMap<Ref, bool>>,
-    /// What the best signature of each feed covers, as it was worked out last.
-    chains: Mutex<HashMap<Key, Arc<Chain>>>,
-    /// When the oldest own line was written that is not covered yet.
-    open: Mutex<Option<u64>>,
+    /// Those that this computer has and that may hold, for every feed.
+    binds: Mutex<BTreeMap<Key, Binds>>,
+    /// What the best of them covers.
+    chains: Mutex<HashMap<Key, Seen>>,
+    own: Mutex<Own>,
+}
+
+/// Own lines that are not covered yet.
+#[derive(Default)]
+struct Own {
+    /// When the oldest of them was written, and how many bytes they have.
+    since: Option<u64>,
+    bytes: usize,
+    /// When the last second signature was given.
+    last: u64,
 }
 
 impl Second {
     pub fn load(store: &Store) -> Result<Self> {
-        let strict = store.setting(SLOT)?.is_some();
         Ok(Self {
-            strict: AtomicBool::new(strict),
+            strict: AtomicBool::new(store.is_strict()?),
             ..Self::default()
         })
     }
@@ -48,78 +63,113 @@ impl Second {
     }
 
     pub fn set(&self, store: &Store, strict: bool) -> Result<()> {
-        store.set_setting(SLOT, strict.then_some("1"))?;
+        store.be_strict(strict)?;
         self.strict.store(strict, Ordering::SeqCst);
         Ok(())
     }
 
     /// Take note of a line that arrived or was written here.
     pub fn note(&self, line: &Entry, me: Key) {
-        if line.kind == bind::KIND {
+        let seals = line.kind == bind::KIND;
+        if seals {
             let mut binds = lock(&self.binds);
-            binds
-                .entry(line.feed)
-                .or_default()
-                .push((line.seq, line.id));
+            let binds = binds.entry(line.feed).or_default();
+            binds.push((line.seq, line.id));
         }
         if line.feed == me {
-            let mut open = lock(&self.open);
-            if line.kind == bind::KIND {
-                *open = None;
+            let mut own = lock(&self.own);
+            if seals {
+                *own = Own {
+                    last: line.at,
+                    ..Own::default()
+                };
             } else {
-                open.get_or_insert(line.at);
+                own.since.get_or_insert(line.at);
+                own.bytes += line.raw.len();
             }
         }
     }
 
-    /// Whether it is time to sign everything said so far. A reader who is strict lives among people who are, so there
-    /// it is always time.
+    /// Forget the signatures of people whom the disk has forgotten.
+    pub fn only(&self, here: &std::collections::BTreeSet<Key>) {
+        lock(&self.binds).retain(|who, _| here.contains(who));
+        lock(&self.chains).retain(|who, _| here.contains(who));
+    }
+
+    /// Whether it is time to sign everything said so far. A reader who is strict lives among people who are, so there it
+    /// is soon time.
     pub fn due(&self, now: u64) -> bool {
-        lock(&self.open).is_some_and(|since| self.strict() || now >= since + DAY)
+        let own = lock(&self.own);
+        let Some(since) = own.since else { return false };
+        let soon = self.strict() && now >= own.last.saturating_add(SOON);
+        soon || own.bytes >= MOST_OPEN || now >= since.saturating_add(WEEK)
     }
 
     /// The last line of a feed that its second key stands behind, and every line before it.
     ///
     /// A signature names one line, that line names the one before it, and so on. Lines with other names are not covered,
-    /// whatever their numbers are: whoever can forge the first signature can put lines beside the real ones.
+    /// whatever their numbers are: whoever can forge the first signature can put lines beside the real ones. A store for
+    /// an owner who is strict keeps only one line for each number.
     pub fn covered(&self, store: &Store, feed: &Key) -> Option<Arc<Entry>> {
         self.chain(store, feed).map(|chain| chain.last.clone())
     }
 
     fn chain(&self, store: &Store, feed: &Key) -> Option<Arc<Chain>> {
         let head = store.head(feed).ok().flatten()?;
-        let mut rows = lock(&self.binds).get(feed).cloned().unwrap_or_default();
-        // The one that covers most, and of those the one with the lowest name, so that everybody takes the same.
-        rows.sort_unstable_by_key(|(seq, id)| (std::cmp::Reverse(*seq), *id));
+        let before = lock(&self.chains).get(feed).cloned();
+        let before = match before {
+            Some((last, chain)) if last == head.id => return chain,
+            Some((_, chain)) => chain,
+            None => None,
+        };
+        let chain = self.work_out(store, feed, before);
+        lock(&self.chains).insert(*feed, (head.id, chain.clone()));
+        chain
+    }
+
+    /// The signature that covers most, of those that hold. Whoever can forge the first signature can send any number of
+    /// worthless ones, so each is looked at once and then forgotten.
+    fn work_out(
+        &self,
+        store: &Store,
+        feed: &Key,
+        before: Option<Arc<Chain>>,
+    ) -> Option<Arc<Chain>> {
+        let mut rows = lock(&self.binds).get(feed).cloned()?;
+        rows.sort_unstable_by_key(|(seq, id)| (Reverse(*seq), *id));
+        let mut useless = HashSet::new();
+        let mut best = None;
         for (_, id) in rows {
-            let before = lock(&self.chains).get(feed).cloned();
-            if let Some(chain) =
-                before.filter(|chain| (chain.bind, chain.split) == (id, head.split))
-            {
-                return Some(chain);
+            // One that is not on the disk any more had to make room for others, and comes again if it is needed.
+            if !store.on_first_chain(&id).unwrap_or(false) {
+                useless.insert(id);
+                continue;
             }
-            let Some(line) = store.entry(&id).ok().flatten() else {
+            // A signature names everything before it, so what it covers never changes.
+            if let Some(chain) = before.as_ref().filter(|chain| chain.bind == id) {
+                best = Some(chain.clone());
+                break;
+            }
+            let line = store.entry(&id).ok().flatten();
+            let Some(line) = line.filter(|line| bind::read(line).is_ok()) else {
+                useless.insert(id);
                 continue;
             };
-            let known = lock(&self.checked).get(&id).copied();
-            let good = known.unwrap_or_else(|| bind::read(&line).is_ok());
-            lock(&self.checked).insert(id, good);
-            let last = line.prev.filter(|_| good);
-            let Some(last) = last.and_then(|prev| store.entry(&prev).ok().flatten()) else {
-                continue;
-            };
-            let chain = Arc::new(Chain {
+            let last = line
+                .prev
+                .and_then(|prev| store.entry(&prev).ok().flatten())?;
+            let names = store.names(feed, last.seq).ok()?;
+            best = Some(Arc::new(Chain {
                 bind: id,
-                split: head.split,
-                beside: head.split.and_then(|split| beside(store, &last, split)),
                 last,
-            });
-            if head.split.is_none() || chain.beside.is_some() {
-                lock(&self.chains).insert(*feed, chain.clone());
-                return Some(chain);
-            }
+                names,
+            }));
+            break;
         }
-        None
+        if let Some(rows) = lock(&self.binds).get_mut(feed) {
+            rows.retain(|(_, id)| !useless.contains(id));
+        }
+        best
     }
 
     /// Whether this computer believes that a line was written by the person it names.
@@ -127,13 +177,8 @@ impl Second {
         if !self.strict() || line.feed == store.me().id {
             return true;
         }
-        let Some(chain) = self.chain(store, &line.feed) else {
-            return false;
-        };
-        match (chain.split, &chain.beside) {
-            (Some(split), Some(real)) if line.seq >= split => real.contains(&line.id),
-            _ => line.seq <= chain.last.seq,
-        }
+        let chain = self.chain(store, &line.feed);
+        chain.is_some_and(|chain| chain.names.contains(&line.id))
     }
 }
 
@@ -141,26 +186,5 @@ impl Second {
 struct Chain {
     bind: Ref,
     last: Arc<Entry>,
-    /// Where the feed was split when this was worked out. Before that number there is only one line for each.
-    split: Option<u64>,
-    /// The names of the covered lines from there on.
-    beside: Option<HashSet<Ref>>,
-}
-
-/// The names of the lines from a number on that lead to `last`. Nothing if one of them is not here.
-fn beside(store: &Store, last: &Arc<Entry>, from: u64) -> Option<HashSet<Ref>> {
-    let lines = store.feed(&last.feed, from, usize::MAX >> 1).ok()?;
-    let by_name: HashMap<Ref, &Arc<Entry>> = lines.iter().map(|line| (line.id, line)).collect();
-    let (mut found, mut next) = (HashSet::new(), last);
-    while next.seq >= from {
-        found.insert(next.id);
-        let Some(before) = next.prev else { break };
-        if next.seq == from {
-            // The line before belongs to the part that is not split.
-            store.entry(&before).ok().flatten()?;
-            break;
-        }
-        next = by_name.get(&before)?;
-    }
-    Some(found)
+    names: HashSet<Ref>,
 }

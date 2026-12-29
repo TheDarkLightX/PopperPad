@@ -6,7 +6,7 @@ use common::games::*;
 use common::world::{Setup, World};
 use popperpad_commons::facts::Upto;
 use popperpad_commons::moves::MOST_TRIES;
-use popperpad_commons::pages::{Basis, Deal, First, Lock, Paid, Scored, Settle};
+use popperpad_commons::pages::{Basis, Bond, Deal, First, Lock, Paid, Scored, Settle};
 use popperpad_commons::rounds::window;
 use popperpad_commons::seats::{MOST_NEW, MOST_ON_SEAT, MOST_SEATED};
 use popperpad_commons::terms::{Terms, MAX_BUDGET, MAX_WITNESSES};
@@ -32,17 +32,25 @@ fn upto() -> Upto {
 
 /// Everybody with a seat came as a guest of somebody else, whose own seat rests on three settlements elsewhere.
 fn basis() -> Basis {
-    let guest = |n| (key(n), key(1_000_000 + n));
-    let proof = |n| {
+    let guest = |n: usize| {
+        let bond = Bond {
+            by: key(1_000_000 + n),
+            guests: line(n),
+            theirs: line(n + 1),
+        };
+        (key(n), bond)
+    };
+    let proof = |n: usize| {
         (
             key(1_000_000 + n),
-            (0..3).map(|i| line(3 * n + i)).collect(),
+            (0..8).map(|i| line(8 * n + i)).collect(),
         )
     };
     Basis {
         upto: upto(),
         invites: (0..MOST_SEATED).map(guest).collect(),
-        elsewhere: (0..MOST_SEATED).map(proof).collect(),
+        // At most so many settlements are shown for one person, and for all together.
+        elsewhere: (0..128).map(proof).collect(),
     }
 }
 

@@ -304,6 +304,11 @@ impl World for Silence {
     fn score(&self, _: &Terms, _: Option<u64>, _: &[u8], _: Option<&Bytes>) -> Result<u64> {
         unreachable!("no answers")
     }
+
+    /// These tests give a reader every line.
+    fn gap(&self, _: &Ref) -> Option<Ref> {
+        None
+    }
 }
 
 impl Judge for Silence {

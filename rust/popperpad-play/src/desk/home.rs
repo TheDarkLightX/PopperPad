@@ -2,10 +2,14 @@
 
 use super::{Answer, LocalDesk, Refuse};
 use crate::crew::Purpose;
+use crate::engine::Known;
 use popperpad_commons::name::Ref;
 use popperpad_commons::{object, Json};
 use popperpad_helper::policy::{unable, Rules, Unable, UNTIL_I_SAY};
 use popperpad_net::store::Unsure;
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// Lines under "Since you were last here".
 const EVENTS: usize = 12;
@@ -154,11 +158,23 @@ impl LocalDesk {
                 2,
             ));
         }
-        if let Some(known) = engine
-            .games()
-            .iter()
-            .find(|known| self.worth_joining(&known.terms.id))
-        {
+        // A problem of somebody the owner knows goes first. Of strangers, those with few problems, and of those the newest.
+        let (games, contacts) = (engine.games(), engine.contacts());
+        let mut posted = BTreeMap::new();
+        for known in &games {
+            *posted.entry(known.terms.host).or_insert(0_usize) += 1;
+        }
+        let first = |known: &&Arc<Known>| {
+            let host = known.terms.host;
+            let many = if contacts.contains(&host) {
+                0
+            } else {
+                posted[&host]
+            };
+            (many, Reverse(known.announced), known.terms.id)
+        };
+        let worth = |known: &&Arc<Known>| self.worth_joining(&known.terms.id);
+        if let Some(known) = games.iter().filter(worth).min_by_key(first) {
             let text = opening(known.terms.about.lines().next().unwrap_or_default());
             return Ok(card(
                 "game",

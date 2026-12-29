@@ -14,10 +14,19 @@ use popperpad_core::{object, Json, Result};
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Basis {
     pub upto: Upto,
-    /// Invitations that lead from a player to a seat: (guest, who brought them).
-    pub invites: Vec<(Key, Key)>,
+    /// Invitations that lead from a player to a seat: the guest and who brought them.
+    pub invites: Vec<(Key, Bond)>,
     /// Settlements by other hosts that count toward a seat.
     pub elsewhere: Vec<(Key, Vec<Ref>)>,
+}
+
+/// Who brought a guest, and the two lines in which the guest and they vouch for each other. A page names the lines, so
+/// that whoever lacks one can ask for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bond {
+    pub by: Key,
+    pub guests: Ref,
+    pub theirs: Ref,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -303,28 +312,33 @@ pub fn lines_named(page: &Json) -> Vec<(Option<Key>, Ref)> {
     let nobody = |lines: &[Ref]| -> Vec<(Option<Key>, Ref)> {
         lines.iter().map(|line| (None, *line)).collect()
     };
-    let (mut out, upto) = if let Ok(first) = First::read(page) {
-        let mut out = match &first {
-            First::Deal(page) => by(&page.asks, |(who, _, line)| (*who, *line)),
-            First::Lock(page) => [by(&page.seals, pair), by(&page.pledges, pair)].concat(),
+    let (mut out, upto) =
+        if let Ok(first) = First::read(page) {
+            let mut out = match &first {
+                First::Deal(page) => by(&page.asks, |(who, _, line)| (*who, *line)),
+                First::Lock(page) => [by(&page.seals, pair), by(&page.pledges, pair)].concat(),
+            };
+            let elsewhere = &first.basis().elsewhere;
+            out.extend(elsewhere.iter().flat_map(|(_, lines)| nobody(lines)));
+            let bonds = first.basis().invites.iter();
+            out.extend(bonds.flat_map(|(guest, bond)| {
+                [(Some(*guest), bond.guests), (Some(bond.by), bond.theirs)]
+            }));
+            (out, first.basis().upto.clone())
+        } else if let Ok(settle) = Settle::read(page) {
+            let mut out = match &settle {
+                Settle::Paid(page) => by(&page.results, |(who, _, line, _)| (*who, *line)),
+                Settle::Scored(page) => {
+                    let scores = by(&page.scores, |(who, _, _, line)| (*who, *line));
+                    [scores, by(&page.drops, pair)].concat()
+                }
+            };
+            out.extend(by(settle.missed(), pair));
+            out.extend(nobody(settle.missing()));
+            (out, settle.upto().clone())
+        } else {
+            return Vec::new();
         };
-        let elsewhere = &first.basis().elsewhere;
-        out.extend(elsewhere.iter().flat_map(|(_, lines)| nobody(lines)));
-        (out, first.basis().upto.clone())
-    } else if let Ok(settle) = Settle::read(page) {
-        let mut out = match &settle {
-            Settle::Paid(page) => by(&page.results, |(who, _, line, _)| (*who, *line)),
-            Settle::Scored(page) => {
-                let scores = by(&page.scores, |(who, _, _, line)| (*who, *line));
-                [scores, by(&page.drops, pair)].concat()
-            }
-        };
-        out.extend(by(settle.missed(), pair));
-        out.extend(nobody(settle.missing()));
-        (out, settle.upto().clone())
-    } else {
-        return Vec::new();
-    };
     out.extend(upto.into_iter().map(|(who, (_, line))| (Some(who), line)));
     out
 }
@@ -408,7 +422,15 @@ fn upto_json(upto: &Upto) -> Json {
 fn read_basis(page: &Fields<'_>) -> Result<Basis> {
     let basis = Basis {
         upto: read_upto(page.at("upto"))?,
-        invites: each(page.at("invites"), pair(key, key))?,
+        invites: each(page.at("invites"), |item| {
+            let [guest, by, guests, theirs] = row(item)?;
+            let bond = Bond {
+                by: key(by)?,
+                guests: reference(guests)?,
+                theirs: reference(theirs)?,
+            };
+            Ok((key(guest)?, bond))
+        })?,
         elsewhere: each(page.at("elsewhere"), |item| {
             let [who, lines] = row(item)?;
             let lines = each(lines, reference)?;
@@ -432,8 +454,9 @@ fn with_basis(page: Json, basis: &Basis) -> Json {
     map.insert("upto".to_owned(), upto_json(&basis.upto));
     map.insert(
         "invites".to_owned(),
-        rows(&basis.invites, |(guest, by)| {
-            vec![(*guest).into(), (*by).into()]
+        rows(&basis.invites, |(guest, bond)| {
+            let Bond { by, guests, theirs } = *bond;
+            vec![(*guest).into(), by.into(), guests.into(), theirs.into()]
         }),
     );
     map.insert(

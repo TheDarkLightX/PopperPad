@@ -133,9 +133,8 @@ fn host(desk: &LocalDesk, body: &Json) -> Result<Json> {
             let made = made.map(|mut body| {
                 // The same places as in a game that is posted from the page.
                 if template.play != Play::Sweep {
-                    let (honors, bar) = desk.proven();
                     let seats = body.get("seats").cloned().unwrap_or(Json::Null);
-                    let seats = with(seats, object! {"honors" => honors, "bar" => bar});
+                    let seats = with(seats, object! {"honors" => desk.proven()});
                     body = with(body, object! {"seats" => seats});
                 }
                 body

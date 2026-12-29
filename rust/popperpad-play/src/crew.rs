@@ -451,6 +451,9 @@ impl Crew {
     /// Publish answers that were found. What cannot be written right now, because the disk is full or the clock is
     /// wrong, waits here for the next turn, and nobody searches for it again.
     fn hand_in(&self, engine: &Engine) -> Result<()> {
+        if !engine.steady(engine.now()) {
+            return Ok(());
+        }
         let found: Vec<(String, (Purpose, Vec<u8>))> = {
             let inside = lock(&self.0);
             let rows = inside.found.iter();
@@ -471,7 +474,10 @@ impl Crew {
                 _ => Ok(()), // nobody needs it any more
             };
             if said.is_ok() {
-                lock(&self.0).found.remove(&id);
+                // The game is read again a moment later. Until then the same work still looks open.
+                let mut inside = lock(&self.0);
+                inside.found.remove(&id);
+                inside.spent.insert(id);
             }
             done = done.and(said);
         }
