@@ -137,9 +137,11 @@ impl History {
         }
     }
 
-    /// Fold in one settled round. `first` is its deal or lock, `next` the next round that will be dealt. If its work was
-    /// shown too late, nobody is held to it.
-    pub fn settled(&mut self, first: &First, settle: &Settle, next: u64, late: bool) {
+    /// Fold in one settled round. `first` is its deal or lock, `next` the next round that will be dealt.
+    ///
+    /// This takes nothing but the pages themselves. Whatever a reader learns later, about a witness who told two stories
+    /// or from a line that was missing, changes nothing here, so a page that was right stays right.
+    pub fn settled(&mut self, first: &First, settle: &Settle, next: u64) {
         match settle {
             Settle::Paid(page) => {
                 for (who, shard, _, units) in &page.results {
@@ -151,7 +153,7 @@ impl History {
                 let First::Deal(deal) = first else {
                     return;
                 };
-                if !late {
+                if !page.late {
                     self.rest(deal, page, next);
                 }
                 for shard in deal.dealt.iter().flat_map(|(_, shards)| shards) {
@@ -351,6 +353,7 @@ pub fn paid_page(
     n: u64,
     results: &[Counted],
     missing: BTreeSet<Ref>,
+    late: bool,
     upto: &Upto,
     world: &dyn World,
 ) -> Result<Paid, Vec<Ref>> {
@@ -361,6 +364,7 @@ pub fn paid_page(
         missed: Vec::new(),
         missing: missing.into_iter().collect(),
         paid: Vec::new(),
+        late,
         upto: upto.clone(),
     };
     let (mut checked, mut lacking) = (BTreeMap::new(), Vec::new());

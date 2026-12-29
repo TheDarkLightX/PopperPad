@@ -7,9 +7,9 @@ use common::games::sweep;
 use common::world::World;
 use popperpad_commons::credit::{
     checked, closed_both_ways, duties, feeds, find_circles, fold, fold_feeds, Broke, Circle,
-    Closing, Duty, Give, Ledger, Memo, Offer, Order, Proposal, State, Task, Trust, Why, KINDS,
-    MAX_TRIES,
+    Closing, Give, Ledger, Memo, Offer, Order, Proposal, State, Task, Trust, Why, KINDS, MAX_TRIES,
 };
+use popperpad_commons::standing::{records, Deeds, Reader};
 use popperpad_commons::value::MAX_INT;
 use popperpad_commons::{object, Entry, Json, Key, Ref};
 use std::cell::Cell;
@@ -1056,85 +1056,99 @@ fn a_question_counts_only_once_and_only_in_its_own_window() {
     assert_eq!(asked[&1].nonce, first);
 }
 
-/// A keeper who follows `duties` for a file whose owner tries to get it kept for nothing.
-///
-/// The owner writes in the first `awake` windows and then falls silent. In the end she puts a question with an old date
-/// into every window that is still free. Returns how many windows the keeper kept the file, and how many are paid.
-fn quiet_owner(awake: u64, times: u64, stops: bool) -> (u64, u64) {
+/// Every way to ask in time, not at all, or with the right date and too late, in the order of the owner's diary: for each
+/// window the one in which its question arrives.
+fn ways_to_ask(windows: u64) -> Vec<Vec<Option<u64>>> {
+    let mut all: Vec<Vec<Option<u64>>> = vec![vec![]];
+    for window in 0..windows {
+        let mut longer = Vec::new();
+        for way in &all {
+            let first = way
+                .iter()
+                .flatten()
+                .last()
+                .map_or(window, |last| window.max(*last));
+            let next = (first..=windows).map(Some).chain([None]);
+            longer.extend(next.map(|arrives| [&way[..], &[arrives]].concat()));
+        }
+        all = longer;
+    }
+    all
+}
+
+/// Ben keeps a file and does what `duties` tells him. From window `lost` on the file is gone. Returns what is paid, and
+/// how many promises he broke.
+fn keeps(way: &[Option<u64>], lost: Option<u64>) -> (u64, u64) {
     let mut world = World::new();
+    let times = way.len() as u64;
     let kept = keep_file(&mut world, 3, times);
     let ben = world.id("ben");
     kept.show(&mut world);
-    let mut worked = 0;
-    for window in 0..times {
-        world.now = kept.due + window * EVERY;
-        if window <= awake {
-            world.note(&["ana"]);
+    for now in 0..=times {
+        for window in (0..times).filter(|window| way[*window as usize] == Some(now)) {
+            world.now = kept.due + window * EVERY + 1;
+            kept.ask(&mut world, window);
         }
-        let all = duties(&world.book(), ben, world.now);
-        let stop = all.iter().any(|duty| duty.task == Task::Stop);
-        assert!(!stop || all.len() == 1);
-        worked += u64::from(!(stop && stops));
-    }
-    world.now = kept.due + times * EVERY;
-    world.note(&["ben"]);
-    // Her last line is from the start of window `awake`, so any later date is still free for her.
-    for window in awake..times {
-        world.now = kept.due + window * EVERY;
-        kept.ask(&mut world, window);
-    }
-    (worked, world.book().deals[&kept.order].paid())
-}
-
-#[test]
-fn a_quiet_owner_gets_one_window_for_nothing_at_most() {
-    for times in 1..8 {
-        for awake in 0..times {
-            let (worked, paid) = quiet_owner(awake, times, true);
-            assert_eq!(paid, awake);
-            assert!(
-                worked - paid <= 1,
-                "awake {awake} of {times}: {worked} kept, {paid} paid"
-            );
+        world.now = kept.due + now * EVERY + EVERY / 2;
+        world.note(&["ben"]);
+        let book = world.book();
+        for duty in duties(&book, ben, world.now) {
+            assert!(matches!(duty.task, Task::Answer | Task::Late));
+            if lost.is_none_or(|lost| now < lost) {
+                let window = duty.window.expect("a window");
+                let raw = kept.answer(&duty.nonce.expect("a question"), window);
+                kept.deliver(&mut world, Some(window), raw);
+            }
         }
     }
-    // Without the rule, the loss grows with every window.
-    assert_eq!(quiet_owner(1, 7, false), (7, 1));
-}
-
-#[test]
-fn a_keeper_goes_on_when_the_owner_writes_again() {
-    let mut world = World::new();
-    let kept = keep_file(&mut world, 3, 5);
-    let [ana, ben] = ["ana", "ben"].map(|name| world.id(name));
-    kept.show(&mut world);
-    world.now = kept.due + 2 * EVERY;
-    let stop = Duty {
-        before: kept.due + 5 * EVERY,
-        id: kept.order,
-        task: Task::Stop,
-        window: Some(0),
-        nonce: None,
-    };
+    world.now = kept.due + (times + 1) * EVERY;
+    world.note(&["ana", "ben"]);
     let book = world.book();
-    assert_eq!(book.quiet(&kept.order, kept.due + EVERY - 1), None);
-    assert_eq!(book.quiet(&kept.order, kept.due + EVERY), Some(0));
-    assert_eq!(duties(&book, ben, world.now), [stop]);
-    assert!(duties(&book, ben, stop.before).is_empty());
-    // The owner is not told to stop, and once she asks again, two silent windows are paid.
-    assert_eq!(duties(&book, ana, world.now)[0].task, Task::Ask);
-    kept.ask(&mut world, 2);
-    let book = world.book();
-    assert_eq!(book.owes(ana, ben), 6);
-    assert_eq!(duties(&book, ben, world.now)[0].task, Task::Answer);
-    // A question that was asked is enough: what is paid for it depends on the keeper alone.
-    let raw = kept.answer(&swaps::nonce(2), 2);
-    kept.deliver(&mut world, Some(2), raw);
-    assert_eq!(world.book().quiet(&kept.order, kept.due + 3 * EVERY), None);
-    assert_eq!(
-        world.book().quiet(&kept.order, kept.due + 4 * EVERY),
-        Some(3)
+    let (me, knows) = (world.id("ana"), BTreeSet::new());
+    let table = records(
+        &Deeds::of(std::iter::empty(), &book),
+        &Reader { me, knows: &knows },
     );
+    let total = table.get(&ben).map(|record| record.total());
+    (
+        book.deals[&kept.order].paid(),
+        total.map_or(0, |total| total.missed),
+    )
+}
+
+/// Whatever an owner does with their questions, whoever still has the file breaks no promise. Questions that arrive in
+/// time are paid.
+#[test]
+fn whoever_has_the_file_is_never_blamed() {
+    let ways = ways_to_ask(4);
+    assert_eq!(ways.len(), 197);
+    for way in ways {
+        let (paid, broken) = keeps(&way, None);
+        let in_time = way
+            .iter()
+            .zip(0..)
+            .filter(|(arrives, n)| **arrives == Some(*n));
+        assert_eq!(broken, 0, "{way:?}");
+        assert!(paid >= in_time.count() as u64, "{way:?}");
+    }
+}
+
+/// Whoever has lost it breaks one promise as soon as they are asked in time, unless the owner had asked too late twice in
+/// a row before. Silence of the owner is no excuse.
+#[test]
+fn whoever_lost_the_file_is_blamed_once() {
+    let asks = |arrive: &[Option<u64>], lost| keeps(arrive, Some(lost)).1;
+    let on_time: Vec<Option<u64>> = (0..5).map(Some).collect();
+    for lost in 0..5 {
+        assert_eq!(asks(&on_time, lost), 1);
+    }
+    assert_eq!(asks(&[Some(0), None, None, None, Some(4)], 1), 1);
+    assert_eq!(asks(&[Some(0), Some(2), None, None, Some(4)], 3), 1);
+    assert_eq!(asks(&[Some(0), Some(2), Some(3), None, Some(4)], 4), 0);
+    assert_eq!(asks(&[None, None, None, None, None], 0), 0);
+    // An answer in time in between shows that everything is well again.
+    let again = [Some(2), Some(2), Some(2), Some(3), Some(4)];
+    assert_eq!(asks(&again, 3), 1);
 }
 
 // --- lines from strangers ------------------------------------------------------------------------------------------

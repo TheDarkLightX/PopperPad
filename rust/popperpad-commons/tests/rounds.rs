@@ -232,6 +232,12 @@ fn a_host_who_ignores_a_sealed_answer_it_stamped_is_caught() {
         set(page, "seals", rows);
     });
     assert_eq!(broke(&world.read(&game)), [Broke::LeftOut]);
+    // Whatever else is missing here, that much is certain.
+    for name in THREE {
+        let last = world.people[name].last().id;
+        world.gaps.insert(last, Ref([7; 32]));
+    }
+    assert_eq!(broke(&world.read(&game)), [Broke::LeftOut]);
 }
 
 /// The host counts a request, a result, a sealed answer or an opened one that nobody has confirmed.

@@ -123,9 +123,15 @@ A keeper earns a promise for every window in which they answered the question. A
 unless the last question before it failed. A right answer shows that the keeper could get the pieces, not that they are on
 the keeper's own disk.
 
-An answer that comes late counts until the next window ends, and not after that. If the questions themselves come late
-twice in a row, the keeper may stop without blame. An answer that is only named, and whose bytes never come, counts
-neither way, and the shelf shows how many there were.
+A question that was missed is one broken promise, however many follow. But a question can have the right date and arrive
+late, and only the keeper knows that. So a right answer that comes late is not paid, and it is no broken promise either,
+as long as the keeper has not answered a later question before. Whoever did that saw the earlier one too, and has one
+more window.
+
+The keeper keeps the file for as long as was agreed, also when its owner is silent. Those windows are paid as soon as the
+owner writes again. If the owner never does, or puts late questions into them, they are not paid, and the keeper has lent
+up to 64 MB for nothing. After two questions in a row that arrived too late the keeper's computer stops, without blame. An
+answer that is only named, and whose bytes never come, counts neither way, and the shelf shows how many there were.
 
 ## Good causes
 

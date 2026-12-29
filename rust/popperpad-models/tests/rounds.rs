@@ -351,6 +351,7 @@ fn work_ends(game: work::Paid, path: &[Pay]) -> (bool, bool) {
                     missed: Vec::new(),
                     missing: Vec::new(),
                     paid: Vec::new(),
+                    late: false,
                     upto: table.world.facts(&terms).everything().upto,
                 };
                 table.publish("settle", &Settle::Paid(page).json());

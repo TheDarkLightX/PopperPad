@@ -851,6 +851,9 @@ fn judge(arena: &mut Arena, game: &Terms, honest_host: bool, tale: &mut Tale) {
         assert!(!settles.any(void), "a round of an honest host was void");
     }
     everybody_honest_is_counted(arena, &facts, &whole);
+    if honest_host {
+        nothing_changes_afterwards(arena, &whole);
+    }
 
     // The same lines in another order.
     let mut lines: Vec<&Entry> = arena.all().collect();
@@ -886,6 +889,66 @@ fn judge(arena: &mut Arena, game: &Terms, honest_host: bool, tale: &mut Tale) {
         .count();
     for fault in whole.faults.iter().filter(|fault| fault.what.stops()) {
         *tale.stopped.entry(fault.what).or_insert(0) += 1;
+    }
+}
+
+/// When all is over, the dishonest people tell other stories: old numbers, any dates, stamps on anything, and their own
+/// lines once more. What an honest host has settled stays as it is, for everybody who hears of it.
+fn nothing_changes_afterwards(arena: &Arena, whole: &Game) {
+    let all: Vec<&Entry> = arena.all().collect();
+    let mut dice = Dice::new(all.len() as u64);
+    let from = all.iter().map(|line| line.at).min().unwrap_or(0);
+    let span = all.iter().map(|line| line.at - from).max().unwrap_or(0) as usize;
+    for _ in 0..4 {
+        let mut more = Vec::new();
+        for person in arena.people.iter().filter(|person| !person.honest) {
+            let mine: Vec<&&Entry> = all.iter().filter(|line| line.feed == person.id).collect();
+            for _ in 0..dice.below(8) {
+                if mine.is_empty() {
+                    break;
+                }
+                let old = mine[dice.below(mine.len())];
+                let (kind, body) = if dice.one_in(3) {
+                    (old.kind.clone(), old.body.clone())
+                } else {
+                    let seen = (0..=dice.below(20)).map(|_| all[dice.below(all.len())].id);
+                    let seen: BTreeSet<Ref> = seen.collect();
+                    let seen: Vec<Ref> = seen.into_iter().collect();
+                    let game = whole.rounds.first().map(|round| round.first.json());
+                    let game = game.and_then(|page| page.get("game").cloned());
+                    let body = object! {"game" => game.unwrap_or(Json::Null), "seen" => seen};
+                    ("stamp".to_owned(), body)
+                };
+                let draft = Draft {
+                    keys: Keys {
+                        line: person.id.0,
+                        bind: person.id.0,
+                    },
+                    seq: old.seq,
+                    prev: old.prev,
+                    at: from + dice.below(span + 1) as u64,
+                    kind: &kind,
+                    body,
+                };
+                let line = entry::write(draft, |_| [0; 64]).expect("a line");
+                more.push(Entry {
+                    feed: person.id,
+                    ..line
+                });
+            }
+        }
+        let got = arena.read(all.iter().copied().chain(&more));
+        let stopped = got.faults.iter().find(|fault| fault.what.stops());
+        assert!(stopped.is_none() && !got.halted, "{stopped:?}");
+        assert!(got.rounds == whole.rounds && got.owed == whole.owed);
+        arena.nobody_is_framed(
+            &gather(
+                arena.game.clone().unwrap(),
+                all.iter().copied().chain(&more),
+                &BTreeSet::new(),
+            ),
+            &got,
+        );
     }
 }
 

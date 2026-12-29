@@ -322,6 +322,7 @@ impl LocalDesk {
             object! {
                 "faults" => self.faults(view), "rounds" => self.past(view), "board" => self.board(view, whole_board),
                 "map" => self.map(view, family), "waiting" => !view.whole(),
+                "held_back" => view.held_back(now),
                 "mine" => self.engine.best(id).map(|best| object! {"score" => best.score, "by_hand" => best.by_hand}),
                 "place" => self.place(view), "no_room" => self.no_room(view),
             },

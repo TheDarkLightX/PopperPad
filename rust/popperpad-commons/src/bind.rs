@@ -5,8 +5,9 @@
 //! none in every line. But each line names the one before it, and so a single signature over the name of one line
 //! holds for that line and for all before it.
 //!
-//! It travels in a line of its own kind, `bind`, that stores and relays treat like any other. The line itself is not
-//! covered by what it carries, only the ones before it are.
+//! It travels in a line of its own kind, `bind`. The line itself is not covered by what it carries, only the ones before
+//! it are. Stores and relays treat it like any other, except that they refuse one whose signature does not hold: nobody
+//! honest writes that, and whoever could forge the first signature would otherwise use such lines to hide the real ones.
 
 use crate::entry::Entry;
 use crate::name::{Key, Ref};
@@ -58,6 +59,12 @@ pub fn read(line: &Entry) -> Result<u64> {
     } else {
         bad("wrong second signature")
     }
+}
+
+/// Whether a store may take this line: every line but one with a second signature that covers nothing.
+#[must_use]
+pub fn holds(line: &Entry) -> bool {
+    line.kind != KIND || read(line).is_ok()
 }
 
 /// Digits of a signature in base64, with the signs that fill up the end.

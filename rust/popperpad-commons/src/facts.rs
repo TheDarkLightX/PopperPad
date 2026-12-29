@@ -508,6 +508,21 @@ impl Facts {
         !self.terms.witnesses.is_empty() && missed.count() >= self.terms.most()
     }
 
+    /// Whether a lock may have come too late if every line that a page names and that is not here speaks against it.
+    #[must_use]
+    pub fn may_be_late(&self, lock: &Ref, before: u64, reach: &Reach) -> bool {
+        let seen: BTreeSet<Key> = self.stamped(lock, before, reach).collect();
+        let hidden = |who: &Key| {
+            let last = reach.upto.get(who);
+            last.is_some_and(|(_, line)| !self.lines.contains_key(line))
+        };
+        let missed =
+            self.terms.witnesses.iter().filter(|who| {
+                !seen.contains(who) && (self.past(who, before, reach) || hidden(who))
+            });
+        missed.count() + self.terms.most() > self.terms.witnesses.len()
+    }
+
     fn shown_to(&self, seen: &BTreeSet<Key>, before: u64, reach: &Reach) -> Shown {
         let (witnesses, most) = (&self.terms.witnesses, self.terms.most());
         let yes = witnesses.iter().filter(|who| seen.contains(who)).count();

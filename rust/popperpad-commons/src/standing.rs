@@ -384,24 +384,22 @@ fn card(terms: &Terms, by: Key, (from, to): (u64, u64), others: usize, at: u64, 
     }
 }
 
-/// Skipped questions in a row after which a keeper may have given the space away: one to notice the silence, and one
-/// that `credit::Task::Stop` asks a keeper to wait.
-const SILENCE: u64 = 2;
+/// Questions in a row that came too late, after which a keeper may give the space away: one can be an accident.
+pub const LATE_IN_A_ROW: u64 = 2;
 
 /// The window in which a keeper who had taken a file in could not show it any more. Whoever gave a right answer after
-/// its time still had the file, and maybe the question came too late. That never shows in public, so a keeper who had to
-/// answer late as often in a row may stop as well.
+/// its time has the file, and maybe the question came too late. That never shows in public, so nobody is blamed for it,
+/// and a keeper who had to answer late twice in a row may stop as well. Such windows are not paid.
 ///
-/// One lost file is one broken promise, however many questions it fails, and an owner who asks with old dates cannot
-/// make more of it either. Nobody is blamed whose owner had been silent before.
+/// One lost file is one broken promise, however many questions it fails. An owner who is silent changes nothing: the
+/// file is kept for as long as was agreed, and those windows are paid.
 fn lost_at(deal: &Deal) -> Option<u64> {
-    // The keeper showed the file before window 0.
-    let mut since = 0;
+    let mut late = 0;
     for (window, state) in &deal.windows {
         match state {
-            State::Done => since = window + 1,
-            State::Missed if deal.late.contains(window) => {}
-            State::Missed | State::Refused if window - since < SILENCE => return Some(*window),
+            State::Done => late = 0,
+            State::Missed if deal.late.contains(window) => late += 1,
+            State::Missed | State::Refused if late < LATE_IN_A_ROW => return Some(*window),
             _ => {}
         }
     }

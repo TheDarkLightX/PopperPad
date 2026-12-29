@@ -95,6 +95,7 @@ fn largest_settlements() -> [Settle; 2] {
             missed: Vec::new(),
             missing: Vec::new(),
             paid: paid.clone(),
+            late: false,
             upto: upto(),
         }),
         Settle::Scored(Scored {

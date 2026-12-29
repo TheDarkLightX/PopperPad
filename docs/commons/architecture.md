@@ -58,15 +58,23 @@ round is repeated with the same sealed answers and takes no new ones.
 - **`thanks`** names the answer that helped with a request to anybody. An answer is public as soon as it is there, and
   everybody can hand in a copy. The asker's computer writes this line by itself for the first answer that holds.
 - **`copies`** carries the lines of somebody who told two stories, as far as a host's pages rest on them. A reader who
-  refused them for lack of room finds them there.
+  refused them for lack of room finds them there. The host writes one whenever a page rests on more of them, up to 8 MB
+  for a game.
 
 Whatever a page names and a reader lacks is asked for by name. Such lines are kept apart from the diaries, in memory and
-only as long as a game needs them: 4 MB for one game and 32 MB in all. They cannot crowd anything out, and nobody can fill
-a disk with them.
+only as long as a game needs them: 4 MB for one game and 32 MB in all, which is room for eight games that need as much as
+they can. Problems that you only looked at share two of these places. So nobody can fill a disk this way, and a stranger's
+problems leave the ones you take part in their room.
 
 A page is right or wrong only in the light of the lines it rests on. So before a reader blames anybody, it follows those
-diaries backwards. If a line is missing, it says so, asks for it and blames nobody. A page also names both lines of every
-invitation it uses, one from each side, because otherwise a reader could not know what to ask for.
+diaries backwards. If a line is missing, it asks for it. Meanwhile it blames nobody for what that line could explain, such
+as something on the page that nobody here has heard of. What the lines that are here prove by themselves needs no excuse:
+an answer that most witnesses confirmed in time has to be on the page. If a line stays away for more than an hour, the
+page of the problem says that the host's last page cannot be checked. A page also names both lines of every invitation it
+uses, one from each side, because otherwise a reader could not know what to ask for.
+
+Whatever a page does to later rounds stands in the page itself, or follows from lines that it names. So nothing that turns
+up afterwards, such as the second story of a witness, changes a round that was settled.
 
 ## The engine
 
@@ -90,9 +98,14 @@ itself at first. That holds for everything that goes out without a click: pages,
 signatures. Computers tell each other the time when they exchange lines. When another one says the same, or after a
 minute, it goes on. If they differ, it waits five minutes, and the page asks its owner to look at the clock.
 
-What strangers write about swaps among themselves takes up to 32 MB of memory, and what they write to or about people you
-know up to 64 MB more. The oldest goes first. If any of it matters later, because its author becomes a friend or a payment
-rests on it, it is read from the disk again.
+**What people wrote about swaps is read person by person: everything or nothing.** Without somebody's diary you see what
+everybody sees who has never heard of them, and the rules are made for that. With single lines missing, a closed circle
+would look open. Always read are you, the people you know, everybody whom your own swaps name, and everybody through whose
+hands promises went that you made, hold or were paid with. The disk keeps what they write, too. That chain of hands ends
+after 32 MB, the nearest people and the shortest diaries first, and what comes behind it counts as not covered. Strangers
+share the rest: up to 64 MB of memory for those who write to you, and 32 MB for all others. Whoever wrote last goes first,
+and nobody gets more than a quarter. So a stranger with many thousands of lines about swaps does not show up on your page
+until you have something to do with them.
 
 People who are only named in a problem you looked at keep a place on your disk as long as you follow it, and no longer.
 
@@ -126,11 +139,11 @@ A name cannot be changed later, so names are ready for that day now:
   words. Every line carries both public keys, so it can still be checked alone.
 - **A line of the kind `bind` carries a signature by the second key** over the feed, the number and the hash of the
   line before it. Each line names the one before, so this one signature holds for everything said until then. To
-  relays and stores it is a line like any other.
+  relays and stores it is a line like any other, except that they refuse one whose signature does not hold.
 - **Every reader has a switch, "Ask for the second signature".** While it is off, `bind` lines change nothing. With it on,
-  only covered lines count in games and swaps, and two stories are no longer held against anybody, because whoever broke
-  the first key can make them up. Somebody who broke it can still write lines, but nobody with the switch on listens to
-  them, and the honest person goes on under the same name.
+  only covered lines count in games and swaps. Two stories count against somebody only if both are covered, because
+  whoever broke the first key can make up others. Somebody who broke it can still write lines, but nobody with the switch
+  on listens to them, and the honest person goes on under the same name.
 
 A computer writes a `bind` once a week if it wrote anything, or as soon as 256 kB of its lines are not covered. While
 its own switch is on it writes one before an exchange, at most every five minutes. The second signature vouches for
@@ -144,10 +157,12 @@ What this does not do:
 
 - **Lines after the last `bind` are not protected.** They may be forged, and their author may also leave them uncovered
   on purpose and deny them later. Once the switch is on, wait for the `bind` before you rely on a line.
-- **The switch forgives.** Two stories stop counting as proof, even if they were told long before anybody could break a
-  key. So it should stay off until there is a reason. The lines themselves hold enough to tell a real double story, with
-  both sides covered, from a forged one (`Cover::proves`), but the store does not keep all of them yet.
-- **It does not keep a forger from being a nuisance.** With the switch on, a covered diary takes the place of a forged one,
+- **The switch forgives a little.** Two stories stop counting as proof if one of them was never covered, even if they were
+  told long before anybody could break a key. So it should stay off until there is a reason. A line that is covered never
+  leaves for another one, whoever turns the switch on.
+- **Covered contradictions have a limit.** A store keeps about 256 kB of them for one key. Somebody who covers more of
+  them can make a strict reader wait for a line that a page rests on, because lines that come alone are not covered.
+- **It does not keep a forger from being a nuisance.** With the switch on, a covered diary takes the place of forged lines,
   and forged lines do not stop its owner from writing. That works while at most about a megabyte of lines lies between
   two second signatures. With the switch off, a forged line makes a person's own computer stop and ask who else is
   writing.

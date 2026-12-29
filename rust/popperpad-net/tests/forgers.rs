@@ -221,10 +221,10 @@ fn a_covered_diary_takes_the_place_of_a_forged_one() {
                 object! {"sig" => "x"},
             )
         };
-        give(
-            &other.store,
-            &raws(&(0..junk).map(fake).collect::<Vec<_>>()),
-        );
+        // Second signatures that hold for nothing are not even taken by the meeting place.
+        let fakes = raws(&(0..junk).map(fake).collect::<Vec<_>>());
+        let taken = other.store.take(fakes.iter().map(Vec::as_slice), NOW);
+        assert_eq!(taken.expect("a store").refused as u64, junk);
         give(&reader.store, &raws(&flood(&ana)));
         let relay = other.relay();
         reader.knows(relay.address());
@@ -288,28 +288,165 @@ fn copies_of_a_second_signature_take_no_room() {
     assert_eq!(here(&reader, covered(&lines)), 3);
 }
 
-/// Two covered stories of one person. Every strict reader follows the longer one, whichever came first.
-#[test]
-fn of_two_covered_stories_everybody_takes_the_same() {
-    let ana = person();
-    let (short, mut long) = (diary(&ana, 3, 9, 10), diary(&ana, 3, 9, 10)[..2].to_vec());
-    for n in 0..4 {
-        long.push(after(
-            &ana,
-            long.last().expect("a line"),
-            "note",
-            text(70 + n, 5),
-        ));
+/// A diary that goes on from the first two lines of another one, with a second signature at the end.
+fn another(me: &Me, first: &[Entry], lines: usize) -> Vec<Entry> {
+    let mut long = first[..2].to_vec();
+    for n in 0..lines {
+        let line = after(me, long.last().expect("a line"), "note", text(70 + n, 5));
+        long.push(line);
     }
-    long.push(sealed(&ana, long.last().expect("a line")));
-    for order in [[&short, &long], [&long, &short]] {
-        let reader = Computer::new();
-        reader.store.be_strict(true).expect("a store");
-        for lines in order {
-            give(&reader.store, &raws(lines));
+    long.push(sealed(me, long.last().expect("a line")));
+    long
+}
+
+fn split(computer: &Computer, me: &Me) -> Option<u64> {
+    let head = computer.store.head(&me.id).expect("a store");
+    head.expect("a feed").split
+}
+
+/// Two covered stories of one person. Nobody but the owner of both keys can write them, so they prove the same as they do
+/// without the switch. Both stay: others may have worked for either. Whoever came first makes no difference, nor whether
+/// they came from a meeting place.
+#[test]
+fn a_covered_line_never_leaves_for_another_one() {
+    let ana = person();
+    let short = diary(&ana, 3, 9, 10);
+    for lines in [1, 4, 40] {
+        let long = another(&ana, &short, lines);
+        for order in [[&short, &long], [&long, &short]] {
+            let reader = Computer::new();
+            reader.store.be_strict(true).expect("a store");
+            for lines in order {
+                give(&reader.store, &raws(lines));
+                assert_eq!(here(&reader, covered(lines)), lines.len() - 1);
+            }
+            for lines in order {
+                assert_eq!(here(&reader, covered(lines)), lines.len() - 1);
+            }
+            assert_eq!(split(&reader, &ana), Some(2));
+            // What nobody signed twice still proves nothing, and takes no place.
+            let forged = craft(&ana, 1, Some(short[0].id), NOW, "note", text(5, 5));
+            give(&reader.store, &raws(std::slice::from_ref(&forged)));
+            assert_eq!(here(&reader, &[forged]), 0);
+            // Either story goes on, as far as it is covered.
+            for lines in order {
+                let next = after(&ana, lines.last().expect("a line"), "note", text(6, 6));
+                give(&reader.store, &raws(std::slice::from_ref(&next)));
+                assert_eq!(here(&reader, std::slice::from_ref(&next)), 0);
+                let sure = sealed(&ana, &next);
+                give(&reader.store, &raws(&[next.clone(), sure]));
+                assert_eq!(here(&reader, &[next]), 1);
+            }
         }
-        assert_eq!(here(&reader, covered(&long)), long.len() - 1);
-        assert_eq!(here(&reader, &short), 2, "only what both have in common");
+        let (reader, other) = (Computer::new(), Computer::new());
+        reader.store.be_strict(true).expect("a store");
+        give(&other.store, &raws(&short));
+        give(&other.store, &raws(&long));
+        let relay = other.relay();
+        reader.knows(relay.address());
+        for turn in 0..3 {
+            reader.meet_at(NOW + turn);
+        }
+        for lines in [&short, &long] {
+            assert_eq!(here(&reader, covered(lines)), lines.len() - 1, "{lines:?}");
+        }
+        assert_eq!(split(&reader, &ana), Some(2));
+    }
+}
+
+/// A second signature that holds for nothing is refused by every store, and so nothing can follow it. Otherwise somebody
+/// could write many of them after a covered line, and it would look as if nothing covered it.
+#[test]
+fn a_worthless_second_signature_is_refused() {
+    let ana = person();
+    let real = diary(&ana, 3, 9, 10);
+    let last = real.last().expect("a line");
+    let other = Me::for_tests([2; 16]);
+    let stolen = sealed(
+        &other,
+        &craft(&other, 3, Some(last.id), NOW, "note", text(0, 1)),
+    )
+    .body;
+    for strict in [false, true] {
+        let reader = Computer::new();
+        reader.store.be_strict(strict).expect("a store");
+        give(&reader.store, &raws(&real));
+        for body in [object! {"sig" => "x"}, real[3].body.clone(), stolen.clone()] {
+            let fake = after(&ana, last, "bind", body);
+            let next = after(&ana, &fake, "note", text(7, 7));
+            let lines = raws(&[fake.clone(), next.clone()]);
+            let taken = reader.store.take(lines.iter().map(Vec::as_slice), NOW);
+            let taken = taken.expect("a store");
+            assert_eq!((taken.refused, taken.added.len()), (1, 0));
+            assert_eq!(here(&reader, &[fake, next]), 0);
+        }
+        assert_eq!(here(&reader, &real), real.len());
+        assert_eq!(split(&reader, &ana), None);
+    }
+}
+
+/// Turning the switch on takes away what a forger may have put beside a diary, and nothing that is covered.
+#[test]
+fn the_switch_takes_nothing_covered_away() {
+    let ana = person();
+    let short = diary(&ana, 3, 9, 10);
+    let long = another(&ana, &short, 4);
+    let forged = craft(&ana, 2, Some(short[1].id), NOW, "note", text(5, 5));
+    for twice in [false, true] {
+        let reader = Computer::new();
+        give(&reader.store, &raws(&short));
+        give(&reader.store, &raws(std::slice::from_ref(&forged)));
+        if twice {
+            give(&reader.store, &raws(&long));
+        }
+        assert_eq!(split(&reader, &ana), Some(2));
+        reader.store.be_strict(true).expect("a store");
+        assert_eq!(here(&reader, covered(&short)), 3);
+        assert_eq!(split(&reader, &ana), twice.then_some(2));
+        let kept = here(&reader, covered(&long));
+        assert_eq!(kept, if twice { long.len() - 1 } else { 2 });
+        assert!(twice || here(&reader, std::slice::from_ref(&forged)) == 0);
+    }
+}
+
+/// Two computers have the same twelve words, and both write and sign everything twice. Each notices the other, with the
+/// switch as without it, and stops before it makes matters worse.
+#[test]
+fn two_computers_with_one_name_notice_each_other() {
+    for (strict, covers) in [(false, true), (true, true), (true, false)] {
+        let folder = tempfile::tempdir().expect("a folder");
+        let (a, b) = (folder.path().join("a"), folder.path().join("b"));
+        let one = popperpad_net::open_home(&a).expect("a home");
+        let words = one.me().words().join(" ");
+        popperpad_net::identity::restore(&b, &words).expect("a home");
+        let two = popperpad_net::open_home(&b).expect("a home");
+        two.confirm().expect("a store");
+        for (store, text) in [(&one, "one"), (&two, "two")] {
+            store.be_strict(strict).expect("a store");
+            let line = store.append("note", object! {"text" => text}, NOW, &[], &[]);
+            line.expect("a line");
+            if covers || text == "two" {
+                store.bind(NOW + 1).expect("a second signature");
+            }
+        }
+        let me = one.me().id;
+        // Whoever covers nothing cannot be told from a forger, so then only the other one can notice.
+        for (from, to) in [(&two, &one), (&one, &two)] {
+            let raws = from.raws(&me, 0, 1 << 20).expect("a store");
+            to.take(raws.iter().map(Vec::as_slice), NOW + 2)
+                .expect("a store");
+        }
+        for (store, notices) in [(&one, true), (&two, covers)] {
+            let unsure = store.unsure().expect("a store");
+            assert_eq!(unsure.is_some(), notices, "strict: {strict}");
+            let next = store.append("note", object! {"text" => "more"}, NOW + 3, &[], &[]);
+            assert_eq!(next.is_err(), notices);
+            let own = store.feed(&me, 0, 9).expect("a store");
+            let own = own
+                .iter()
+                .filter(|line| line.kind == "note" && line.at == NOW);
+            assert_eq!(own.count(), if notices { 2 } else { 1 });
+        }
     }
 }
 
@@ -418,12 +555,13 @@ fn an_honest_diary_of_ten_years_finds_room() {
         .store
         .know(&[ana.id], "contact", NOW)
         .expect("a store");
+    // As long as a second signature. A real one takes half a second to make.
     let signature = "A".repeat(10_476);
     let (mut last, mut lines): (Option<Entry>, Vec<Entry>) = (None, Vec::new());
     for week in 0..520 {
         for (kind, body) in [
             ("note", text(week, 5_000)),
-            ("bind", object! {"sig" => signature.clone()}),
+            ("note", object! {"text" => signature.clone()}),
         ] {
             let new = match &last {
                 None => craft(&ana, 0, None, NOW, kind, body),

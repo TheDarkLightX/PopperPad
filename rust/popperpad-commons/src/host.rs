@@ -14,8 +14,9 @@ use crate::seats::{MOST_SEATED, MOST_STEPS};
 use popperpad_core::{object, Json};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Settlements named for one person. Whoever earns a seat in a frontier does so in fewer rounds, or slowly.
-pub(crate) const MOST_PROOFS: usize = 8;
+/// Settlements named for one person, the best ones first and no more than a seat takes. A small computer that does one
+/// patch a round has a seat after a few dozen.
+pub const MOST_PROOFS: usize = 32;
 /// And settlements shown for everybody together. A page has room for them beside a full house.
 pub(crate) const MOST_SHOWN: usize = 1_024;
 
@@ -237,6 +238,22 @@ fn seats<'a>(
     (basis, seating)
 }
 
+/// The settlements that make up a whole seat together with what was `earned` here, if a page has room for them. Everybody
+/// who wants to know whether somebody has a seat asks this, so the page of a person says what the host will do.
+#[must_use]
+pub fn seat_from<T: Ord>(earned: u64, mut rows: Vec<(u64, T)>) -> Option<Vec<(u64, T)>> {
+    rows.sort_unstable_by(|a, b| b.cmp(a));
+    let (mut sum, mut out) = (earned, Vec::new());
+    for row in rows.into_iter().take(MOST_PROOFS) {
+        if sum >= SEAT {
+            break;
+        }
+        sum = sum.saturating_add(row.0);
+        out.push(row);
+    }
+    (sum >= SEAT).then_some(out)
+}
+
 /// What a host can show for people who have not earned a seat in its own game.
 struct Proofs<'a> {
     facts: &'a Facts,
@@ -301,15 +318,14 @@ impl<'a> Proofs<'a> {
                 self.load(line);
                 rows.push((self.parts(who, &[line]), line));
             }
-            rows.sort_unstable_by(|a, b| b.cmp(a));
-            rows.truncate(MOST_PROOFS);
-            let sum = rows
-                .iter()
-                .fold(earned, |sum, (parts, _)| sum.saturating_add(*parts));
-            let enough = sum >= SEAT;
-            let mut lines: Vec<Ref> = rows.into_iter().map(|(_, line)| line).collect();
-            lines.sort_unstable();
-            self.lines.insert(*who, enough.then_some(lines));
+            let mut lines = seat_from(earned, rows).map(|rows| {
+                let lines = rows.into_iter().map(|(_, line)| line);
+                lines.collect::<Vec<Ref>>()
+            });
+            if let Some(lines) = &mut lines {
+                lines.sort_unstable();
+            }
+            self.lines.insert(*who, lines);
         }
         self.lines[who].is_some()
     }
@@ -381,12 +397,19 @@ fn settlement(
     world: &dyn World,
 ) -> Option<Settle> {
     match &round.first {
-        First::Deal(deal) => paid(facts, round.n, deal, reach, world).map(Settle::Paid),
+        First::Deal(deal) => paid(facts, round, deal, reach, world).map(Settle::Paid),
         First::Lock(lock) => scored(facts, game, round, lock, reach, world).map(Settle::Scored),
     }
 }
 
-fn paid(facts: &Facts, n: u64, deal: &Deal, reach: &Reach, world: &dyn World) -> Option<Paid> {
+fn paid(
+    facts: &Facts,
+    round: &Round,
+    deal: &Deal,
+    reach: &Reach,
+    world: &dyn World,
+) -> Option<Paid> {
+    let n = round.n;
     let due = window(&facts.terms, n).due;
     let (mut counted, mut missing) = (Vec::new(), BTreeSet::new());
     let places = deal.dealt.iter();
@@ -408,7 +431,8 @@ fn paid(facts: &Facts, n: u64, deal: &Deal, reach: &Reach, world: &dyn World) ->
             Err(Bytes::Nothing) => {}
         }
     }
-    paid_page(&facts.terms, n, &counted, missing, &reach.upto, world).ok()
+    let late = facts.dealt_late(&round.first_line, n, reach);
+    paid_page(&facts.terms, n, &counted, missing, late, &reach.upto, world).ok()
 }
 
 fn scored(

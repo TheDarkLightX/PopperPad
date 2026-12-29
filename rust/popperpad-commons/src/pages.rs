@@ -69,6 +69,10 @@ pub struct Paid {
     /// Lines whose answer never reached the host.
     pub missing: Vec<Ref>,
     pub paid: Vec<(Key, u64)>,
+    /// The host says that its deal was shown too late, so nobody is held to the work. What comes after depends on this
+    /// word and not on what a reader makes of the stamps: readers learn more later, and nothing that was settled may
+    /// change by that. Who sees a late deal that is not called one marks the host.
+    pub late: bool,
     pub upto: Upto,
 }
 
@@ -216,7 +220,7 @@ impl Settle {
                     vec![(*who).into(), (*shard).into(), (*line).into(), (*units).into()]
                 }),
                 "missed" => named(&page.missed), "missing" => page.missing.clone(), "paid" => amounts(&page.paid),
-                "upto" => upto_json(&page.upto),
+                "late" => page.late, "upto" => upto_json(&page.upto),
             },
             Self::Scored(page) => object! {
                 "game" => page.game, "round" => page.round,
@@ -235,7 +239,11 @@ impl Settle {
     pub fn read(value: &Json) -> Result<Self> {
         let names = ["game", "round", "missed", "missing", "paid", "upto"];
         if value.get("results").is_some() {
-            let page = Fields::of(value, &[&names[..], &["results"]].concat(), "settlement")?;
+            let page = Fields::of(
+                value,
+                &[&names[..], &["results", "late"]].concat(),
+                "settlement",
+            )?;
             return Ok(Self::Paid(Paid {
                 game: page.reference("game")?,
                 round: page.uint("round")?,
@@ -251,6 +259,7 @@ impl Settle {
                 missed: each(page.at("missed"), pair(key, reference))?,
                 missing: each(page.at("missing"), reference)?,
                 paid: read_amounts(page.at("paid"))?,
+                late: page.flag("late")?,
                 upto: read_upto(page.at("upto"))?,
             }));
         }

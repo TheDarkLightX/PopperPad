@@ -186,23 +186,54 @@ fn edge(from: Key, to: Key, amount: u64) -> Json {
     Json::Array(vec![from.into(), to.into(), from.into(), amount.into()])
 }
 
-/// Four strangers write twelve megabytes that name nobody the owner knows. That is more than has room in memory.
-fn flood(ana: &Computer, at: u64) {
-    flood_by(ana, 100, at, 240, &object! {});
+/// A request between two others as long as it can be. The limit counts letters, and these take four bytes each.
+fn long(to: Key, issuer: Key, i: usize) -> Json {
+    let text = format!("{i}{}", "\u{1f40c}".repeat(1_990));
+    with(request(to, issuer, ""), object! {"text" => text})
 }
 
-/// Four strangers from number `first` on write so many long lines each, all with something in common.
-fn flood_by(ana: &Computer, first: u8, at: u64, lines: usize, common: &Json) {
-    for n in first..first + 4 {
+/// Six strangers ask each other for a lot, which has nothing to do with the owner. It is more than has room in memory.
+fn flood(ana: &Computer, at: u64) {
+    let written = flood_by(ana, 100, at, 260, &|to, i| ("order", long(to, to, i)));
+    assert!(
+        3 * written > 32 << 20,
+        "it is too little to push anybody out"
+    );
+}
+
+/// The same with lines that name the owner, and more of them.
+fn flood_to(ana: &Computer, first: u8, at: u64) {
+    let me = ana.engine.me();
+    let written = flood_by(ana, first, at, 520, &|_, i| ("order", long(me, me, i)));
+    assert!(
+        3 * written > 64 << 20,
+        "it is too little to push anybody out"
+    );
+}
+
+/// Six strangers from number `first` on write so many lines each. Returns how many bytes that is.
+fn flood_by(
+    ana: &Computer,
+    first: u8,
+    at: u64,
+    lines: usize,
+    what: &dyn Fn(Key, usize) -> (&'static str, Json),
+) -> usize {
+    let next = Me::for_tests([first + 6; 16]).id;
+    let mut written = 0;
+    for n in first..first + 6 {
         let mut pen = Pen::new(n);
         for i in 0..lines {
-            // Not even a valid request: the kind is all that counts.
-            let text = object! {"x" => format!("{i}{}", "x".repeat(15_000))};
-            pen.write(at, "order", with(text, common.clone()));
+            let (kind, body) = what(next, i);
+            let line = pen.write(at, kind, body);
+            let counts = popperpad_commons::credit::counts(&line);
+            assert!(counts, "nonsense takes no room");
+            written += line.raw.len();
         }
         let taken: usize = pen.lines.chunks(60).map(|part| ana.take(part)).sum();
         assert_eq!(taken, lines);
     }
+    written
 }
 
 /// Ana owes Ben, Ben owes Cleo, Cleo owes Dan, and Dan owes Ana. Everybody agrees and Cleo closes the circle. It stays
@@ -253,6 +284,8 @@ fn a_flood_does_not_open_a_closed_circle() {
     look();
     flood(&ana, NOW + 5);
     look();
+    flood_to(&ana, 110, NOW + 5);
+    look();
     for pen in [&mut ben, &mut cleo, &mut dan] {
         let line = pen.write(until + 10, "note", object! {"text" => "hello"});
         ana.take(&[line]);
@@ -274,13 +307,14 @@ fn a_flood_loses_no_answer() {
         ana.take(&ben.lines);
         ana.turn();
         flood(&ana, NOW - 5);
+        flood_to(&ana, 110, NOW - 5);
         ana.turn();
         if restarts {
             ana = ana.restart();
             ana.turns(2);
         }
         let state = |ana: &Computer| ana.engine.book().deals[&order].state;
-        assert_eq!(state(&ana), State::Waiting);
+        assert_eq!(state(&ana), State::Open, "whoever answered is not read yet");
         ana.turns(2);
         assert!(ana.put(&raw));
         ana.turns(3);
@@ -302,9 +336,43 @@ fn a_flooded_request_loses_no_answer() {
     ben.write(NOW - 10, "deliver", answer(order, &raw));
     ana.take(&ben.lines);
     assert!(ana.put(&raw));
-    flood_by(&ana, 110, NOW - 5, 400, &object! {"order" => order});
+    // Three hundred others say that they have answers. Some of them do, and those are wrong.
+    let wrong = |i: usize| {
+        let ruler: Vec<u64> = vec![0, 1, 2, 3 + i as u64 % 40];
+        popperpad_kernels::write_answer(&ruler.into()).expect("an answer")
+    };
+    flood_by(&ana, 110, NOW - 20, 50, &|_, i| {
+        ("deliver", answer(order, &wrong(i)))
+    });
+    (0..40).for_each(|i| assert!(ana.put(&wrong(i))));
+    flood_to(&ana, 120, NOW - 5);
     ana.turns(4);
     assert_eq!(ana.engine.book().deals[&order].state, State::Done);
+}
+
+/// Strangers hand in wrong answers. Each is looked at once. Then they are strangers like all others, and the next crowd
+/// takes their places in memory. Otherwise they would leave no room for somebody with a right one.
+#[test]
+fn whoever_was_wrong_is_a_stranger_again() {
+    let ana = computer();
+    ana.turn();
+    let order = ana.engine.ask(open_body(ana.engine.me()), &[]);
+    let (order, wrong) = (order.expect("a request"), b"not an answer".to_vec());
+    flood_by(&ana, 110, NOW - 20, 1, &|_, _| {
+        ("deliver", answer(order, &wrong))
+    });
+    assert!(ana.put(&wrong));
+    ana.turns(3);
+    let read = |n: u8| {
+        let who = Me::for_tests([n; 16]).id;
+        ana.engine.book().feeds.contains_key(&who)
+    };
+    assert_eq!(ana.engine.book().deals[&order].wrong.len(), 6);
+    assert!((110..116).all(read));
+    flood_to(&ana, 120, NOW - 5);
+    ana.turns(3);
+    assert!(!(110..116).any(read));
+    assert!(read(125));
 }
 
 /// Xena gave Ben ten promises, and Ben gave them to Abe. After a flood Abe asks Ana for work and pays with them. That the
@@ -337,6 +405,80 @@ fn a_flood_makes_no_payment_look_empty() {
     assert_eq!(book.owes(x, me), 5);
 }
 
+/// The same with a small disk. The crowd fills the space for strangers, and whoever only passed promises on stays all the
+/// same, for as long as those promises matter.
+#[test]
+fn whoever_passed_a_promise_on_is_kept_on_the_disk() {
+    let small = Limits {
+        disk: 64 << 20,
+        ..Limits::default()
+    };
+    let ana = computer_with(small);
+    ana.turn();
+    let me = ana.engine.me();
+    let mut pens: Vec<Pen> = (1..=5).map(Pen::new).collect();
+    let keys: Vec<Key> = pens.iter().map(|pen| pen.me.id).collect();
+    ana.knows(&[keys[0], keys[3]]);
+    // Ten promises of the first go through three hands to Ana, and she knows only the last one.
+    for (from, to) in [(0, keys[1]), (1, keys[2]), (2, keys[3]), (3, me)] {
+        pens[from].write(NOW - 90 + from as u64, "give", give(to, keys[0], 10));
+    }
+    // Somebody else whom nothing of hers depends on.
+    pens[4].write(NOW - 90, "give", give(keys[1], keys[4], 10));
+    pens.iter()
+        .for_each(|pen| assert_eq!(ana.take(&pen.lines), pen.lines.len()));
+    ana.turns(3);
+    assert_eq!(ana.engine.book().owes(keys[0], me), 10);
+    // Nobody may write more than half a megabyte here, so it takes many of them.
+    for first in (100..130).step_by(6) {
+        flood_by(&ana, first, NOW - 50, 55, &|to, i| {
+            ("order", long(to, to, i))
+        });
+        ana.turns(1);
+    }
+    let here = |who: usize| {
+        ana.engine
+            .store
+            .head(&keys[who])
+            .expect("a store")
+            .is_some()
+    };
+    assert_eq!([0, 1, 2, 3, 4].map(here), [true, true, true, true, false]);
+    assert_eq!(ana.engine.book().owes(keys[0], me), 10);
+    // Two are kept for the promises alone. The others are people she knows.
+    let holders = ana.engine.store.known(Some("holder")).expect("a store");
+    assert_eq!(holders.len(), 2);
+}
+
+/// Ben gives Ana promises of people she has never heard of. Each of them has written a lot. She keeps what they write as
+/// far as there is room for such people, and not because she knows Ben.
+#[test]
+fn a_friend_cannot_fill_the_disk_with_made_up_people() {
+    let ana = computer();
+    ana.turn();
+    let (me, mut ben) = (ana.engine.me(), Pen::new(1));
+    ana.knows(&[ben.me.id]);
+    for n in 2..5 {
+        let mut other = Pen::new(n);
+        other.write(NOW - 90, "give", give(ben.me.id, other.me.id, 5));
+        for i in 0..800 {
+            let text = object! {"text" => format!("{i}{}", "x".repeat(15_000))};
+            other.write(NOW - 90, "note", text);
+        }
+        let taken: usize = other.lines.chunks(100).map(|part| ana.take(part)).sum();
+        assert_eq!(taken, 801);
+        ben.write(NOW - 80, "give", give(me, other.me.id, 5));
+    }
+    ana.take(&ben.lines);
+    ana.turns(3);
+    let known = |why| ana.engine.store.known(Some(why)).expect("a store").len();
+    assert_eq!(
+        (known("holder"), known("player")),
+        (2, 0),
+        "12 MB each, and 32 in all"
+    );
+}
+
 /// Ben asked anybody for help when he was a stranger, and a flood pushed that out of memory. Then Ana gets to know him.
 #[test]
 fn what_a_new_friend_wrote_before_is_there() {
@@ -353,6 +495,60 @@ fn what_a_new_friend_wrote_before_is_there() {
     ana.knows(&[ben.me.id]);
     ana.turns(2);
     assert!(there());
+}
+
+/// Ana believes only what is signed twice. Eve promises her something, signs that twice, and later shows another diary
+/// without the promise, signed twice as well. She cannot take it back in secret: as without the switch, the promises of
+/// somebody who told two stories are worth nothing, and the page has the proof of what she did.
+#[test]
+fn nobody_takes_a_promise_back_in_secret() {
+    let ana = computer();
+    ana.engine.be_strict(true).expect("a store");
+    ana.turn();
+    let (me, mut eve, mut again) = (ana.engine.me(), Pen::new(1), Pen::new(1));
+    let e = eve.me.id;
+    ana.knows(&[e]);
+    let bind = |pen: &mut Pen, at: u64| {
+        let last = pen.lines.last().expect("a line").clone();
+        let sign = |message: &[u8]| pen.me.bind(message);
+        let body = popperpad_commons::bind::body(last.feed, last.seq, last.id, sign);
+        pen.write(at, "bind", body);
+    };
+    let owed = |lines: &[Entry]| {
+        ana.take(lines);
+        ana.turns(2);
+        ana.engine.book().owes(e, me)
+    };
+    eve.write(NOW - 100, "give", give(me, e, 40));
+    assert_eq!(owed(&eve.lines), 0, "signed once");
+    bind(&mut eve, NOW - 90);
+    assert_eq!(owed(&eve.lines[1..]), 40);
+    for text in ["a", "b", "c"] {
+        again.write(NOW - 100, "note", object! {"text" => text});
+    }
+    bind(&mut again, NOW - 80);
+    assert_eq!(owed(&again.lines), 0);
+    let line = ana.engine.store.entry(&eve.lines[0].id);
+    assert!(
+        line.expect("a store").is_some(),
+        "the promise is still there to be shown"
+    );
+    let told = ana.engine.store.forked().expect("a store");
+    assert_eq!(told, [e]);
+    let faults = &ana.engine.book().faults;
+    assert!(faults.iter().any(|fault| fault.who == e));
+    // The same as for somebody who never turned the switch on.
+    let bob = computer();
+    bob.turn();
+    bob.knows(&[e]);
+    bob.take(&eve.lines);
+    bob.turns(2);
+    assert_eq!(bob.engine.book().owes(e, me), 40);
+    bob.take(&again.lines);
+    bob.turns(2);
+    let book = bob.engine.book();
+    assert_eq!(book.owes(e, me), 0);
+    assert_eq!(&book.faults, faults);
 }
 
 /// Ben answers. While Ana's computer is asleep, Eve copies the answer and writes an earlier date on it. The thanks go to
@@ -596,25 +792,185 @@ fn answers_that_nobody_has_are_not_called_good() {
 }
 
 /// Eve has lost the file and misses every question. In the last window she fetches it from Ana again and answers all of
-/// them. That is one broken promise all the same.
+/// them. Whether the questions reached her late or she had to get the file back first looks the same to everybody, so it
+/// breaks no promise. It earns nothing either.
 #[test]
-fn answering_months_late_mends_nothing() {
+fn whatever_is_answered_months_late_earns_nothing() {
     let asked = RefCell::new(Vec::<Json>::new());
     let (ana, eve) = lost_file(20, |eve, order, question, now, show| {
         asked.borrow_mut().push(question.clone());
         if asked.borrow().len() < 20 {
             return Vec::new();
         }
-        let answer = |question: &Json| {
-            let raw = show(question);
-            let window = question.get("window").cloned();
-            let body = object! {"order" => order, "answer" => Ref::of(&raw), "window" => window};
-            eve.write(now, "deliver", body);
-            raw
-        };
-        asked.borrow().iter().map(answer).collect()
+        let asked = asked.borrow();
+        let answers = asked
+            .iter()
+            .map(|question| late_answer(eve, order, question, now, show));
+        answers.collect()
+    });
+    // She had shown it before, and the question of the last window came in time.
+    assert_eq!(record_of(&ana, eve), (2, 0));
+    let shelf = ana.rows("shelf");
+    let count = |name: &str| shelf[0].get(name).and_then(Json::as_u64);
+    assert_eq!((count("passed"), count("missed")), (Some(1), Some(19)));
+}
+
+fn late_answer(eve: &mut Pen, order: Ref, question: &Json, now: u64, show: Shown<'_>) -> Vec<u8> {
+    let raw = show(question);
+    let window = question.get("window").cloned();
+    let body = object! {"order" => order, "answer" => Ref::of(&raw), "window" => window};
+    eve.write(now, "deliver", body);
+    raw
+}
+
+/// Eve misses the first questions, fetches the file again and goes on as if nothing had been. She had seen the old ones
+/// when she answered new ones, so answering them months later mends nothing.
+#[test]
+fn who_answers_the_new_and_not_the_old_has_lost_the_file() {
+    let asked = RefCell::new(Vec::<Json>::new());
+    let (ana, eve) = lost_file(20, |eve, order, question, now, show| {
+        asked.borrow_mut().push(question.clone());
+        let asked = asked.borrow();
+        match asked.len() {
+            0..=5 => Vec::new(),
+            20 => asked
+                .iter()
+                .map(|question| late_answer(eve, order, question, now, show))
+                .collect(),
+            _ => vec![late_answer(eve, order, question, now, show)],
+        }
     });
     assert_eq!(record_of(&ana, eve).1, 1);
+}
+
+/// Olaf's questions have the right dates and arrive much later, because his computer was away or because he wants it to
+/// look as if Kim had lost the file. She is there all the time and answers each one as soon as she sees it.
+#[test]
+fn questions_that_arrive_late_break_no_promise() {
+    for (delay, asks) in [
+        (0, 6),
+        (EVERY + 5, 6),
+        (2 * EVERY + 5, 6),
+        (2 * EVERY + 5, 2),
+        (5 * EVERY, 4),
+    ] {
+        let kim = computer();
+        kim.turn();
+        let (mut olaf, data) = (Pen::new(1), bytes(500_000));
+        let (order, _, due) = kept(&kim, &mut olaf, &data, 12);
+        let mut waits: Vec<(u64, Entry)> = Vec::new();
+        for window in 0..asks {
+            let at = due + window * EVERY + 1;
+            let nonce = hex::encode([window as u8 + 1; 32]);
+            let question = object! {"order" => order.id, "window" => window, "nonce" => nonce};
+            // The first one comes at once. The next is late, and so is everything after it in his diary.
+            let late = due + EVERY + 1 + delay;
+            let shown = if window == 0 { at } else { at.max(late) };
+            waits.push((shown, olaf.write(at, "challenge", question)));
+        }
+        let mut now = NOW;
+        while now < due + 12 * EVERY {
+            now += 50;
+            kim.at(now);
+            while waits.first().is_some_and(|(at, _)| *at <= now) {
+                assert_eq!(kim.take(&[waits.remove(0).1]), 1);
+            }
+            kim.turn();
+            if now.is_multiple_of(1_000) {
+                let text = object! {"text" => "still here"};
+                kim.engine.say("note", text, &[], &[]).expect("a line");
+            }
+        }
+        let (kept, broken) = record_of(&kim, kim.engine.me());
+        assert_eq!(broken, 0, "{asks} questions, {delay} seconds late");
+        assert!(kept > 0);
+        let deal = kim.engine.book().deals[&order.id].clone();
+        let missed = deal
+            .windows
+            .values()
+            .filter(|state| **state == State::Missed);
+        assert_eq!(
+            missed.count() > 0,
+            delay > EVERY,
+            "whether it was about late ones"
+        );
+    }
+}
+
+/// Kim's computer is off for two windows. The questions of that time were asked in time, so that is not their owner's
+/// fault. She keeps the file, answers late what she missed, and goes on.
+#[test]
+fn a_keeper_who_was_away_goes_on() {
+    let kim = computer();
+    kim.turn();
+    let (mut olaf, data) = (Pen::new(1), bytes(500_000));
+    let (order, keep, due) = kept(&kim, &mut olaf, &data, 8);
+    let ask = |olaf: &mut Pen, window: u64| {
+        let nonce = hex::encode([window as u8 + 1; 32]);
+        let question = object! {"order" => order.id, "window" => window, "nonce" => nonce};
+        let when = if window == 3 {
+            EVERY * 9 / 10
+        } else {
+            EVERY / 2
+        };
+        olaf.write(due + window * EVERY + when, "challenge", question)
+    };
+    let mut waits: BTreeMap<u64, Entry> = BTreeMap::new();
+    for window in 0..8 {
+        let line = ask(&mut olaf, window);
+        waits.insert(line.at, line);
+    }
+    let mut now = NOW;
+    while now < due + 9 * EVERY {
+        now += 50;
+        // Away from the end of window 0 until the middle of window 3, before its question.
+        if (due + EVERY..due + 3 * EVERY + EVERY / 2 + 100).contains(&now) {
+            continue;
+        }
+        kim.at(now);
+        while waits.first_key_value().is_some_and(|(at, _)| *at <= now) {
+            let (_, line) = waits.pop_first().expect("a question");
+            assert_eq!(kim.take(&[line]), 1);
+        }
+        kim.turn();
+        if now < due + 8 * EVERY {
+            assert!(kim.engine.kept_file(&keep).is_some(), "at {}", now - due);
+        }
+    }
+    let deal = kim.engine.book().deals[&order.id].clone();
+    let done = |state: &&State| **state == State::Done;
+    assert_eq!(
+        (deal.windows.values().filter(done).count(), deal.late.len()),
+        (6, 2)
+    );
+    assert_eq!(record_of(&kim, kim.engine.me()).1, 0);
+}
+
+/// Kim said yes, but the pieces never came before the file had to be shown. Her computer lets go of it, and her page says
+/// so instead of waiting for ever.
+#[test]
+fn a_file_that_never_came_is_not_on_its_way_for_ever() {
+    let kim = computer();
+    kim.turn();
+    let (mut olaf, data) = (Pen::new(1), bytes(500_000));
+    let (keep, due) = (keep_of(&data, 12), NOW + EVERY);
+    let body = keep_body(&keep, kim.engine.me(), olaf.me.id, due);
+    let order = olaf.write(NOW - 1, "order", body);
+    kim.take(std::slice::from_ref(&order));
+    kim.turn();
+    kim.engine.go_first(&order.id).expect("a yes");
+    let look = || {
+        let wanted = kim.engine.store.missing(100).expect("a store").len();
+        let row = kim.rows("shelf")[0].clone();
+        let flag = |name: &str| row.get(name).and_then(Json::as_bool);
+        (wanted > 0, flag("here"), flag("gone"))
+    };
+    assert_eq!(look(), (true, Some(false), Some(false)));
+    kim.at(due + 10);
+    let text = object! {"text" => "hello"};
+    kim.engine.say("note", text, &[], &[]).expect("a line");
+    kim.turns(3);
+    assert_eq!(look(), (false, Some(false), Some(true)));
 }
 
 // --- random histories ------------------------------------------------------------------------------------------------
@@ -658,7 +1014,10 @@ fn view_of(book: &Ledger, me: Key, people: &[Key]) -> BTreeMap<String, String> {
         let stake = book.stake(me, *who, |deal| deal.covered);
         out.insert(format!("limit {who}"), format!("{stake:?}"));
     }
-    let mine = |order: &Order| order.author == me || order.to == Some(me);
+    let mine = |order: &Order| {
+        let known = |who: &Key| *who == me || people.contains(who);
+        (order.author == me || order.to == Some(me)) && known(&order.author)
+    };
     for (id, deal) in book.deals.iter().filter(|(_, deal)| mine(&deal.order)) {
         let helps: Vec<Ref> = deal.helps.iter().map(|help| help.line).collect();
         let what = (deal.state, deal.covered, helps, deal.thanked);
@@ -776,13 +1135,13 @@ fn random_history(seed: u64, late: bool) {
         }
         if step == 60 {
             flood(&ana, now);
+            if seed.is_multiple_of(4) {
+                flood_to(&ana, 110, now);
+            }
             ana.turn();
         }
     }
     ana.turns(5);
-    // What is searched for on the disk is there after a minute at the latest.
-    ana.clock.fetch_add(61, Ordering::SeqCst);
-    ana.turns(3);
     let feed = |who: &Key| ana.engine.store.feed(who, 0, 100_000).expect("a store");
     let lines: Vec<Arc<Entry>> = people.iter().flat_map(feed).collect();
     let reader = Full {

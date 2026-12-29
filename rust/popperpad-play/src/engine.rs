@@ -11,12 +11,13 @@ use crate::events::Events;
 use crate::second::Second;
 use popperpad_commons::bind;
 use popperpad_commons::entry::Draft;
+use popperpad_commons::host::seat_from;
 use popperpad_commons::moves::{self, Desk as HostDesk, Move};
 use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::page;
 use popperpad_commons::pages::{lines_named, First, Settle};
 use popperpad_commons::replay::{replay, Game, Need, Settlements};
-use popperpad_commons::rounds::{gather, part_of_seat, window, Facts, Seal, Step, World, SEAT};
+use popperpad_commons::rounds::{gather, part_of_seat, window, Facts, Seal, Step, World};
 use popperpad_commons::seed::Bytes;
 use popperpad_commons::terms::{self, Reward, Terms};
 use popperpad_commons::value::{bad, encode, reference};
@@ -25,6 +26,8 @@ use popperpad_core::json::{dumps, loads, Layout};
 use popperpad_kernels::write_answer;
 use popperpad_net::address::Address;
 use popperpad_net::Store;
+use std::cmp::Reverse;
+use std::collections::btree_map::Entry as Place;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, TryLockError};
 use std::path::Path;
@@ -37,6 +40,8 @@ use std::time::Duration;
 const PATIENCE: u64 = 60;
 /// A round is long enough for this many seals by one computer.
 const PARTS: u64 = 10;
+/// Computers that are on exchange their lines every twenty seconds, so within an hour there are 180 chances.
+const LONG: u64 = 3_600;
 /// Steps of one game in one go. A round needs four at most, so more would mean that something repeats itself.
 const MOST_STEPS: usize = 32;
 /// Seconds after which a computer that heard nothing counts as offline: a few exchanges in a row have failed.
@@ -52,6 +57,8 @@ const COPIES: &str = "copies";
 /// Lines that are sought for one game: as many as its two longest pages name. And for one that the owner only looks at.
 const MOST_SOUGHT: usize = 4_096;
 const MOST_LOOKED: usize = 1_024;
+/// Games that the owner only looks at for which lines are sought at a time.
+const MOST_LOOKED_AT: usize = 2;
 /// Bytes of copies in one line.
 const MOST_COPIED: usize = popperpad_commons::page::MAX_PAGE;
 /// Bytes of copies that are read for one game, and for all together: some ten thousand lines of each.
@@ -84,6 +91,16 @@ impl View {
     pub fn whole(&self) -> bool {
         let waits = |round: &popperpad_commons::replay::Round| !round.waiting_for.is_empty();
         !self.partly && self.game.needs.is_empty() && !self.game.rounds.iter().any(waits)
+    }
+
+    /// Whether a page of the host has rested for a long time on a line that nobody has handed over. Then it is not the
+    /// next exchange that is missing: somebody keeps the line back, and until it comes nobody can check the page.
+    #[must_use]
+    pub fn held_back(&self, now: u64) -> bool {
+        let line = |need: &Need| matches!(need, Need::Line(_));
+        let last = self.facts.host.values().map(|said| said.mark.at).max();
+        let long = last.is_some_and(|at| now >= at.saturating_add(LONG));
+        long && self.game.needs.iter().any(line)
     }
 }
 
@@ -143,10 +160,19 @@ struct Work {
     unread: BTreeSet<Ref>,
     /// Lines that games rest on beside those that the store brings for them.
     extra: BTreeMap<Ref, Extra>,
+    /// As a host: what was passed on for each game.
+    passed_on: BTreeMap<Ref, PassedOn>,
     /// How many such lines had been found when they were last looked at.
     spares: u64,
     /// When the memory was last cleared of people whom the disk has forgotten.
     swept: u64,
+}
+
+/// Lines of others that a host has passed on for a game, and how much they were.
+#[derive(Default)]
+struct PassedOn {
+    lines: BTreeSet<Ref>,
+    bytes: usize,
 }
 
 /// What the pages of one game name and what the store does not bring by itself.
@@ -256,6 +282,7 @@ impl Engine {
         let parts = store
             .setting("parts")?
             .map_or_else(BTreeMap::new, |text| read_parts(&text));
+        let books = Mutex::new(Books::new(store.me().id));
         Ok(Self {
             store,
             clock,
@@ -269,7 +296,7 @@ impl Engine {
             work: Mutex::default(),
             checks,
             second,
-            books: Mutex::default(),
+            books,
             bell: (Mutex::new(1), Condvar::new()),
             said: AtomicU64::new(0),
             unseen: AtomicBool::new(false),
@@ -800,7 +827,7 @@ impl Engine {
                 .contacts
                 .write()
                 .unwrap_or_else(PoisonError::into_inner) = contacts;
-            lock(&self.books).look_again(); // what they wrote before matters now
+            lock(&self.books).recount(); // what they wrote before matters now
         }
         *self.honored.write().unwrap_or_else(PoisonError::into_inner) = self.honored_hosts(now);
         let mut done = Ok(());
@@ -815,6 +842,7 @@ impl Engine {
         let extra = work.extra.len();
         let still: BTreeSet<Ref> = followed.iter().map(|known| known.terms.id).collect();
         work.extra.retain(|id, _| still.contains(id));
+        work.passed_on.retain(|id, _| still.contains(id));
         if work.extra.len() < extra {
             self.seek_all(&work);
         }
@@ -1009,9 +1037,7 @@ impl Engine {
             }
         }
         let mut lines = self.store.of_game(terms)?;
-        let strict = self.second.strict();
-        // Whatever is kept beside the diaries is not covered by a second signature.
-        if let Some(extra) = work.extra.get(&terms.id).filter(|_| !strict) {
+        if let Some(extra) = work.extra.get(&terms.id) {
             lines.extend(extra.lines.values().cloned());
             if !extra.names.is_empty() {
                 let spares = self.store.spares().into_iter();
@@ -1022,11 +1048,8 @@ impl Engine {
                 );
             }
         }
-        // Whoever broke the first signature can make anybody look as if they told two stories, so then it proves nothing.
-        let split = match strict {
-            true => BTreeSet::new(),
-            false => self.store.forked()?.into_iter().collect(),
-        };
+        // For an owner who is strict the store only keeps two stories if both are covered.
+        let split = self.store.forked()?.into_iter().collect();
         let believed = lines
             .iter()
             .map(AsRef::as_ref)
@@ -1121,7 +1144,7 @@ impl Engine {
                 Need::Bytes(_) => None,
             })
             .collect();
-        if wanted.is_empty() || self.second.strict() {
+        if wanted.is_empty() {
             return Ok(false);
         }
         // The pages of the round that cannot be read, and what comes after it.
@@ -1136,7 +1159,19 @@ impl Engine {
                 && !facts.vouched.contains_key(line)
                 && !facts.outside.contains_key(line)
         });
-        let copied: usize = work.extra.values().map(|extra| extra.bytes).sum();
+        // Games that the owner only looks at have a part of their own, so they take no room from the others.
+        let looks = |id: &Ref| {
+            self.game(id)
+                .is_none_or(|known| self.only_looked(&known.terms))
+        };
+        let looked = looks(&id);
+        let alike = work.extra.iter().filter(|(id, _)| looks(id) == looked);
+        let copied: usize = alike.map(|(_, extra)| extra.bytes).sum();
+        let most = if looked {
+            MOST_LOOKED_AT * COPIES_OF_ONE
+        } else {
+            MOST_COPIES
+        };
         let extra = work.extra.entry(id).or_default();
         let before = (extra.lines.len(), extra.names.len());
         for name in &wanted {
@@ -1144,12 +1179,12 @@ impl Engine {
                 extra.lines.insert(*name, line);
             }
         }
-        self.read_copies(extra, facts, MOST_COPIES.saturating_sub(copied))?;
-        let most = if self.only_looked(&facts.terms) {
-            MOST_LOOKED
-        } else {
-            MOST_SOUGHT
-        };
+        // A line that comes alone or in a copy is not covered by a second signature, so nobody who asks for that wants it.
+        if self.second.strict() {
+            return Ok(extra.lines.len() > before.0);
+        }
+        self.read_copies(extra, facts, most.saturating_sub(copied))?;
+        let most = if looked { MOST_LOOKED } else { MOST_SOUGHT };
         let lines = &extra.lines;
         extra.names.retain(|name| !lines.contains_key(name));
         let missing = wanted.into_iter().filter(|name| !lines.contains_key(name));
@@ -1162,11 +1197,20 @@ impl Engine {
         Ok(found)
     }
 
+    /// Tell the store which lines to ask others for.
     fn seek_all(&self, work: &Work) {
-        let names = work
+        let seen = |id: &Ref| match self.game(id) {
+            Some(known) if !self.only_looked(&known.terms) => None,
+            _ => Some(self.part(id).unwrap_or_default().seen),
+        };
+        let lacks = work
             .extra
             .iter()
-            .map(|(id, extra)| (*id, extra.names.clone()));
+            .filter(|(_, extra)| !extra.names.is_empty());
+        let chosen = who_seeks(lacks.map(|(id, _)| (*id, seen(id))).collect());
+        let names = chosen
+            .into_iter()
+            .map(|id| (id, work.extra[&id].names.clone()));
         self.store.seek(names.collect());
     }
 
@@ -1206,16 +1250,18 @@ impl Engine {
 
     /// As a host, pass on the lines that my pages rest on whose authors contradict themselves. Somebody who fills other
     /// people's space with contradictions could otherwise keep them from reading the game.
-    fn copy_split(&self, view: &View) -> Result<()> {
+    fn copy_split(&self, work: &mut Work, view: &View) -> Result<()> {
         let facts = &view.facts;
         let split: BTreeSet<Key> = self.store.forked()?.into_iter().collect();
         if split.is_empty() {
             return Ok(());
         }
-        let slot = facts.terms.id.to_string();
-        let before = self.store.private(COPIES, &slot)?.unwrap_or_default();
-        let mut done: BTreeSet<Ref> = before.as_chunks().0.iter().map(|name| Ref(*name)).collect();
-        let mut wanted: Vec<Ref> = Vec::new();
+        let id = facts.terms.id;
+        let passed = match work.passed_on.entry(id) {
+            Place::Occupied(passed) => passed.into_mut(),
+            Place::Vacant(place) => place.insert(self.passed_on(&id)?),
+        };
+        let mut wanted: BTreeSet<Ref> = BTreeSet::new();
         let mut quoted: BTreeMap<Key, u64> = BTreeMap::new();
         for round in &view.game.rounds {
             let settle = round.settle.as_ref();
@@ -1226,7 +1272,7 @@ impl Engine {
             }
             let pages = [Some(round.first.json()), settle.map(Settle::json)];
             for (who, line) in pages.iter().flatten().flat_map(lines_named) {
-                if done.contains(&line) {
+                if passed.lines.contains(&line) {
                     continue;
                 }
                 let who = match who {
@@ -1234,7 +1280,7 @@ impl Engine {
                     None => self.store.entry(&line)?.map(|line| line.feed),
                 };
                 if who.is_some_and(|who| split.contains(&who)) {
-                    wanted.push(line);
+                    wanted.insert(line);
                 }
             }
         }
@@ -1250,7 +1296,7 @@ impl Engine {
         }
         let mut raws = Vec::new();
         for line in wanted {
-            if done.contains(&line) {
+            if passed.lines.contains(&line) {
                 continue;
             }
             let Some(entry) = self.store.line(&line)? else {
@@ -1260,15 +1306,38 @@ impl Engine {
                 break; // the rest goes into the next one
             }
             raws.extend_from_slice(&entry.raw);
-            done.insert(line);
+            passed.lines.insert(line);
         }
-        if raws.is_empty() {
+        // Nobody reads more than that for one game.
+        if raws.is_empty() || passed.bytes + raws.len() > COPIES_OF_ONE {
             return Ok(());
         }
-        let body = object! {"game" => facts.terms.id, "copies" => Ref::of(&raws)};
-        let done: Vec<u8> = done.iter().flat_map(|line| line.0).collect();
-        self.say("copies", body, &[raws], &[(COPIES, &slot, done)])?;
-        Ok(())
+        passed.bytes += raws.len();
+        let body = object! {"game" => id, "copies" => Ref::of(&raws)};
+        let said = self.say("copies", body, &[raws], &[]);
+        if said.is_err() {
+            work.passed_on.remove(&id); // it was not passed on after all
+        }
+        said.map(|_| ())
+    }
+
+    /// What this host has passed on for a game so far, from its own diary.
+    fn passed_on(&self, game: &Ref) -> Result<PassedOn> {
+        let me = self.me();
+        let mut out = PassedOn::default();
+        let copies = self.store.of_kind_in(COPIES, game)?;
+        for line in copies.iter().filter(|line| line.feed == me) {
+            let name = line.body.get("copies").map(reference).transpose()?;
+            let Some(raw) = name.and_then(|name| self.blob(&name)) else {
+                continue;
+            };
+            out.bytes += raw.len();
+            for line in popperpad_net::wire::lines(&raw) {
+                let line = popperpad_commons::entry::read(line);
+                out.lines.extend(line.map(|line| line.id));
+            }
+        }
+        Ok(out)
     }
 
     fn run(&self, work: &mut Work, terms: &Terms) -> Result<()> {
@@ -1301,7 +1370,7 @@ impl Engine {
                         }
                     }
                     if terms.host == self.me() && self.steady(now) {
-                        self.copy_split(&view)?;
+                        self.copy_split(work, &view)?;
                     }
                 }
                 let host = terms.host == self.me();
@@ -1453,16 +1522,30 @@ impl Engine {
     /// Whether the owner has done enough checked work in the frontiers that these terms count toward a seat.
     pub(crate) fn earned_elsewhere(&self, terms: &Terms) -> bool {
         let me = self.me();
-        let parts = self.games().into_iter().filter_map(|known| {
+        let mut rows = Vec::new();
+        for known in self.games() {
             let counts = known.terms.dealt() && terms.honors.contains(&known.terms.host);
-            let view = known
+            let Some(view) = known
                 .view
                 .as_ref()
-                .filter(|view| counts && !view.game.halted)?;
-            let units = view.game.history.earned.get(&me)?;
-            Some(part_of_seat(*units, known.terms.bar))
-        });
-        parts.fold(0, u64::saturating_add) >= SEAT
+                .filter(|view| counts && !view.game.halted)
+            else {
+                continue;
+            };
+            // The host has to show each round of work by itself, so that is how it is counted.
+            for round in &view.game.rounds {
+                let Some(Settle::Paid(page)) = &round.settle else {
+                    continue;
+                };
+                let mine = page.results.iter().filter(|(who, ..)| *who == me);
+                let units: u64 = mine.map(|row| row.3).sum();
+                rows.push((
+                    part_of_seat(units, known.terms.bar),
+                    (known.terms.id, round.n),
+                ));
+            }
+        }
+        seat_from(0, rows).is_some()
     }
 
     /// Seal the best answer as soon as there is one, seal again when it got better, and open it when that is safe.
@@ -1594,6 +1677,17 @@ type Due = (Move, Vec<Vec<u8>>, Vec<(&'static str, String, Vec<u8>)>);
 
 fn names(step: &Move, raw: &[u8]) -> bool {
     step.body.get("answer").and_then(Json::as_str) == Some(Ref::of(raw).to_string().as_str())
+}
+
+/// For which games lines are sought, if each comes with the time at which the owner last looked at it, or `None` if they
+/// do more than that. The store has room for the lines of eight games at least. Games that are only looked at get two of
+/// these places, so they never take the room of the others.
+fn who_seeks(mut games: Vec<(Ref, Option<u64>)>) -> Vec<Ref> {
+    games.sort_by_key(|(_, seen)| Reverse(*seen));
+    let mine = games.iter().filter(|(_, seen)| seen.is_none());
+    let looks = games.iter().filter(|(_, seen)| seen.is_some());
+    let chosen = mine.chain(looks.take(MOST_LOOKED_AT));
+    chosen.map(|(id, _)| *id).collect()
 }
 
 fn plan_round(terms: &Terms, now: u64) -> u64 {
@@ -1728,5 +1822,23 @@ impl Engine {
             eprintln!("popperpad: {error}");
             *last = Some(error.message.clone());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stranger can announce any number of games. Looking at many of them leaves the owner's own games their room.
+    #[test]
+    fn games_that_are_only_looked_at_take_two_places() {
+        let game = |n: u8| Ref([n; 32]);
+        let looked = (0..20).map(|n| (game(n), Some(100 + u64::from(n))));
+        let mine = (30..35).map(|n| (game(n), None));
+        let chosen = who_seeks(looked.clone().chain(mine).collect());
+        let chosen: BTreeSet<Ref> = chosen.into_iter().collect();
+        let wanted: Vec<Ref> = [18, 19].into_iter().chain(30..35).map(game).collect();
+        assert_eq!(chosen, wanted.into_iter().collect());
+        assert_eq!(who_seeks(looked.collect()), [game(19), game(18)]);
     }
 }

@@ -248,9 +248,10 @@ fn a_seat_rests_when_its_work_does_not_come() {
             missed: vec![],
             missing: vec![],
             paid: vec![],
+            late: false,
             upto: Upto::default(),
         };
-        history.settled(&First::Deal(deal), &Settle::Paid(paid), n + 1, false);
+        history.settled(&First::Deal(deal), &Settle::Paid(paid), n + 1);
     }
     // One of twelve seats at first. While the eleven rest, they share the one place in the lobby.
     assert_eq!(hers, [1, 6, 1, 6, 6, 1, 6, 6, 6, 6, 1]);

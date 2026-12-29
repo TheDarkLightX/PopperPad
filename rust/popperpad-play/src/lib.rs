@@ -9,6 +9,7 @@ pub mod counter;
 pub mod crew;
 pub mod demo;
 pub mod desk;
+mod diaries;
 pub mod engine;
 pub mod events;
 pub mod node;

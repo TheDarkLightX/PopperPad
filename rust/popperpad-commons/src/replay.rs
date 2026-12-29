@@ -4,7 +4,7 @@
 //! have named. The first page that fails ends the game for this reader: earlier rounds stand, the difference is shown,
 //! and nothing after it counts. A reader who lacks a line that a page names or rests on waits and blames nobody.
 
-use crate::facts::{Reach, Said, Shown, Step, Table, World};
+use crate::facts::{Mark, Reach, Said, Shown, Step, Table, World};
 use crate::host::{MOST_PROOFS, MOST_SHOWN};
 use crate::name::{Key, Ref};
 use crate::page;
@@ -132,8 +132,8 @@ impl Game {
                 self.needs.push(need);
                 return false;
             }
-            Stop::Wrong => (wrong, vec![line]),
-            Stop::TooSoon => (Broke::TooSoon, vec![line]),
+            Stop::Wrong | Stop::Unseen(Blame::Wrong) => (wrong, vec![line]),
+            Stop::TooSoon | Stop::Unseen(Blame::TooSoon) => (Broke::TooSoon, vec![line]),
             Stop::LeftOut(other) => (Broke::LeftOut, vec![line, other]),
         };
         self.mark(host, what, round, lines);
@@ -148,6 +148,15 @@ pub(crate) enum Stop {
     Wrong,
     TooSoon,
     LeftOut(Ref),
+    /// The page says that something came in time, and nothing here shows it. A line that is missing here may.
+    Unseen(Blame),
+}
+
+/// What it is if nothing is missing.
+#[derive(Clone, Copy)]
+pub(crate) enum Blame {
+    Wrong,
+    TooSoon,
 }
 
 impl From<Error> for Stop {
@@ -219,15 +228,102 @@ impl Judge<'_> {
     }
 
     /// The page also rests on everything that its witnesses wrote before the lines it names. As long as some of that is
-    /// missing here, a page that looks wrong may be right, and nobody is blamed. A page that fits all the same is
-    /// accepted: whoever holds the missing lines can still show that it is wrong.
+    /// missing here, something may have come in time without this reader knowing, and nobody is blamed for saying so.
+    ///
+    /// That is all a missing line can explain. No line takes back a stamp that is here, so whoever passes over an answer
+    /// that others confirmed is blamed all the same. Otherwise a host could protect itself with a line that it never
+    /// shows to anybody.
     fn fair<T>(&self, judged: Result<T, Stop>) -> Result<T, Stop> {
         judged.map_err(|why| match (why, self.gap()) {
-            (Stop::Wrong | Stop::TooSoon | Stop::LeftOut(_), Some(missing)) => {
-                Stop::Need(Need::Line(missing))
-            }
+            (Stop::Unseen(_), Some(missing)) => Stop::Need(Need::Line(missing)),
             (why, _) => why,
         })
+    }
+
+    /// What a settlement passes over although everybody can see that it was there. This is looked at before anything
+    /// else, because it can be shown whatever is missing here: a host must not escape by naming a line that nobody gets.
+    fn omitted(&self, round: &Round, settle: &Settle) -> Result<(), Stop> {
+        let (facts, n) = (self.facts, self.n);
+        let span = window(&facts.terms, n);
+        let sure = |line: &Ref, before: u64| {
+            facts.arrived(line, before, &self.reach) && self.could_be_had(line, before)
+        };
+        match (&round.first, settle) {
+            (First::Deal(deal), Settle::Paid(page)) => {
+                let named: BTreeSet<(Key, u64)> =
+                    page.results.iter().map(|row| (row.0, row.1)).collect();
+                let missed: BTreeSet<Key> = page.missed.iter().map(|row| row.0).collect();
+                let rows = facts.results.get(&n).into_iter().flatten();
+                for ((who, shard), lines) in rows {
+                    let dealt = || {
+                        let mut deals = deal.dealt.iter();
+                        deals.any(|(whose, shards)| whose == who && shards.contains(shard))
+                    };
+                    // Which patch an answer that failed belongs to shows only when its line is here.
+                    if named.contains(&(*who, *shard)) || missed.contains(who) || !dealt() {
+                        continue;
+                    }
+                    let mut lines = lines.iter().map(|said| said.mark.id);
+                    if let Some(line) = lines.find(|line| sure(line, span.due)) {
+                        return Err(Stop::LeftOut(line));
+                    }
+                }
+            }
+            (First::Lock(lock), Settle::Scored(page)) => {
+                if page.void != Some(Void::Lock) && facts.terms.drawn() {
+                    self.drops_omitted(lock, page)?;
+                }
+                let late = facts.may_be_late(&round.first_line, span.shown, &self.reach);
+                if late || page.void == Some(Void::Draw) {
+                    return Ok(());
+                }
+                let scores = page.scores.iter().map(|row| row.0);
+                let named: BTreeSet<Key> =
+                    scores.chain(page.missed.iter().map(|row| row.0)).collect();
+                for (_, seal) in lock.seals.iter().filter(|(who, _)| !named.contains(who)) {
+                    let Some(seal) = facts.sealed.get(seal) else {
+                        continue;
+                    };
+                    for (said, due) in facts.openings(n, seal) {
+                        if sure(&said.mark.id, due) {
+                            // A lock that is not clear has to wait when somebody has opened an answer.
+                            return Err(match page.void {
+                                Some(Void::Lock) => Stop::TooSoon,
+                                _ => Stop::LeftOut(said.mark.id),
+                            });
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The same for the values of a draw.
+    fn drops_omitted(&self, lock: &Lock, page: &Scored) -> Result<(), Stop> {
+        let (facts, n) = (self.facts, self.n);
+        let drop = window(&facts.terms, n).drop;
+        let named: BTreeSet<Key> = page.drops.iter().map(|(who, _)| *who).collect();
+        for (who, pledge) in lock.pledges.iter().filter(|(who, _)| !named.contains(who)) {
+            let Some(pledge) = facts.pledge(who, pledge) else {
+                continue;
+            };
+            let lines = facts.drops.get(&n).and_then(|rows| rows.get(who));
+            for said in lines.into_iter().flatten() {
+                let counts = facts.drop_seen(&said.mark, drop, &self.reach)
+                    && fits(self.history, pledge, n, &said.what);
+                if counts && self.drop_could_be_had(&said.mark, drop) {
+                    return Err(Stop::LeftOut(said.mark.id));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn drop_could_be_had(&self, drop: &Mark, before: u64) -> bool {
+        self.facts.witnesses_of_drop(drop, before) >= self.facts.terms.few()
+            || self.facts.host_had(&drop.id, before, &self.reach)
     }
 
     /// What the page passed over without proof, if nothing is missing here that could explain it.
@@ -262,8 +358,15 @@ impl Judge<'_> {
             .into_iter()
             .flatten()
             .find(|said| said.mark.id == *line);
-        let in_time = |said: &&Said<T>| self.facts.arrived(&said.mark.id, before, &self.reach);
-        said.filter(in_time).ok_or(Stop::Wrong)
+        let said = said.ok_or(Stop::Wrong)?;
+        self.in_time(line, before)?;
+        Ok(said)
+    }
+
+    /// A page may only say that something came in time if a stamp shows it.
+    fn in_time(&self, line: &Ref, before: u64) -> Result<(), Stop> {
+        let arrived = self.facts.arrived(line, before, &self.reach);
+        arrived.then_some(()).ok_or(Stop::Unseen(Blame::Wrong))
     }
 
     fn here(&self, line: &Ref) -> Result<(), Stop> {
@@ -552,7 +655,8 @@ impl Judge<'_> {
             }
             for line in lines.iter().map(|said| &said.mark.id) {
                 self.passed_over(line, due)?;
-                if missing.contains(line) && facts.arrived(line, due, &self.reach) {
+                if missing.contains(line) {
+                    self.in_time(line, due)?;
                     absent.insert(*line);
                 }
             }
@@ -563,6 +667,7 @@ impl Judge<'_> {
             n,
             &counted,
             absent,
+            page.late,
             upto,
             self.world,
         ))
@@ -596,12 +701,15 @@ impl Judge<'_> {
         } else {
             at_most
         };
+        if page.void != Some(Void::Lock) && shown != Shown::InTime {
+            return Err(Stop::Unseen(match shown {
+                Shown::Unclear => Blame::TooSoon,
+                _ => Blame::Wrong,
+            }));
+        }
         heard.unlocked = shown != Shown::InTime;
         if !heard.unlocked && facts.terms.drawn() {
             self.drops(lock, page, &mut heard)?;
-        }
-        if shown == Shown::Unclear && page.void != Some(Void::Lock) {
-            return Err(Stop::TooSoon);
         }
         let drawn = facts.terms.drawn() && !heard.unlocked;
         let void = drawn && heard.drops.len() < facts.terms.few();
@@ -613,9 +721,7 @@ impl Judge<'_> {
         for seal in seals.filter(|_| at_most != Shown::Late && !void) {
             let lines = || facts.openings(n, seal);
             if let Some((said, due)) = lines().find(|(said, _)| named.contains(&said.mark.id)) {
-                if !facts.arrived(&said.mark.id, due, &self.reach) {
-                    return Err(Stop::Wrong);
-                }
+                self.in_time(&said.mark.id, due)?;
                 self.latest(lines(), &said.mark.id)?;
                 heard.opened.push((*seal, *said));
                 continue;
@@ -636,7 +742,8 @@ impl Judge<'_> {
                         (Stop::LeftOut(_), Shown::Unclear | Shown::Late) => Stop::TooSoon,
                         (stop, _) => stop,
                     })?;
-                if missing.contains(line) && facts.arrived(line, due, &self.reach) {
+                if missing.contains(line) {
+                    self.in_time(line, due)?;
                     heard.missing.insert(*line);
                 }
             }
@@ -661,13 +768,14 @@ impl Judge<'_> {
             let pledge = facts.pledge(who, pledge).ok_or(Stop::Wrong)?;
             let lines = facts.drops.get(&n).and_then(|rows| rows.get(who));
             let lines = lines.unwrap_or(&empty);
-            let counts = |said: &&Said<_>| {
-                facts.drop_seen(&said.mark, drop, &self.reach)
-                    && fits(self.history, pledge, n, &said.what)
-            };
+            let right = |said: &&Said<_>| fits(self.history, pledge, n, &said.what);
+            let seen = |said: &&Said<_>| facts.drop_seen(&said.mark, drop, &self.reach);
             if let Some(line) = named.get(who) {
                 let said = lines.iter().find(|said| said.mark.id == *line);
-                let said = said.filter(counts).ok_or(Stop::Wrong)?;
+                let said = said.filter(right).ok_or(Stop::Wrong)?;
+                if !seen(&said) {
+                    return Err(Stop::Unseen(Blame::Wrong));
+                }
                 heard.drops.push(Drop {
                     who: *who,
                     line: *line,
@@ -678,9 +786,8 @@ impl Judge<'_> {
             if !facts.may_strike(who, drop, &self.reach) {
                 return Err(Stop::TooSoon);
             }
-            for said in lines.iter().filter(counts) {
-                let had = facts.witnesses_of_drop(&said.mark, drop) >= facts.terms.few();
-                if had || facts.host_had(&said.mark.id, drop, &self.reach) {
+            for said in lines.iter().filter(right).filter(seen) {
+                if self.drop_could_be_had(&said.mark, drop) {
                     return Err(Stop::LeftOut(said.mark.id));
                 }
                 self.unheard.get_or_insert(said.mark.id);
@@ -799,6 +906,7 @@ fn settled(game: &mut Game, facts: &Facts, n: u64, said: &Said<Ref>, world: &dyn
             },
             unheard: None,
         };
+        judge.omitted(round, &settle)?;
         judge.grounds()?;
         let mine = match (&round.first, &settle) {
             (First::Deal(deal), Settle::Paid(page)) => {
@@ -833,7 +941,6 @@ fn settled(game: &mut Game, facts: &Facts, n: u64, said: &Said<Ref>, world: &dyn
     if let Some(other) = unheard {
         game.mark(terms.host, Broke::Unheard, n, vec![line, other]);
     }
-    let mut late = false;
     if let Settle::Paid(page) = &settle {
         let deal_line = game.rounds[at].first_line;
         let reach = Reach {
@@ -841,9 +948,9 @@ fn settled(game: &mut Game, facts: &Facts, n: u64, said: &Said<Ref>, world: &dyn
             own: said.mark.seq,
         };
         let work = matches!(&game.rounds[at].first, First::Deal(deal) if !deal.dealt.is_empty());
-        late = facts.dealt_late(&deal_line, n, &reach);
-        // A host can rest its page on an old line of a witness. The mark goes by everything that is known here.
-        if work && (late || facts.dealt_late(&deal_line, n, &facts.everything())) {
+        // A host that does not call its deal late, or rests its page on an old line of a witness, is marked all the same.
+        let late = |reach| facts.dealt_late(&deal_line, n, reach);
+        if work && (page.late || late(&reach) || late(&facts.everything())) {
             game.mark(terms.host, Broke::LateDeal, n, vec![deal_line]);
         }
     }
@@ -875,7 +982,7 @@ fn settled(game: &mut Game, facts: &Facts, n: u64, said: &Said<Ref>, world: &dyn
     }
     let next = game.rounds.len() as u64;
     let first = &game.rounds[at].first;
-    game.history.settled(first, &settle, next, late);
+    game.history.settled(first, &settle, next);
     game.rounds[at].settle = Some(settle);
     true
 }

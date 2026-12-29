@@ -478,6 +478,12 @@ impl Swap {
     }
 }
 
+/// Whether a line says anything about swaps. One that breaks the form counts as if it had not been written.
+#[must_use]
+pub fn counts(line: &Entry) -> bool {
+    matches!(Swap::read(line), Ok(Some(_)))
+}
+
 fn said<'a>(line: &'a Entry, kind: &str, names: &[&str]) -> Result<Fields<'a>> {
     if line.kind != kind {
         return bad(format!("this line is not of the kind {kind}"));
@@ -539,8 +545,12 @@ pub struct Deal {
     /// A request to anybody: the first line with an answer that its author thanked for. An answer is public as soon as it
     /// is there, and everybody can hand in a copy of it. So only this one says whose work it was.
     pub thanked: Option<Ref>,
-    /// Kept file: missed windows whose question got a right answer within one more window. Then the file was not lost.
+    /// Kept file: missed windows whose question got a right answer all the same. They are not paid, and they do not show
+    /// that the file was lost: nobody but the keeper can know when a question arrived.
     pub late: BTreeSet<u64>,
+    /// Kept file: until when an answer to a question that is still open or was missed can show that. For ever, unless the
+    /// keeper answered a later question first. Whoever did that had this one too, and has one more window.
+    pub grace: BTreeMap<u64, u64>,
     /// Kept file: windows that count because the owner did not ask.
     pub silent: u64,
     /// Kept file: windows without a question that do not count, because the keeper had failed the question before.
@@ -561,6 +571,7 @@ impl Deal {
             windows: BTreeMap::new(),
             thanked: None,
             late: BTreeSet::new(),
+            grace: BTreeMap::new(),
             silent: 0,
             void: 0,
         }
@@ -909,6 +920,14 @@ impl Ledger {
         self.pot(holder, issuer).map_or(&[], |pot| &pot.items)
     }
 
+    /// Where promises came from: (who made them, from whom they came, who got them, why). Only those that are covered.
+    pub fn came(&self) -> impl Iterator<Item = (Key, Key, Key, Why)> + '_ {
+        self.pots.iter().flat_map(|((holder, issuer), pot)| {
+            let items = pot.items.iter().filter(|item| item.why.adds());
+            items.map(|item| (*issuer, item.who, *holder, item.why))
+        })
+    }
+
     fn put(&mut self, pair: Pair, why: Why, who: Key, amount: u64, line: Ref) {
         self.pots.entry(pair).or_default().items.push(Item {
             why,
@@ -1176,17 +1195,24 @@ impl Desk<'_> {
                 .rule(to, mine(Some(window)), before, asked.line, check)
                 .note(deal);
             deal.windows.insert(window, state);
-            if state == State::Missed {
-                // One more window, as long as `Task::Late` asks for it. Whoever fetches the file again months later had lost it.
-                let last = before.saturating_add(keep.every);
-                let after = mine(Some(window)).iter();
-                let after = after.filter(|mine| (before..last).contains(&mine.at));
-                let mut after = after.filter_map(|mine| mine.answer).take(MAX_TRIES);
-                let right =
-                    |answer| matches!(self.checked(asked.line, answer, check), Some(Some(_)));
-                if after.any(right) {
-                    deal.late.insert(window);
-                }
+            if !matches!(state, State::Open | State::Missed) {
+                continue;
+            }
+            let later = deal.asked.range(window + 1..);
+            let later = later.flat_map(|(window, _)| mine(Some(*window)));
+            let last = later
+                .map(|mine| mine.at)
+                .min()
+                .map_or(u64::MAX, |seen| seen.max(before).saturating_add(keep.every));
+            let tries = mine(Some(window));
+            if tries.len() < MAX_TRIES {
+                deal.grace.insert(window, last);
+            }
+            let after = tries.iter().take(MAX_TRIES);
+            let after = after.filter(|mine| (before..last).contains(&mine.at));
+            let right = |answer| matches!(self.checked(asked.line, answer, check), Some(Some(_)));
+            if state == State::Missed && after.filter_map(|mine| mine.answer).any(right) {
+                deal.late.insert(window);
             }
         }
         // A question for a window that is over would already be in the owner's feed. Windows without one count from the
@@ -1578,9 +1604,6 @@ pub enum Task {
     Ask,
     /// Everybody agreed: publish `circle` with `close`.
     Close,
-    /// Do no more for this file, because its owner has fallen silent ([`Ledger::quiet`]). After one more whole window of
-    /// silence its space can be used for something else, and nobody will hold that against the keeper.
-    Stop,
 }
 
 /// Something one person should do. Asking twice gives the same list, so a restart loses nothing.
@@ -1593,29 +1616,6 @@ pub struct Duty {
     pub window: Option<u64>,
     /// The question to answer.
     pub nonce: Option<Bytes>,
-}
-
-impl Ledger {
-    /// Kept file: the first window that is over at `now` although its owner neither asked in it nor wrote anything
-    /// since.
-    ///
-    /// Such a window is not paid yet, and the owner can still put a question with an old date into it, which nobody can
-    /// answer in time any more. A keeper who stops here loses the pay of this one window at most. One who goes on loses
-    /// another with every window. Once the owner writes again, it is settled what was asked, and keeping can go on.
-    ///
-    /// No line can show that a question was dated in time and sent too late. That costs a keeper one window as well, and
-    /// only the keeper's own computer can tell, so whoever was awake and still missed one should stop too.
-    #[must_use]
-    pub fn quiet(&self, order: &Ref, now: u64) -> Option<u64> {
-        let deal = self.deals.get(order)?;
-        let keep = deal.order.keep.as_ref()?;
-        let last = self.feeds.get(&deal.order.author)?.at;
-        let (heard, over) = (
-            keep.ended(deal.order.due, last),
-            keep.ended(deal.order.due, now),
-        );
-        (heard..over).find(|window| !deal.asked.contains_key(window))
-    }
 }
 
 /// What `me` should do at `now`, soonest first. Work that is not covered is left out: it might never be paid.
@@ -1645,29 +1645,18 @@ pub fn duties(book: &Ledger, me: Key, now: u64) -> Vec<Duty> {
         if mine && try_again {
             add(Task::Show, order.due, None, Some(shelf::opening(id)));
         }
-        // No question can be open then: it would be from an earlier window, and its time is over.
-        let quiet = mine.then(|| book.quiet(id, now)).flatten();
-        if let Some(window) = quiet {
-            if deal.state == State::Running {
-                let end = order.due + keep.times * keep.every;
-                add(Task::Stop, end, Some(window), None);
-            }
-            continue;
-        }
         for (window, asked) in deal.asked.iter().filter(|_| mine) {
             if deal.windows.get(window) == Some(&State::Open) {
                 let before = keep.answer_before(asked.at);
                 add(Task::Answer, before, Some(*window), Some(asked.nonce));
             }
-            let open = matches!(deal.windows.get(window), Some(State::Open | State::Missed));
-            let over = keep.answer_before(asked.at);
-            if open && now >= over && !deal.late.contains(window) {
-                add(
-                    Task::Late,
-                    over + keep.every,
-                    Some(*window),
-                    Some(asked.nonce),
-                );
+            let grace = deal
+                .grace
+                .get(window)
+                .filter(|_| !deal.late.contains(window));
+            if let Some(last) = grace.filter(|_| now >= keep.answer_before(asked.at)) {
+                let end = order.due + (keep.times + 1) * keep.every;
+                add(Task::Late, end.min(*last), Some(*window), Some(asked.nonce));
             }
         }
         // Ask in every window, heard from or not: a keeper who was silent can still add a line with an old date.

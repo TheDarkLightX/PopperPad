@@ -72,7 +72,9 @@ function whole(it, part) {
         h(
           "p",
           { class: "muted waiting" },
-          "Some pages of this problem are still on their way. What you see here may be a little behind.",
+          it.held_back
+            ? "The host's last page rests on something that nobody has handed over yet. Until it comes, nobody can check that page, so don't count on it."
+            : "Some pages of this problem are still on their way. What you see here may be a little behind.",
         ),
       h("div", { class: "stage" }, stage(it)),
     ),
@@ -572,7 +574,7 @@ function placed(it) {
       ? [
           `Newcomers share ${num(places)} places a round, and whoever has waited longest goes first. `,
           resting
-            ? "Most of your last patches didn't come back, so your own place rests for a round or more."
+            ? "Too few patches on your own place came back last time, so it rests for a round or more."
             : `You get a place of your own after ${many(patches, "more checked patch", "more checked patches")}.`,
         ]
       : [

@@ -27,7 +27,7 @@ const SOON: u64 = 300;
 /// The lines with a second signature of one feed: (number, name).
 type Binds = Vec<(u64, Ref)>;
 /// The last line of a feed, and what was covered when it was the last one.
-type Seen = (Ref, Option<Arc<Chain>>);
+type Seen = ((Ref, u64), Option<Arc<Chain>>);
 
 #[derive(Default)]
 pub struct Second {
@@ -116,37 +116,46 @@ impl Second {
 
     fn chain(&self, store: &Store, feed: &Key) -> Option<Arc<Chain>> {
         let head = store.head(feed).ok().flatten()?;
+        let split = head.split.is_some();
+        // Every new line of theirs changes one of these, also one beside the first chain.
+        let now = (head.id, head.bytes);
         let before = lock(&self.chains).get(feed).cloned();
         let before = match before {
-            Some((last, chain)) if last == head.id => return chain,
+            Some((then, chain)) if then == now => return chain,
             Some((_, chain)) => chain,
             None => None,
         };
-        let chain = self.work_out(store, feed, before);
-        lock(&self.chains).insert(*feed, (head.id, chain.clone()));
+        let chain = self.work_out(store, feed, before, split);
+        lock(&self.chains).insert(*feed, (now, chain.clone()));
         chain
     }
 
-    /// The signature that covers most, of those that hold. Whoever can forge the first signature can send any number of
-    /// worthless ones, so each is looked at once and then forgotten.
+    /// The signature that covers most, of those that hold. If somebody told two stories and signed both twice, the lines of
+    /// both are theirs. Whoever can forge the first signature can send any number of worthless second ones, so each is
+    /// looked at once and then forgotten.
     fn work_out(
         &self,
         store: &Store,
         feed: &Key,
         before: Option<Arc<Chain>>,
+        split: bool,
     ) -> Option<Arc<Chain>> {
         let mut rows = lock(&self.binds).get(feed).cloned()?;
         rows.sort_unstable_by_key(|(seq, id)| (Reverse(*seq), *id));
         let mut useless = HashSet::new();
-        let mut best = None;
+        let mut best: Option<Arc<Chain>> = None;
         for (_, id) in rows {
+            if best.as_ref().is_some_and(|best| best.names.contains(&id)) {
+                continue;
+            }
             // One that is not on the disk any more had to make room for others, and comes again if it is needed.
-            if !store.on_first_chain(&id).unwrap_or(false) {
+            let first = store.on_first_chain(&id).unwrap_or(false);
+            if !first && !(split && store.entry(&id).ok().flatten().is_some()) {
                 useless.insert(id);
                 continue;
             }
             // A signature names everything before it, so what it covers never changes.
-            if let Some(chain) = before.as_ref().filter(|chain| chain.bind == id) {
+            if let Some(chain) = before.as_ref().filter(|chain| chain.bind == id && !split) {
                 best = Some(chain.clone());
                 break;
             }
@@ -155,16 +164,28 @@ impl Second {
                 useless.insert(id);
                 continue;
             };
-            let last = line
-                .prev
-                .and_then(|prev| store.entry(&prev).ok().flatten())?;
-            let names = store.names(feed, last.seq).ok()?;
-            best = Some(Arc::new(Chain {
+            let last = line.prev.and_then(|prev| store.entry(&prev).ok().flatten());
+            let Some(last) = last else {
+                continue;
+            };
+            let mut names = match first {
+                true => store.names(feed, last.seq).ok()?,
+                false => names_before(store, feed, &last)?,
+            };
+            let mut chain = Chain {
                 bind: id,
                 last,
-                names,
-            }));
-            break;
+                names: HashSet::new(),
+            };
+            if let Some(best) = best {
+                names.extend(&best.names);
+                (chain.bind, chain.last) = (best.bind, best.last.clone());
+            }
+            chain.names = names;
+            best = Some(Arc::new(chain));
+            if !split {
+                break;
+            }
         }
         if let Some(rows) = lock(&self.binds).get_mut(feed) {
             rows.retain(|(_, id)| !useless.contains(id));
@@ -182,7 +203,22 @@ impl Second {
     }
 }
 
-/// What one second signature covers.
+/// A line beside the first chain of a feed and every line before it that is here.
+fn names_before(store: &Store, feed: &Key, last: &Arc<Entry>) -> Option<HashSet<Ref>> {
+    let mut names = HashSet::new();
+    let mut next = Some(last.clone());
+    while let Some(line) = next {
+        if store.on_first_chain(&line.id).ok()? {
+            names.extend(store.names(feed, line.seq).ok()?);
+            break;
+        }
+        names.insert(line.id);
+        next = line.prev.and_then(|line| store.entry(&line).ok().flatten());
+    }
+    Some(names)
+}
+
+/// What one second signature covers, or two that contradict each other.
 struct Chain {
     bind: Ref,
     last: Arc<Entry>,

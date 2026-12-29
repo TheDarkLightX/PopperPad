@@ -4,10 +4,11 @@ mod common;
 
 use common::games::*;
 use common::world::{Setup, World};
-use popperpad_commons::pages::First;
+use popperpad_commons::host::{seat_from, MOST_PROOFS};
+use popperpad_commons::pages::{First, Settle};
 use popperpad_commons::replay::{Broke, Game, Need};
-use popperpad_commons::rounds::{commitment, window};
-use popperpad_commons::terms::Terms;
+use popperpad_commons::rounds::{commitment, window, Seating, Step, SEAT};
+use popperpad_commons::terms::{Clock, Terms};
 use popperpad_commons::{moves, object, Entry, Json, Key, Ref};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -83,6 +84,99 @@ fn a_reader_who_lacks_what_a_witness_wrote_blames_nobody() {
     world.gaps.insert(last, Ref([7; 32]));
     let got = world.read(&game);
     assert_eq!((got.rounds.len(), got.needs), (1, vec![]));
+}
+
+/// The host leaves the value of an honest witness out of a draw. A reader lacks the lines that say when two witnesses saw
+/// the lock, so it cannot tell whether the round counts. That value was confirmed by others all the same, and no missing
+/// line can change that.
+#[test]
+fn a_missing_line_does_not_excuse_a_value_left_out() {
+    for lies in [false, true] {
+        let mut world = World::new();
+        let game = world.open("host", &three(field()));
+        world.pledge(&game, &THREE);
+        relay_round(&mut world, &game, 0, ALL, &[("ana", 8)]);
+        let lock = world.facts(&game).host[&(Step::Lock, 0)].mark.id;
+        let wit = world.id("wit");
+        if lies {
+            lie(&mut world, "settle", |page| {
+                let drops = page.get("drops").and_then(Json::as_array).expect("rows");
+                let mine = |row: &&Json| row.as_array().expect("a row")[0] == Json::from(wit);
+                let others = drops.iter().filter(|row| !mine(row)).cloned();
+                let others: Vec<Json> = others.collect();
+                assert_eq!(others.len(), 2);
+                set(page, "drops", others);
+            });
+        }
+        assert_eq!(
+            broke(&world.read(&game)),
+            if lies { vec![Broke::LeftOut] } else { vec![] }
+        );
+        for name in ["wit2", "wit3"] {
+            let last = world.people[name].last().id;
+            let feed = &mut world.person(name).feed;
+            let names = |line: &Entry| {
+                let seen = line.body.get("seen").and_then(Json::as_array);
+                seen.is_some_and(|seen| seen.contains(&lock.into()))
+            };
+            let at = feed.iter().position(names).expect("a stamp on the lock");
+            let hidden = feed.remove(at).id;
+            assert_ne!(hidden, last);
+            world.gaps.insert(last, hidden);
+        }
+        let got = world.read(&game);
+        assert_eq!(got.halted, lies);
+        assert_eq!(
+            broke(&got),
+            if lies { vec![Broke::LeftOut] } else { vec![] }
+        );
+        assert_eq!(
+            got.needs.is_empty(),
+            lies,
+            "an honest page waits for the line"
+        );
+    }
+}
+
+/// Ana has a seat and asks for work. The host shows the deal when a good part of the time is over, and she brings nothing
+/// back. The host has to say itself that this was late, and then her seat does not rest. If it was shown in time, it does.
+#[test]
+fn work_that_was_shown_late_costs_nobody_a_seat() {
+    for late in [false, true] {
+        let mut world = World::new();
+        let reward = object! {"unit" => "credits", "rate" => 1, "budget" => 12};
+        let game = world.open(
+            "host",
+            &three(Setup {
+                reward,
+                bar: 3,
+                ..sweep()
+            }),
+        );
+        sweep_round(&mut world, &game, 0, ALL, &[("ana", 1)]);
+        settle(&mut world, &game, 0);
+        let (ana, span) = (world.id("ana"), window(&game, 2));
+        world.now = span.start - 10;
+        ask(&mut world, &game, 2, &[("ana", 4)]);
+        world.stamp(&game, &["host"]);
+        world.stamp(&game, &THREE);
+        world.now = span.start;
+        world.check_in(&game, &THREE);
+        world.host(&game, "host");
+        world.now = if late { span.shown + 1 } else { span.start + 1 };
+        world.stamp(&game, &THREE);
+        settle(&mut world, &game, 2);
+        let got = world.read(&game);
+        let Some(Settle::Paid(page)) = &got.rounds[2].settle else {
+            unreachable!()
+        };
+        assert_eq!((page.late, page.results.len()), (late, 0));
+        assert_eq!(got.history.resting.contains_key(&ana), !late);
+        assert_eq!(
+            broke(&got),
+            if late { vec![Broke::LateDeal] } else { vec![] }
+        );
+    }
 }
 
 /// Eve earned eleven seats. In one case their holders ask and bring nothing. In the other a second key sits with each of
@@ -349,7 +443,7 @@ fn a_very_full_house_marks_nobody() {
     let none = Vec::<Json>::new;
     let page = world.put(&object! {
         "game" => other.id, "round" => 0, "results" => people.iter().enumerate().map(row).collect::<Vec<_>>(),
-        "missed" => none(), "missing" => none(), "paid" => none(), "upto" => none(),
+        "missed" => none(), "missing" => none(), "paid" => none(), "late" => false, "upto" => none(),
     });
     let line = world.say(
         "other",
@@ -426,4 +520,161 @@ fn a_missing_answer_does_not_hold_up_new_work() {
     // One witness had the line and the host says it never got the answer. Nobody can tell whose fault that is, and the
     // game goes on. The deals were in time.
     assert_eq!(broke(&got), [Broke::Unheard]);
+}
+
+/// Five rounds with an honest host. The honest wit2 checks in at the first close and sleeps through the time in which the
+/// deal is shown, and wit3, who works against the host, asks for work and brings nothing.
+fn with_one_asleep() -> (World, Terms) {
+    let mut world = World::new();
+    let game = world.open("host", &three(sweep()));
+    for n in 0..5 {
+        let span = window(&game, n);
+        world.now = world.now.max(span.start - 10);
+        ask(&mut world, &game, n, &[("ana", 2), ("ben", 2), ("wit3", 2)]);
+        world.stamp(&game, &["host"]);
+        world.stamp(&game, &THREE);
+        world.now = span.start;
+        world.check_in(&game, &THREE);
+        world.host(&game, "host");
+        world.stamp(&game, if n > 0 { &THREE } else { &["wit"] });
+        world.now = span.shown + 5;
+        deliver(&mut world, &game, n, if n > 0 { &[] } else { &["wit3"] });
+        world.stamp(&game, &["wit", "wit2"]);
+        world.now = world
+            .now
+            .max(span.due.min(window(&game, n + 1).start.saturating_sub(1)));
+    }
+    for n in 0..5 {
+        world.now = world.now.max(window(&game, n).due);
+        world.check_in(&game, &THREE);
+        world.host(&game, "host");
+    }
+    (world, game)
+}
+
+/// Long after the last round a witness signs one more line with an old number. Whatever it says and whatever date it
+/// has, every round stays as it was settled, and nobody stops the honest host.
+#[test]
+fn what_a_witness_says_afterwards_changes_no_round() {
+    let (mut world, game) = with_one_asleep();
+    let before = world.read(&game);
+    let Some(Settle::Paid(page)) = &before.rounds[0].settle else {
+        unreachable!()
+    };
+    assert!(
+        page.late,
+        "two of three had not seen the first deal, although they were there"
+    );
+    assert_eq!((before.next_round(), before.halted), (5, false));
+    let (eve, span) = (world.id("wit3"), window(&game, 0));
+    let first = world.people["host"].feed.iter();
+    let first: Vec<Ref> = first.map(|line| line.id).collect();
+    for at in [
+        span.asks_from,
+        span.start,
+        span.start + 1,
+        span.shown,
+        span.due,
+        world.now + 10_000,
+    ] {
+        for seen in [vec![], first.clone()] {
+            world.now = at;
+            let body = object! {"game" => game.id, "seen" => seen};
+            world.stranger(eve, 1, "stamp", body);
+            let after = world.read(&game);
+            assert_eq!(
+                (&after.rounds, &after.owed, after.halted),
+                (&before.rounds, &before.owed, false),
+                "a line of {at}"
+            );
+            world.crowd.pop();
+        }
+    }
+}
+
+/// A page has room for only so many settlements, so the best ones count first. What does not fit does not help.
+#[test]
+fn a_seat_is_made_of_what_a_page_has_room_for() {
+    let rows = |parts: u64, count: u64| (0..count).map(|n| (parts, n)).collect::<Vec<_>>();
+    let count = |rows| seat_from(0, rows).map(|rows| rows.len());
+    let most = MOST_PROOFS as u64;
+    let least = SEAT.div_ceil(most);
+    assert_eq!(count(rows(SEAT, 5)), Some(1));
+    assert_eq!(count(rows(least, 1_000)), Some(MOST_PROOFS));
+    assert_eq!(count(rows(least - 1, 1_000)), None);
+    assert_eq!(count([rows(1, 1_000), rows(SEAT / 2, 2)].concat()), Some(2));
+    assert_eq!(seat_from(SEAT, rows(1, 3)), Some(vec![]));
+}
+
+/// A small computer earns a tenth of a seat in every round of a frontier. After ten rounds it has a seat there, and in the
+/// sealed games of everybody who counts that frontier.
+#[test]
+fn slow_work_earns_a_place_as_well() {
+    let mut world = World::new();
+    let mut setup = Setup { bar: 30, ..sweep() };
+    setup.clock.rounds = 12;
+    let other = world.open("other", &setup);
+    let ana = world.id("ana");
+    for n in 0..12 {
+        let start = window(&other, n).start;
+        world.now = start - 10;
+        ask(&mut world, &other, n, &[("ana", 1)]);
+        world.stamp(&other, &["other", "wit"]);
+        for now in [start, start + 20] {
+            world.now = now;
+            world.check_in(&other, &["wit"]);
+            world.host(&other, "other");
+            world.stamp(&other, &["wit"]);
+        }
+        world.now = start + 40;
+        deliver(&mut world, &other, n, &[]);
+        world.stamp(&other, &["wit"]);
+    }
+    world.now = window(&other, 11).due;
+    world.check_in(&other, &["wit"]);
+    world.host(&other, "other");
+    let history = world.read(&other).history;
+    let seating = Seating::new(
+        &other,
+        &history,
+        12,
+        Default::default(),
+        &Default::default(),
+    );
+    assert!(seating.own.contains(&ana));
+    let facts = world.facts(&other);
+    let settled = (0..12).map(|n| facts.host[&(Step::Settle, n)].mark.id);
+    let settled: Vec<Ref> = settled.collect();
+    let clock = Clock {
+        opens: world.now + 100,
+        ..relay().clock
+    };
+    let honors = vec![world.id("other")];
+    let game = world.open(
+        "host",
+        &Setup {
+            clock,
+            honors,
+            ..relay()
+        },
+    );
+    world.settlements.insert(ana, settled);
+    world.now = game.clock.opens + 5;
+    seal(&mut world, &game, 0, &[("ana", 4)]);
+    world.stamp(&game, &["host", "wit"]);
+    world.now = window(&game, 0).close;
+    world.check_in(&game, &["wit"]);
+    world.host(&game, "host");
+    let First::Lock(page) = world.first(&game, 0) else {
+        unreachable!()
+    };
+    // Ten rounds make up the seat, and no more are named.
+    let named: Vec<(Key, usize)> = page
+        .basis
+        .elsewhere
+        .iter()
+        .map(|(who, lines)| (*who, lines.len()))
+        .collect();
+    assert_eq!(named, [(ana, 10)]);
+    assert!(world.read(&game).faults.is_empty());
 }

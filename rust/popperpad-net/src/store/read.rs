@@ -307,33 +307,15 @@ impl Store {
         self.read(|db| lines(db, "kind = ? ORDER BY id DESC", [kind]))
     }
 
-    /// Calls `each` with every line of these kinds in which one of these texts stands: the name of a person or of a line.
-    pub fn naming(
-        &self,
-        kinds: &[&str],
-        texts: &[String],
-        each: &mut dyn FnMut(Arc<Entry>),
-    ) -> Result<()> {
-        if texts.is_empty() {
-            return Ok(());
-        }
-        self.read(|db| {
-            let any = vec!["instr(raw, ?) > 0"; texts.len()].join(" OR ");
-            let sql = format!("SELECT raw FROM entries WHERE kind = ? AND ({any}) ORDER BY id");
-            let mut find = db.prepare(&sql)?;
-            for kind in kinds {
-                let mut words: Vec<&dyn ToSql> = vec![kind];
-                let texts: Vec<&[u8]> = texts.iter().map(String::as_bytes).collect();
-                words.extend(texts.iter().map(|text| text as &dyn ToSql));
-                let mut rows = find.query(&words[..])?;
-                while let Some(row) = rows.next()? {
-                    each(line(
-                        row.get_ref(0)?.as_blob().map_err(rusqlite::Error::from)?,
-                    )?);
-                }
-            }
-            Ok(())
-        })
+    /// All lines of these kinds by one person, in the order of their numbers.
+    pub fn of_person(&self, key: &Key, kinds: &[&str]) -> Result<Vec<Arc<Entry>>> {
+        let any = vec!["?"; kinds.len()].join(", ");
+        let end = format!(
+            "feed = (SELECT id FROM feeds WHERE key = ?) AND kind IN ({any}) ORDER BY seq, id"
+        );
+        let mut values: Vec<&dyn ToSql> = vec![&key.0];
+        values.extend(kinds.iter().map(|kind| kind as &dyn ToSql));
+        self.read(|db| lines(db, &end, &values[..]))
     }
 
     /// Lines of one kind about one game.
@@ -350,6 +332,13 @@ impl Store {
     /// The order itself and every line that names it.
     pub fn of_order(&self, order: &Ref) -> Result<Vec<Arc<Entry>>> {
         self.read(|db| lines(db, "job = ? ORDER BY id", [order.0]))
+    }
+
+    /// Answers to an order by people of whom some file is here, in the order in which they arrived.
+    pub fn answers_with_files(&self, order: &Ref) -> Result<Vec<Arc<Entry>>> {
+        let end = "job = ? AND kind = 'deliver' AND EXISTS(SELECT 1 FROM names JOIN blobs ON blobs.ref = names.ref \
+                   WHERE names.feed = entries.feed) ORDER BY id";
+        self.read(|db| lines(db, end, [order.0]))
     }
 
     /// What a person last said about themselves.

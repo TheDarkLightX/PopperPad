@@ -808,7 +808,8 @@ fn copies_are_read_once() {
     assert!(4 * again < once, "{once:?} and then {again:?}");
 }
 
-/// One stranger has hundreds of worthless second signatures. Whoever asks for the second signature looks at each once.
+/// One stranger has hundreds of worthless second signatures. They are looked at once and never kept, and what the
+/// stranger wrote before is not covered by them.
 #[test]
 fn worthless_signatures_cost_a_strict_reader_little() {
     let ana = computer();
@@ -816,30 +817,19 @@ fn worthless_signatures_cost_a_strict_reader_little() {
     ana.turn();
     let eve = stranger(4);
     let give =
-        object! {"to" => stranger(6).id, "issuer" => eve.id, "amount" => 1_u64, "text" => ""};
+        object! {"to" => ana.engine.me(), "issuer" => eve.id, "amount" => 1_u64, "text" => ""};
     let gives = (0..800).map(|_| ("give", give.clone()));
     let binds = (0..800).map(|_| ("bind", object! {"sig" => "x"}));
     let lines = chain(&eve, gives.chain(binds));
-    assert_eq!(ana.take(&lines), 1_600);
     let began = Instant::now();
-    for n in 0..20 {
-        let last = lines.last().expect("a line");
-        let more = craft(
-            &eve,
-            last.seq + 1,
-            Some(last.id),
-            NOW - n,
-            "bind",
-            object! {"sig" => "x"},
-        );
-        if n == 0 {
-            ana.take(&[more]);
-        }
+    for _ in 0..5 {
+        ana.take(&lines);
         ana.turn();
-        let _ = ana.engine.book();
+        assert_eq!(ana.engine.book().owes(eve.id, ana.engine.me()), 0);
     }
-    // It was more than a minute for each turn.
     assert!(began.elapsed() < Duration::from_secs(10));
+    let kept = ana.engine.store.head(&eve.id).expect("a store");
+    assert_eq!(kept.expect("a feed").seq, 799);
 }
 
 /// The owner looked at a stranger's problem. A line of somebody who plays there is on the disk because of that, and it

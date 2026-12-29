@@ -333,14 +333,11 @@ fn a_lost_file_is_one_broken_promise() {
     assert_eq!(keeper(&[], &[0]), (1, 1));
     assert_eq!(keeper(&[0, 2, 4], &[1, 3]), (4, 1));
     assert_eq!(keeper(&[0, 1, 2], &[]), (4, 0));
-    // One skipped question is no excuse. After two, the keeper may have given the space away, and nothing that is asked
-    // later changes that.
+    // An owner who does not ask for a while is no excuse. The file was to be kept for the whole time, and that is paid.
     assert_eq!(keeper(&[0], &[2]), (2, 1));
-    assert_eq!(keeper(&[0], &[3]), (2, 0));
-    assert_eq!(keeper(&[0], &[3, 4, 5, 6]), (2, 0));
-    // Still having it then, and losing it after that, counts again.
-    assert_eq!(keeper(&[0, 3], &[4]), (3, 1));
-    assert_eq!(keeper(&[], &[2]), (1, 0));
+    assert_eq!(keeper(&[0], &[6]), (2, 1));
+    assert_eq!(keeper(&[0, 3], &[4, 5, 8]), (3, 1));
+    assert_eq!(keeper(&[], &[2]), (1, 1));
 }
 
 // --- many keys -----------------------------------------------------------------------------------------------------

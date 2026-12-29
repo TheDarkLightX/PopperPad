@@ -6,20 +6,19 @@
 
 use crate::arena::{Arena, Case, Game, Kind, Side};
 
-/// Enough to lose one window, notice it, and be tempted again.
+/// Enough to ask, to stay away and to come back.
 pub const WINDOWS: u8 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Broken {
-    /// The keeper goes on although the owner has fallen silent.
-    NeverLooks,
     /// An answer counts when the owner says so.
     Confirms,
     /// A window is paid although its question was never answered.
     UnansweredPays,
 }
 
-/// The owner, against an honest keeper who has the file and answers every question it sees in time.
+/// The owner, against an honest keeper who has the file for as long as was agreed and answers every question it sees in
+/// time. What an owner puts into an old window later is not paid. Nobody can tell whether it came too late.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Keeper(pub Option<Broken>);
 
@@ -28,7 +27,6 @@ pub enum Phase {
     /// A window has begun.
     Open,
     Asked,
-    /// It is over, and the keeper decides whether to go on.
     Ended,
     Over,
 }
@@ -42,8 +40,6 @@ pub struct Shelf {
     pub paid: u8,
     /// Questions that were answered right and in time.
     pub answered: u8,
-    /// Windows in which the file was kept and that will not be paid.
-    pub lost: u8,
     /// Windows whose question went unanswered.
     pub failed: u8,
     pub proof: bool,
@@ -55,7 +51,6 @@ const START: Shelf = Shelf {
     quiet: 0,
     paid: 0,
     answered: 0,
-    lost: 0,
     failed: 0,
     proof: false,
 };
@@ -95,7 +90,6 @@ impl Game for Keeper {
 
     fn moves(&self, state: &Shelf) -> (Side, Vec<(Move, Shelf)>) {
         let s = *state;
-        let looks = self.0 != Some(Broken::NeverLooks);
         // A line of the owner passes every window before it.
         let heard = Shelf {
             paid: s.paid + s.quiet,
@@ -143,7 +137,7 @@ impl Game for Keeper {
                     (Side::Honest, vec![(Move::Answer, paid.next())])
                 }
             }
-            Phase::Ended if s.window < WINDOWS && !(looks && s.quiet > 0) => {
+            Phase::Ended if s.window < WINDOWS => {
                 let next = Shelf {
                     phase: Phase::Open,
                     ..s
@@ -152,7 +146,6 @@ impl Game for Keeper {
             }
             Phase::Ended => {
                 let gone = Shelf {
-                    lost: s.quiet,
                     quiet: 0,
                     phase: Phase::Over,
                     ..s
@@ -236,7 +229,6 @@ impl Game for Owner {
 
 // --- cases ---------------------------------------------------------------------------------------------------------
 
-const QUIET: &str = "Does a quiet owner cost the keeper one window's pay at most?";
 const EARNS: &str = "Does every right answer earn its window, or leave proof?";
 const CHARGED: &str = "Is an owner never charged for a question that went unanswered?";
 
@@ -255,17 +247,8 @@ pub fn cases() -> Vec<Case> {
         kind,
         arena: Arena::never(&Owner(broken), |s| s.paid + s.failed > s.window),
     };
-    let costly = |s: &Shelf| s.lost > 1 && !s.proof;
     let cheated = |s: &Shelf| s.paid < s.answered && !s.proof;
     vec![
-        keeper("keep-quiet-owner", QUIET, Rule, None, costly),
-        keeper(
-            "keep-quiet-owner-keeper-never-looks",
-            QUIET,
-            Defect,
-            Some(Broken::NeverLooks),
-            costly,
-        ),
         keeper("keep-answered-is-paid", EARNS, Rule, None, cheated),
         keeper(
             "keep-owner-must-confirm",

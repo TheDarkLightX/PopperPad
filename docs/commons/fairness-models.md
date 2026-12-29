@@ -36,7 +36,6 @@ of a round until its results are due". A witness who sleeps through that time co
 | A program that was opened by the rules is scored, even if the host would rather not. So a Level Field can carry a pot. | most are honest |
 | Whoever helps on an order is entitled to its price, or there is proof. Whoever asks never pays without a right answer. | always |
 | Nobody in a circle is told one ending while the record shows another, without proof against the closer. | always |
-| A quiet owner costs somebody who keeps a file one window's pay at most. | the keeper stops when told |
 
 If a host simply disappears, the lines of the honest witnesses are enough to work out what everybody is owed. Whether
 it is ever paid is another matter: no rule here can make somebody pay.
@@ -94,14 +93,24 @@ it is ever paid is another matter: no rule here can make somebody pay.
   variable first does.
 - **A keeper can name an answer and never show it.** Nobody can tell whose fault that is, so it counts neither as kept nor
   as missed. The shelf says how many answers never arrived.
+- **An owner can get a file kept for nothing**, by asking with the right date and too late, or by never writing again. Two
+  late questions in a row end that. A silent owner's file stays for the time that was agreed, because stopping would look
+  like having lost it. The limit is what the keeper allows that person to owe them.
+- **An owner can make a keeper look bad once.** If a question with an old date turns up only after the whole time of the
+  file is over, the file is gone, and nobody can tell that the question came too late. That is one broken promise in the
+  keeper's record.
+- **A lost file can be hidden.** Whoever fetches the file again and answers all questions late breaks no promise. They are
+  not paid either.
+- **A host can hide a line that its page rests on.** Then nobody can check what only that line could explain, and nobody
+  is blamed for it. It is the same as a host that stops. The page of the problem says so after an hour.
 - **A clock can only be compared.** A computer that starts or wakes up writes nothing by itself until another one says the
   same time, or for a minute. If nobody answers in that minute, it trusts its own clock.
 - **A found answer is kept in memory until it can be written.** If PopperPad ends before that, the search starts again.
 
 ## Holes that were found and closed
 
-Independent reviewers attacked the rules and the program twice. Each hole was acted out, was closed, and has a test that
-fails when its rule is taken out again. The new rules are not part of the models above yet.
+Independent reviewers attacked the rules and the program three times. Each hole was acted out, was closed, and has a test
+that fails when its rule is taken out again. The new rules are not part of the models above yet.
 
 The first review:
 
@@ -133,10 +142,24 @@ The second review looked at those repairs. **Some of them had opened holes that 
 | 128 made-up keys used up all confirmations for newcomers. | The first line of every key goes before the second one of any, so that takes more than a thousand keys. |
 | Honest hosts were marked for an invitation with an old date, a very full house or a short round, and one lying witness could hold a host up. | Neither the date nor the crowd proves anything any more, and the host goes on once most witnesses have been heard. |
 | A place in later rounds could cost one easy patch, or be out of reach, when work in one game counted for another. | Work elsewhere counts in parts of a seat, measured by what a seat costs there. |
-| What strangers wrote pushed the owner's own swaps out of memory: a closed circle opened again, an answer got lost, a payment looked empty. | What had to go is read from the disk again as soon as it matters. Forty random histories give the same book with and without a flood. |
-| A keeper who stopped was blamed all the same, kept files came back after their time, and an answer given months later mended a broken promise. | After two late questions in a row stopping is no fault. Files are let go for good. A late answer counts within one more window. |
+| What strangers wrote pushed the owner's own swaps out of memory: a closed circle opened again, an answer got lost, a payment looked empty. | What had to go was read from the disk again. That was not enough, see below. |
+| A keeper who stopped was blamed all the same, kept files came back after their time, and an answer given months later mended a broken promise. | After two late questions in a row stopping is no fault. Files are let go for good. How late answers count was changed once more, see below. |
 | A copied answer with an older date took the thanks. | Thanks go by what came first. |
 | "Quiet pulses" paid 150 units for rows that a better search finds in under two seconds. | It pays thanks only. See [the economics](economics.md#good-causes). |
+
+The third review looked only at the repairs from the second one. **Again the worst holes were in the repairs:**
+
+| Hole | What closes it |
+| --- | --- |
+| A witness who told a second story long after a round could turn an honest host into a cheat: whether an old deal had come too late, and so who had a seat, was worked out again from all lines a reader has. | The host's own page says it. Nothing that turns up later changes a settled round. |
+| An accomplice who hid one line excused a lying host for ever, because nobody was blamed while a line was missing. | A missing line excuses only what it could explain. Whether something was left out follows from the lines that are here. |
+| With the switch on, a made-up key with two covered diaries could make a line vanish that a page rests on, or take back a promise without leaving a trace. Two computers with one name did not notice each other any more. | A covered line never leaves. Two covered stories are proof of two stories, as without the switch. |
+| More than 64 MB that named the owner pushed their own swaps out of memory again. | Diaries are read whole or not at all, and those that the owner's swaps rest on always. |
+| A host passed on the contradictions its pages rest on only once in a game, so a later round could not be read. | It passes on what is new in every round. |
+| A question about a kept file that arrived two days late broke the keeper's promise. | A right answer breaks no promise, however late it is, unless the keeper answered a later question first. The file is kept for the time that was agreed. |
+| Slow work elsewhere never earned a place, and the page said that it did. | A page names up to 32 settlements for one person, and the page of a problem counts the same way. |
+| Nine problems of a stranger that the owner had looked at took the room for lines that their own game needed. | Problems that are only looked at share two places of eight. |
+| The shelf said that a file was on its way that the computer had stopped waiting for. | Both ask the same question. |
 
 ## The draw of a Level Field
 

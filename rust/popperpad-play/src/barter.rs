@@ -4,14 +4,17 @@
 //! own, and closes circles that everybody agreed to.
 
 use crate::checks::{question, Slice, SLICE};
+use crate::diaries::{about, Diaries};
 use crate::engine::{lock, Engine};
 use popperpad_commons::credit::{
-    self, duties, Circle, Duty, Give, Judge, Ledger, Memo, Offer, Order, State, Task, Trust,
+    self, duties, Circle, Deal, Duty, Give, Judge, Ledger, Memo, Offer, Order, State, Task, Trust,
+    Why,
 };
 use popperpad_commons::name::{Key, Ref};
 use popperpad_commons::rounds::World;
 use popperpad_commons::seed::Bytes;
 use popperpad_commons::shelf::{self, Keep, LEAF, PIECE};
+use popperpad_commons::standing::LATE_IN_A_ROW;
 use popperpad_commons::terms::Terms;
 use popperpad_commons::value::{bad, reference};
 use popperpad_commons::{object, Entry, Json, Result};
@@ -19,24 +22,25 @@ use popperpad_kernels::{read_answer, MAX_ANSWER};
 use popperpad_net::store::Head;
 use std::cell::RefCell;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 /// Answers of strangers that are fetched at a time.
 const FETCHED: usize = 16;
 /// Why the lines and files of somebody I swap with are kept. It gives them no say over what this computer does.
 const PARTNER: &str = "player";
+/// The same for somebody through whose hands promises went that matter here.
+const HOLDER: &str = "holder";
 /// One yes at a time: two at once could each fit and be too much together.
 static ONE_YES: Mutex<()> = Mutex::new(());
 /// A search somebody asked for: (due, order, family, settings, shard).
 pub type Choice = (u64, Ref, String, Json, Option<u64>);
 
-#[derive(Default)]
 pub struct Books {
     book: Option<Arc<Ledger>>,
     memo: Memo,
     stale: bool,
-    /// Whether answers still wait for their check. The next turn goes on with them.
+    /// Whether answers still wait for their check, or diaries to be read. The next turn goes on with them.
     unread: bool,
     /// Bytes that were asked for and not here. The book is read again when one of them arrives.
     lacking: BTreeSet<Ref>,
@@ -46,201 +50,115 @@ pub struct Books {
     people: BTreeSet<Key>,
     /// Requests that the owner said yes to.
     taken: Option<BTreeSet<Ref>>,
-    /// Every line about swaps, so that none is read from the disk again. Of what strangers write only some stays.
-    lines: Lines,
+    diaries: Diaries,
+    near: Near,
+    /// Who wrote the lines that the owner's own lines name.
+    authors: BTreeMap<Ref, Key>,
+    /// Diaries of people near the owner who told two stories, and where they stood when they were read.
+    told: BTreeMap<Key, ((Ref, u64), credit::Feed)>,
+    /// Those for whom the disk was told to keep what they write: partners and holders.
+    kept: Option<[BTreeSet<Key>; 2]>,
     /// Pieces of files that are not kept any more.
     released: BTreeSet<Ref>,
 }
 
-/// How much a line has to do with the owner.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Near {
-    /// Strangers among themselves.
-    Not,
-    /// A stranger writes to or about somebody the owner has to do with, or about a request or circle of theirs.
-    Named,
-    /// By the owner, somebody they know, or somebody they have something open with.
-    Own,
-}
-
-/// Lines about swaps in memory. What strangers write has a limit there. Whatever had to go is read from the disk again when
-/// it turns out to matter, so a crowd that writes a lot changes nothing in what the owner sees, apart from a delay.
+/// On whom the owner's own swaps rest. All of them are always read.
 #[derive(Default)]
-struct Lines {
-    all: BTreeMap<Ref, Arc<Entry>>,
-    /// Lines that are `Not` near and `Named`, oldest first, and how much memory they take.
-    queues: [(VecDeque<Ref>, usize); 2],
-    /// Everybody the owner knows, and who has something open with them, owes them, or is owed by them.
-    known: BTreeSet<Key>,
-    partners: BTreeSet<Key>,
-    /// Strangers behind the latest requests to the owner, who should see whether the payment is there.
-    asking: BTreeSet<Key>,
-    /// Whether anything had to go.
-    dropped: bool,
-    /// People for whom everything on the disk was read since then.
-    whole: BTreeSet<Key>,
-    /// Requests and circles to read again.
-    lost: BTreeSet<Ref>,
-    /// When the disk was searched the last few times, and whether there is more to look for.
-    looked: [u64; LOOKS],
-    waits: bool,
+struct Near {
+    /// The owner, people they know, and everybody who is named by a line of the owner or by a line that it names.
+    named: BTreeSet<Key>,
+    /// Others whose promises the owner was given, and everybody through whose hands promises went that the owner made,
+    /// holds or was paid with. Whether a promise is there to be spent depends on all of them.
+    hands: BTreeSet<Key>,
+    /// Strangers who matter for the moment: those with an answer to the owner's request to anybody, and those behind
+    /// the payment of a request to the owner.
+    guests: BTreeSet<Key>,
 }
 
-/// Memory for what strangers write among themselves, and for what they write to or about people of the owner: some ten
-/// thousand requests, and twice as many.
-const MOST_STRANGE: [usize; 2] = [32 << 20, 64 << 20];
-/// People and requests that are looked for in one search. It reads every line about swaps on the disk: a second when that
-/// is full.
-const MOST_NAMES: usize = 16;
-/// Requests and circles that wait for that.
-const MOST_LOST: usize = 1_000;
-/// So many of them in so many seconds, so that nobody can keep the disk busy.
-const LOOKS: usize = 3;
-const LOOK: u64 = 60;
+/// So many bytes of diaries are read of `hands`, and as many of each kind of `guests`. The owner chose neither, so
+/// there is an end to it. Nearer people and shorter diaries go first: a long way through many hands is somebody's
+/// trick, and then the promises at its end count as not covered.
+const ROOM: u64 = 32 << 20;
+/// Added to the size of each diary, so that there is an end to short ones as well.
+const EACH: u64 = 1_000;
+/// Every look at the book can show more people who matter. After so many the rest waits for the next turn.
+const LOOKS: usize = 8;
 /// The latest requests of strangers whose payment is looked up.
 const MOST_ASKING: usize = 50;
 
-/// What a line takes up in memory: its bytes, and about twice as much again for its parts.
-fn weight(line: &Entry) -> usize {
-    3 * line.raw.len() + 500
-}
+/// Room for diaries that is used up bit by bit.
+struct Room<'a>(u64, &'a BTreeMap<Key, Head>);
 
-/// Whether a line names one of some people, anywhere in it.
-fn names_any(value: &Json, near: &dyn Fn(&Key) -> bool) -> bool {
-    match value {
-        Json::Str(text) => text.len() == 64 && Key::parse(text).is_ok_and(|who| near(&who)),
-        Json::Array(items) => items.iter().any(|item| names_any(item, near)),
-        Json::Object(map) => map.values().any(|item| names_any(item, near)),
-        _ => false,
-    }
-}
-
-/// The request or circle that a line belongs to, if it is not the first line about it.
-fn about(line: &Entry) -> Option<Ref> {
-    let names = ["order", "agree", "close"].into_iter();
-    let mut found = names.filter_map(|name| reference(line.body.get(name)?).ok());
-    found.next()
-}
-
-impl Lines {
-    fn near(&self, line: &Entry) -> Near {
-        let known = |who: &Key| self.known.contains(who) || self.partners.contains(who);
-        let near = |who: &Key| known(who) || self.asking.contains(who);
-        if known(&line.feed) {
-            return Near::Own;
-        }
-        let first = about(line).and_then(|first| self.all.get(&first));
-        let mut lines = [Some(line), first.map(AsRef::as_ref)].into_iter().flatten();
-        if lines.any(|line| near(&line.feed) || names_any(&line.body, &near)) {
-            Near::Named
-        } else {
-            Near::Not
-        }
-    }
-
-    /// Keep a line, and drop the oldest ones of strangers when there are too many.
-    fn keep(&mut self, line: &Arc<Entry>) {
-        if self.all.insert(line.id, line.clone()).is_some() {
-            return;
-        }
-        let near = self.near(line);
-        let opens = ["order", "circle"].contains(&line.kind.as_str());
-        if near != Near::Not && self.dropped && opens && self.lost.len() < MOST_LOST {
-            // Something about it may have come and gone before.
-            self.lost.insert(about(line).unwrap_or(line.id));
-        }
-        if near != Near::Own {
-            self.queue(near, line);
-        }
-    }
-
-    fn queue(&mut self, near: Near, line: &Arc<Entry>) {
-        let queue = &mut self.queues[near as usize];
-        queue.0.push_back(line.id);
-        queue.1 += weight(line);
-        while self.queues[near as usize].1 > MOST_STRANGE[near as usize] {
-            let Some(oldest) = self.queues[near as usize].0.pop_front() else {
-                break;
-            };
-            let Some(line) = self.all.get(&oldest).cloned() else {
-                continue;
-            };
-            self.queues[near as usize].1 -= weight(&line);
-            // It may matter more than it did when it came.
-            match self.near(&line) {
-                Near::Own => {}
-                Near::Named if near == Near::Not => self.queue(Near::Named, &line),
-                _ => self.drop(&line),
-            }
-        }
-    }
-
-    fn drop(&mut self, line: &Entry) {
-        self.all.remove(&line.id);
-        self.dropped = true;
-        self.whole.remove(&line.feed);
-        let named = RefCell::new(BTreeSet::new());
-        names_any(&line.body, &|who| {
-            named.borrow_mut().insert(*who);
-            false
-        });
-        for who in named.into_inner() {
-            self.whole.remove(&who);
-        }
-        if let Some(first) = about(line).filter(|first| self.all.contains_key(first)) {
-            self.lost.insert(first);
-        }
-    }
-
-    /// Forget what was written by people whom the disk has forgotten.
-    fn only(&mut self, here: &BTreeSet<Key>) {
-        let gone = |line: &Arc<Entry>| !here.contains(&line.feed);
-        if !self.all.values().any(gone) {
-            return;
-        }
-        self.all.retain(|_, line| here.contains(&line.feed));
-        let all = &self.all;
-        for (queue, bytes) in &mut self.queues {
-            queue.retain(|id| all.contains_key(id));
-            let left = queue.iter().filter_map(|id| all.get(id));
-            *bytes = left.map(|line| weight(line)).sum();
-        }
-    }
-
-    fn may_look(&self, now: u64) -> bool {
-        now >= self.looked[0].saturating_add(LOOK) || now < self.looked[0]
-    }
-
-    /// What to look for on the disk: people first, those who matter most in front, and then single requests and circles.
-    fn missing(&self) -> (Vec<Key>, Vec<Ref>) {
-        if !self.dropped {
-            return (Vec::new(), Vec::new());
-        }
-        let mut seen = BTreeSet::new();
-        let people = self.partners.iter().chain(&self.known).chain(&self.asking);
-        let people = people.filter(|who| !self.whole.contains(who) && seen.insert(**who));
-        let people = people.copied().collect();
-        let own = |id: &Ref| {
-            let line = self.all.get(id);
-            line.is_some_and(|line| self.near(line) == Near::Own)
+impl Room<'_> {
+    /// Those who still have room, the shortest diary first.
+    fn choose(&mut self, who: impl IntoIterator<Item = Key>) -> Vec<Key> {
+        let size = |who: Key| Some((self.1.get(&who)?.bytes + EACH, who));
+        let mut sizes: Vec<(u64, Key)> = who.into_iter().filter_map(size).collect();
+        sizes.sort_unstable();
+        let fits = |(size, _): &(u64, Key)| {
+            let left = self.0.checked_sub(*size);
+            left.inspect(|left| self.0 = *left).is_some()
         };
-        let mut lost: Vec<Ref> = self.lost.iter().copied().collect();
-        lost.sort_by_cached_key(|id| !own(id));
-        lost.truncate(MOST_NAMES);
-        (people, lost)
+        let chosen = sizes.into_iter().take_while(fits);
+        chosen.map(|(_, who)| who).collect()
     }
+}
+
+impl Near {
+    fn all(&self) -> BTreeSet<Key> {
+        let all = self.named.iter().chain(&self.hands).chain(&self.guests);
+        all.copied().collect()
+    }
+}
+
+/// Those of these issuers who are not `known`, and through whose hands their promises went, as far as there is room.
+fn hands(
+    book: &Ledger,
+    issuers: &BTreeSet<Key>,
+    known: &BTreeSet<Key>,
+    room: &mut Room<'_>,
+) -> BTreeSet<Key> {
+    let mut gave: BTreeMap<Key, Vec<Key>> = BTreeMap::new();
+    for (_, from, to, _) in book.came().filter(|came| issuers.contains(&came.0)) {
+        gave.entry(from).or_default().push(to);
+    }
+    let new = room.choose(issuers.difference(known).copied());
+    let mut out: BTreeSet<Key> = new.into_iter().collect();
+    let mut next: Vec<Key> = known.union(&out).copied().collect();
+    while !next.is_empty() {
+        let got = next.iter().filter_map(|who| gave.remove(who)).flatten();
+        let new = |who: &Key| !known.contains(who) && !out.contains(who);
+        let got: BTreeSet<Key> = got.filter(new).collect();
+        next = room.choose(got);
+        out.extend(&next);
+    }
+    out
 }
 
 impl Books {
-    /// The same, and without waiting for the next search on the disk: somebody else matters now, so nothing about them may
-    /// be missing.
-    pub(crate) fn look_again(&mut self) {
-        (self.lines.looked, self.stale) = ([0; LOOKS], true);
+    pub(crate) fn new(me: Key) -> Self {
+        Self {
+            book: None,
+            memo: Memo::new(),
+            stale: true,
+            unread: false,
+            lacking: BTreeSet::new(),
+            wanted: BTreeSet::new(),
+            people: BTreeSet::new(),
+            taken: None,
+            diaries: Diaries::new(me),
+            near: Near::default(),
+            authors: BTreeMap::new(),
+            told: BTreeMap::new(),
+            kept: None,
+            released: BTreeSet::new(),
+        }
     }
 
     /// Work everything out again at the next look.
     pub(crate) fn recount(&mut self) {
         self.stale = true;
+        self.told.clear();
     }
 }
 
@@ -306,6 +224,12 @@ pub fn judge(order: &Order, answer: &[u8]) -> Result<u64> {
     }
 }
 
+/// A request to anybody by the owner that nobody has helped with so far.
+fn waits_for_anybody(deal: &Deal, me: Key) -> bool {
+    let order = &deal.order;
+    order.author == me && order.to.is_none() && deal.thanked.is_none() && deal.helps.is_empty()
+}
+
 /// Read a line about swaps strictly. Other kinds say nothing here.
 pub fn valid(line: &Entry) -> Result<()> {
     match line.kind.as_str() {
@@ -324,13 +248,24 @@ impl Engine {
     pub(crate) fn note_swap(&self, entry: &Arc<Entry>) {
         let mut books = lock(&self.books);
         if credit::KINDS.contains(&entry.kind.as_str()) {
-            if books.lines.known.is_empty() {
-                books.lines.known = self.known_people();
+            if books.diaries.near().is_empty() {
+                books.diaries.stay_near(self.known_people());
+                // Who writes to the owner shows only next to what the owner wrote.
+                let me = self.me();
+                match self.store.of_person(&me, &credit::KINDS) {
+                    Ok(lines) => books.diaries.load(me, lines),
+                    Err(error) => self.trouble(&error), // it is read again with the book
+                }
             }
-            books.lines.keep(entry);
-            books.stale = true;
+            books.stale |= books.diaries.note(entry);
         }
         books.stale |= entry.kind == "settle" || books.people.contains(&entry.feed);
+        // Any line can be the one that shows that somebody told two stories.
+        if !books.stale && books.diaries.near().contains(&entry.feed) {
+            let head = self.store.head(&entry.feed).ok().flatten();
+            let split = head.is_some_and(|head| head.split.is_some());
+            books.stale = split && !books.told.contains_key(&entry.feed);
+        }
     }
 
     fn known_people(&self) -> BTreeSet<Key> {
@@ -339,89 +274,154 @@ impl Engine {
         known
     }
 
-    /// Read again what had to go and matters now.
-    fn read_back_dropped(&self, lines: &mut Lines) -> Result<()> {
-        let (mut people, lost) = lines.missing();
-        let now = self.now();
-        lines.waits = false;
-        if people.is_empty() && lost.is_empty() {
-            return Ok(());
-        }
-        if !lines.may_look(now) {
-            lines.waits = true; // the next turn after that goes on
-            return Ok(());
-        }
-        lines.looked.rotate_left(1);
-        lines.looked[LOOKS - 1] = now;
-        lines.waits = people.len() > MOST_NAMES || lines.lost.len() > lost.len();
-        people.truncate(MOST_NAMES);
-        let mut found: Vec<Arc<Entry>> = Vec::new();
-        for who in &people {
-            let own = self.store.feed(who, 0, usize::MAX >> 1)?.into_iter();
-            found.extend(own.filter(|line| credit::KINDS.contains(&line.kind.as_str())));
-        }
-        let names: Vec<String> = people.iter().map(Key::to_string).collect();
-        self.store
-            .naming(&credit::KINDS, &names, &mut |line| found.push(line))?;
-        // What answers a request or agrees to a circle names only that.
-        let first = |line: &Arc<Entry>| ["order", "circle"].contains(&line.kind.as_str());
-        let mut firsts: BTreeSet<Ref> = lost.iter().copied().collect();
-        firsts.extend(found.iter().filter(|line| first(line)).map(|line| line.id));
-        for id in &firsts {
-            found.extend(self.store.of_order(id)?);
-        }
-        let rings = |line: &&Arc<Entry>| line.kind == "circle" && line.body.get("edges").is_some();
-        let mut circles: Vec<String> = found
-            .iter()
-            .filter(rings)
-            .map(|line| line.id.to_string())
-            .collect();
-        circles.extend(lost.iter().map(Ref::to_string));
-        circles.truncate(4 * MOST_NAMES);
-        self.store
-            .naming(&["circle"], &circles, &mut |line| found.push(line))?;
-        for id in &lost {
-            found.extend(self.store.entry(id)?);
-        }
-        // Those that open something go first, so that it is known what the others belong to.
-        found.sort_by_key(|line| (about(line).is_some(), line.at, line.id));
-        found.iter().for_each(|line| lines.keep(line));
-        lines.whole.extend(people);
-        lines.lost.retain(|id| !firsts.contains(id));
-        Ok(())
-    }
-
-    /// Everybody's lines about swaps, and when each of them last wrote anything. That date decides what is late.
+    /// The diaries that are read, and when each of these people last wrote anything. That date decides what is late.
     fn swap_feeds(
         &self,
-        lines: &BTreeMap<Ref, Arc<Entry>>,
-        heads: &[Head],
+        books: &mut Books,
+        heads: &BTreeMap<Key, Head>,
     ) -> Result<BTreeMap<Key, credit::Feed>> {
-        if self.second.strict() {
-            // Two stories prove nothing now, and nobody wrote anything after the last line that is covered.
-            let seen = heads.iter().filter_map(|head| {
-                let mine = (head.feed == self.me()).then_some(head.at);
-                let covered = || Some(self.second.covered(&self.store, &head.feed)?.at);
-                Some((head.feed, mine.or_else(covered)?))
-            });
-            let believed = lines.values().cloned();
-            let believed = believed.filter(|line| self.second.believes(&self.store, line));
-            return Ok(credit::checked(believed, seen));
-        }
+        let strict = self.second.strict();
+        let believed = |line: &Arc<Entry>| !strict || self.second.believes(&self.store, line);
+        let split = |who: &Key| heads.get(who).is_some_and(|head| head.split.is_some());
+        let near = books.diaries.near();
+        // Nobody wrote anything after the last line that is covered, if the owner asks for the second signature.
+        let seen = |head: &Head| {
+            let covered = || Some(self.second.covered(&self.store, &head.feed)?.at);
+            let at = if strict && head.feed != self.me() {
+                covered()?
+            } else {
+                head.at
+            };
+            Some((head.feed, at))
+        };
+        let read: BTreeSet<&Key> = books
+            .diaries
+            .read()
+            .map(|(who, _)| who)
+            .chain(near)
+            .collect();
         let whole = heads
-            .iter()
-            .filter(|head| head.split.is_none())
-            .map(|head| (head.feed, head.at));
-        let mut feeds = credit::checked(lines.values().cloned(), whole);
-        // Somebody who told two stories is read up to the point where they part, for which every line is needed.
-        for head in heads.iter().filter(|head| head.split.is_some()) {
-            feeds.extend(credit::feeds(self.store.feed(
-                &head.feed,
-                0,
-                usize::MAX >> 1,
-            )?));
+            .values()
+            .filter(|head| head.split.is_none() && read.contains(&head.feed));
+        let lines = books.diaries.read().filter(|(who, _)| !split(who));
+        let lines = lines
+            .flat_map(|(_, lines)| lines.values())
+            .filter(|line| believed(line));
+        let mut feeds = credit::checked(lines.cloned(), whole.filter_map(seen));
+        // Somebody who told two stories is read up to the point where they part, for which every line is needed. That is
+        // only worth it for people who matter.
+        books.told.retain(|who, _| near.contains(who));
+        for who in near.iter().filter(|who| split(who)) {
+            let now = (heads[who].id, heads[who].bytes);
+            if books.told.get(who).is_none_or(|(then, _)| *then != now) {
+                let mut lines = self.store.feed(who, 0, usize::MAX >> 1)?;
+                lines.retain(&believed);
+                let feed = credit::feeds(lines).remove(who).unwrap_or_default();
+                books.told.insert(*who, (now, feed));
+            }
+            feeds.insert(*who, books.told[who].1.clone());
         }
         Ok(feeds)
+    }
+
+    /// Who wrote a line that one of the owner's lines names.
+    fn author_of(&self, authors: &mut BTreeMap<Ref, Key>, id: &Ref) -> Result<Option<Key>> {
+        if let Some(who) = authors.get(id) {
+            return Ok(Some(*who));
+        }
+        let who = self.store.entry(id)?.map(|line| line.feed);
+        authors.extend(who.map(|who| (*id, who)));
+        Ok(who)
+    }
+
+    /// On whom the owner's own swaps rest, as far as the book shows it by now.
+    fn near(&self, books: &mut Books, book: &Ledger, heads: &BTreeMap<Key, Head>) -> Result<Near> {
+        let me = self.me();
+        // Those whose promises matter.
+        let (mut named, mut issuers) = (self.known_people(), BTreeSet::from([me]));
+        let mut ours = self.taken(books);
+        for line in books.diaries.of(&me) {
+            ours.insert(line.id);
+            ours.extend(about(line));
+        }
+        for id in &ours {
+            if let Some(Deal { order, .. }) = book.deals.get(id) {
+                named.extend(
+                    [Some(order.author), order.to, order.issuer]
+                        .iter()
+                        .flatten(),
+                );
+                issuers.extend(order.issuer);
+            } else if let Some(circle) = book.circles.get(id).map(|ring| &ring.circle) {
+                named.extend([circle.author, circle.closer]);
+                named.extend(circle.people());
+                issuers.extend(circle.people());
+            } else if let Some(who) = self.author_of(&mut books.authors, id)? {
+                named.insert(who);
+            }
+        }
+        named.extend(
+            book.trusts
+                .keys()
+                .filter(|(by, _)| *by == me)
+                .map(|(_, to)| *to),
+        );
+        for give in book.gives.values() {
+            if give.author == me {
+                named.extend([give.to, give.issuer]);
+                issuers.insert(give.issuer);
+            } else if give.to == me && named.contains(&give.author) {
+                // Anybody can give anything away. A present from a stranger ties the owner to nobody. One from somebody
+                // they know may name any number of made-up people, so those have to share the room.
+                issuers.insert(give.issuer);
+            }
+        }
+        let gift = |why| matches!(why, Why::Gift | Why::FromGift);
+        for (issuer, _, _, _) in book.came().filter(|came| came.2 == me && !gift(came.3)) {
+            named.insert(issuer);
+            issuers.insert(issuer);
+        }
+        let mut near = Near {
+            hands: hands(book, &issuers, &named, &mut Room(ROOM, heads)),
+            named,
+            guests: BTreeSet::new(),
+        };
+
+        // Whether the payment of the latest requests is there.
+        let asks = |deal: &&Deal| deal.order.to == Some(me) && deal.state == State::Open;
+        let mut asking: Vec<&Deal> = book.deals.values().filter(asks).collect();
+        asking.retain(|deal| !ours.contains(&deal.order.id));
+        asking.sort_by_key(|deal| Reverse((deal.order.at, deal.order.id)));
+        let paid = asking.iter().take(MOST_ASKING).filter_map(|deal| {
+            let issuer = deal.order.issuer?;
+            (issuer != deal.order.author && !issuers.contains(&issuer)).then_some(issuer)
+        });
+        near.guests = hands(book, &paid.collect(), &near.all(), &mut Room(ROOM, heads));
+
+        // Whoever has an answer to a request to anybody, in the order in which the answers came.
+        let known = near.all();
+        let mut room = Room(ROOM, heads);
+        for deal in book
+            .deals
+            .values()
+            .filter(|deal| waits_for_anybody(deal, me))
+        {
+            for line in self.store.answers_with_files(&deal.order.id)? {
+                let answer = line
+                    .body
+                    .get("answer")
+                    .and_then(|name| reference(name).ok());
+                let Some(answer) = answer.filter(|_| line.at < deal.order.due) else {
+                    continue;
+                };
+                let wrong = books.memo.get(&(deal.order.id, answer)) == Some(&None);
+                let new = !known.contains(&line.feed) && !near.guests.contains(&line.feed);
+                if !wrong && new && self.store.has_blob(&answer)? {
+                    near.guests.extend(room.choose([line.feed]));
+                }
+            }
+        }
+        Ok(near)
     }
 
     /// Who owes whom, computed again when something about it arrived.
@@ -431,88 +431,111 @@ impl Engine {
         if let Some(book) = books.book.as_ref().filter(|_| !books.stale) {
             return book.clone();
         }
-        let feeds = self.store.heads().and_then(|heads| {
-            books.lines.known = self.known_people();
-            books
-                .lines
-                .only(&heads.iter().map(|head| head.feed).collect());
-            self.read_back_dropped(&mut books.lines)?;
-            self.swap_feeds(&books.lines.all, &heads)
-        });
-        let feeds = match feeds {
-            Ok(feeds) => feeds,
+        let book = match self.read_book(&mut books) {
+            Ok(book) => Arc::new(book),
             Err(error) => {
                 // An empty book would look as if nobody owed anybody anything, so the last good one stays.
                 self.trouble(&error);
                 return books.book.clone().unwrap_or_default();
             }
         };
+        books.stale = false;
+        let asked = book.deals.values().map(|deal| &deal.order);
+        let asked = asked.flat_map(|order| [Some(order.author), order.to]);
+        books.people = asked.flatten().collect();
+        for ring in book.circles.values().map(|ring| &ring.circle) {
+            books.people.insert(ring.closer);
+            books.people.extend(ring.people());
+        }
+        books.book = Some(book.clone());
+        book
+    }
+
+    /// Read the diaries of everybody who matters, and of strangers as far as there is room. Who matters shows in the book
+    /// itself, so it is worked out again until it names nobody new.
+    fn read_book(&self, books: &mut Books) -> Result<Ledger> {
+        let heads = self.store.heads()?.into_iter();
+        let heads: BTreeMap<Key, Head> = heads.map(|head| (head.feed, head)).collect();
+        books.diaries.only(|who| heads.contains_key(who));
         let games = self.games();
         let read: Vec<_> = games
             .iter()
             .filter_map(|known| Some((&known.terms, known.view.as_deref()?)))
-            .collect();
-        let games = read
-            .iter()
             .filter(|(_, view)| !view.game.rounds.is_empty())
-            .map(|(terms, view)| (*terms, &view.game));
+            .map(|(terms, view)| (terms, &view.game))
+            .collect();
         let reader = Reader {
             engine: self,
             slice: Slice::new(self, SLICE),
             lacking: RefCell::default(),
         };
-        let book = Arc::new(credit::fold_feeds(feeds, games, &reader, &mut books.memo));
-        // Whatever was left unchecked is looked at in the next turn.
-        books.stale = false;
-        books.unread = reader.slice.unfinished();
-        books.lacking = reader.lacking.into_inner();
-        books.people = book
-            .deals
-            .values()
-            .flat_map(|deal| [Some(deal.order.author), deal.order.to])
-            .flatten()
-            .collect();
-        for ring in book.circles.values().map(|ring| &ring.circle) {
-            books.people.insert(ring.closer);
-            books
-                .people
-                .extend(ring.debts.iter().map(|debt| debt.debtor)); // everybody in it owes somebody
-        }
-        let me = self.me();
-        let taken = self.taken(&mut books);
-        let mut partners = BTreeSet::new();
-        let mut asking: Vec<&credit::Deal> = Vec::new();
-        for (id, deal) in &book.deals {
-            let order = &deal.order;
-            let mine = order.author == me || taken.contains(id);
-            if !mine {
-                let waits = order.to == Some(me) && deal.state == State::Open;
-                asking.extend(waits.then_some(deal));
+        let mut near = books.near.all();
+        near.extend(self.known_people());
+        let mut looks = 0;
+        loop {
+            looks += 1;
+            books.diaries.stay_near(near.clone());
+            for who in books.diaries.absent() {
+                // Of somebody who has written nothing so far, everything is here.
+                let lines = match heads.contains_key(&who) {
+                    true => self.store.of_person(&who, &credit::KINDS)?,
+                    false => Vec::new(),
+                };
+                books.diaries.load(who, lines);
+            }
+            reader.lacking.borrow_mut().clear();
+            let feeds = self.swap_feeds(books, &heads)?;
+            let book = credit::fold_feeds(feeds, read.iter().copied(), &reader, &mut books.memo);
+            books.near = self.near(books, &book, &heads)?;
+            let found = books.near.all();
+            let more = !found.is_subset(&near);
+            if more && looks < LOOKS {
+                near.extend(found);
                 continue;
             }
-            let named = [Some(order.author), order.to, order.issuer];
-            partners.extend(named.into_iter().flatten());
-            partners.extend(deal.helps.iter().map(|help| help.by));
+            // Whoever does not matter any more is a stranger again. What was left unchecked has its turn next.
+            books.diaries.stay_near(found);
+            books.unread = more || reader.slice.unfinished();
+            books.lacking = reader.lacking.into_inner();
+            return Ok(book);
         }
-        partners.extend(book.balances().filter_map(|(issuer, holder, _)| {
-            [issuer, holder]
-                .contains(&me)
-                .then_some(if issuer == me { holder } else { issuer })
-        }));
-        asking.sort_by_key(|deal| Reverse((deal.order.at, deal.order.id)));
-        asking.truncate(MOST_ASKING);
-        let asking = asking
+    }
+
+    /// Have the disk keep what those write on whom the owner's swaps rest. Otherwise a crowd that fills the space for
+    /// strangers could push them out.
+    fn keep_near(&self) -> Result<()> {
+        let mut books = lock(&self.books);
+        let Books {
+            near, kept, unread, ..
+        } = &mut *books;
+        if kept.is_none() {
+            let known = |why| -> Result<BTreeSet<Key>> {
+                Ok(self.store.known(Some(why))?.into_iter().collect())
+            };
+            *kept = Some([known(PARTNER)?, known(HOLDER)?]);
+        }
+        let [partners, holders] = kept.as_mut().expect("just read");
+        let known = self.known_people();
+        let new = near
+            .named
             .iter()
-            .flat_map(|deal| [Some(deal.order.author), deal.order.issuer])
-            .flatten();
-        (books.lines.partners, books.lines.asking) = (partners, asking.collect());
-        // Something of them may have had to go before. Then the book is worked out once more.
-        let (people, lost) = books.lines.missing();
-        let more = !people.is_empty() || !lost.is_empty();
-        books.stale |= more && books.lines.may_look(self.now());
-        books.lines.waits |= more;
-        books.book = Some(book.clone());
-        book
+            .filter(|who| !known.contains(who) && !partners.contains(who));
+        let new: Vec<Key> = new.copied().collect();
+        if !new.is_empty() {
+            self.store.know(&new, PARTNER, self.now())?;
+            partners.extend(new);
+        }
+        let new: Vec<Key> = near.hands.difference(holders).copied().collect();
+        if !new.is_empty() {
+            self.store.know(&new, HOLDER, self.now())?;
+            holders.extend(new);
+        }
+        let gone: Vec<Key> = holders.difference(&near.hands).copied().collect();
+        if !gone.is_empty() && !*unread {
+            self.store.forget(&gone, HOLDER, self.now())?;
+            holders.retain(|who| !gone.contains(who));
+        }
+        Ok(())
     }
 
     /// Ask somebody for help, or anybody. Their answers are fetched even if they were strangers until now.
@@ -529,24 +552,17 @@ impl Engine {
     fn fetch_answers(&self, book: &Ledger, now: u64) -> Result<()> {
         let me = self.me();
         let mut names = BTreeSet::new();
-        for (id, deal) in &book.deals {
-            if deal.order.author == me && deal.order.to.is_none() && deal.state == State::Waiting {
-                for line in self
-                    .store
-                    .of_order(id)?
-                    .iter()
-                    .filter(|line| line.kind == "deliver")
-                {
-                    let name = line
-                        .body
-                        .get("answer")
-                        .and_then(Json::as_str)
-                        .and_then(|text| Ref::parse(text).ok());
-                    names.extend(
-                        name.filter(|name| self.store.has_blob(name).is_ok_and(|here| !here)),
-                    );
-                }
-            }
+        for deal in book
+            .deals
+            .values()
+            .filter(|deal| waits_for_anybody(deal, me))
+        {
+            let lines = self.store.of_order(&deal.order.id)?;
+            let lines = lines
+                .iter()
+                .filter(|line| line.kind == "deliver" && line.at < deal.order.due);
+            let answers = lines.filter_map(|line| reference(line.body.get("answer")?).ok());
+            names.extend(answers.filter(|name| self.store.has_blob(name).is_ok_and(|here| !here)));
         }
         let skip = usize::try_from(now / 60).unwrap_or(0) * FETCHED % names.len().max(1);
         let chosen: BTreeSet<Ref> = names
@@ -574,7 +590,7 @@ impl Engine {
     /// it is kept, also when its author is dropped with other strangers.
     fn give_thanks(&self, book: &Ledger) -> Result<()> {
         let me = self.me();
-        let open = |deal: &&credit::Deal| {
+        let open = |deal: &&Deal| {
             let order = &deal.order;
             order.author == me && order.to.is_none() && deal.thanked.is_none()
         };
@@ -644,7 +660,7 @@ impl Engine {
         let mut books = lock(&self.books);
         books.released.clear();
         books.taken = None;
-        books.look_again(); // the people behind it matter from now on
+        books.recount(); // the people behind it matter from now on
         drop(books);
         self.ring();
         Ok(())
@@ -741,10 +757,11 @@ impl Engine {
         let arrived = |name: &Ref| self.store.has_blob(name).unwrap_or(false);
         {
             let mut books = lock(&self.books);
-            let look = books.lines.waits && books.lines.may_look(now);
-            books.stale |= look || books.unread || books.lacking.iter().any(arrived);
+            let mut lacking = books.lacking.iter().chain(&books.wanted);
+            books.stale |= books.unread || lacking.any(arrived);
         }
         let book = self.book();
+        self.keep_near()?;
         if lock(&self.books).unread {
             self.ring(); // go on at once
         }
@@ -786,14 +803,11 @@ impl Engine {
                 let body = object! {"close" => duty.id, "done" => true};
                 self.say("circle", body, &[], &[]).map(|_| ())
             }
-            // The owner of a kept file has gone quiet. It stays for one more whole window, in case they come back.
-            Task::Stop => self.owner_is_quiet(&duty.id),
         }
     }
 
     /// A question about a file that this computer keeps has just come in. If its time was over while this computer was
-    /// here all along, its owner sent it too late. Nobody else can tell, and it costs the pay of that window. So the
-    /// file is only kept a little longer, unless a question comes in time again.
+    /// here all along, its owner sent it too late, and nobody else can tell. Remember that.
     pub(crate) fn note_question(&self, line: &Entry) -> Result<()> {
         let Some(id) = line.body.get("order").and_then(|id| reference(id).ok()) else {
             return Ok(());
@@ -802,56 +816,78 @@ impl Engine {
             return Ok(());
         }
         let book = self.book();
-        let Some(deal) = book.deals.get(&id) else {
-            return Ok(());
-        };
-        let Some(keep) = deal
-            .order
-            .keep
-            .as_ref()
-            .filter(|_| deal.order.author == line.feed)
+        let deal = book
+            .deals
+            .get(&id)
+            .filter(|deal| deal.order.author == line.feed);
+        let window = line.body.get("window").and_then(Json::as_u64);
+        let (Some(keep), Some(window)) = (deal.and_then(|deal| deal.order.keep.as_ref()), window)
         else {
             return Ok(());
         };
         let (now, over) = (self.now(), keep.answer_before(line.at));
         if self.steady(now) && now >= over && self.here_since() < over {
-            self.owner_is_quiet(&id)?;
+            let mut late = self.came_late(&id)?;
+            late.insert(window);
+            let late: Vec<String> = late.iter().map(u64::to_string).collect();
+            self.store
+                .set_setting(&format!("late:{id}"), Some(&late.join(" ")))?;
         }
         Ok(())
     }
 
-    fn owner_is_quiet(&self, id: &Ref) -> Result<()> {
-        let slot = format!("quiet:{id}");
-        if self.store.setting(&slot)?.is_none() {
-            let now = self.now().to_string();
-            self.store.set_setting(&slot, Some(&now))?;
+    /// The questions about a kept file that came too late.
+    fn came_late(&self, id: &Ref) -> Result<BTreeSet<u64>> {
+        let late = self
+            .store
+            .setting(&format!("late:{id}"))?
+            .unwrap_or_default();
+        Ok(late
+            .split(' ')
+            .filter_map(|window| window.parse().ok())
+            .collect())
+    }
+
+    /// Whether this computer keeps a file no longer, because its owner asks too late again and again. That is not paid,
+    /// and everybody can see that the last answers were right.
+    fn gave_up(&self, deal: &Deal) -> Result<bool> {
+        let id = &deal.order.id;
+        let slot = format!("stopped:{id}");
+        if self.store.setting(&slot)?.is_some() {
+            return Ok(true);
         }
-        Ok(())
+        let late = self.came_late(id)?;
+        let last = deal.windows.keys().rev().take(LATE_IN_A_ROW as usize);
+        let last: Vec<&u64> = last
+            .filter(|n| late.contains(*n) && deal.late.contains(*n))
+            .collect();
+        if (last.len() as u64) < LATE_IN_A_ROW {
+            return Ok(false);
+        }
+        if self.acts() {
+            self.store.set_setting(&slot, Some("1"))?;
+        }
+        Ok(true)
     }
 
-    /// Whether the owner of a kept file has been quiet for so long that it need not be kept any more.
-    pub fn gave_up(&self, id: &Ref, keep: &Keep, now: u64) -> Result<bool> {
-        let quiet = self.store.setting(&format!("quiet:{id}"))?;
-        let since = quiet.and_then(|since| since.parse::<u64>().ok());
-        Ok(since.is_some_and(|since| now >= since + 2 * keep.every))
+    /// Whether a file is not kept any more: its time is over, its owner always asks too late, or it was not there when it
+    /// had to be shown for the first time.
+    pub fn is_gone(&self, deal: &Deal, keep: &Keep, now: u64) -> Result<bool> {
+        let over = now >= deal.order.due + (keep.times + 1) * keep.every;
+        let lost = matches!(deal.state, State::Refused | State::Missed);
+        Ok(over || lost || self.gave_up(deal)?)
     }
 
-    /// Give the space of files back whose time is over, or whose owner stayed away.
+    /// Give the space of files back that are not kept any more.
     fn clear_shelf(&self, book: &Ledger, now: u64) -> Result<()> {
         let me = self.me();
         let (mut needed, mut over) = (BTreeSet::new(), BTreeSet::new());
-        for (id, deal) in book
-            .deals
-            .iter()
-            .filter(|(id, deal)| deal.order.to == Some(me) && self.took(id))
-        {
+        let mine = |deal: &&Deal| deal.order.to == Some(me) && self.took(&deal.order.id);
+        for deal in book.deals.values().filter(mine) {
             let Some(keep) = &deal.order.keep else {
                 continue;
             };
-            let end = deal.order.due + (keep.times + 1) * keep.every;
-            let left = self.gave_up(id, keep, now)?;
-            let lost = matches!(deal.state, State::Refused | State::Missed);
-            if now >= end || left || lost {
+            if self.is_gone(deal, keep, now)? {
                 &mut over
             } else {
                 &mut needed
@@ -877,16 +913,14 @@ impl Engine {
             return Ok(());
         }
         let book = self.book();
-        let (Some(keep), Some(nonce)) = (
-            book.deals
-                .get(&duty.id)
-                .and_then(|deal| deal.order.keep.as_ref()),
-            duty.nonce,
-        ) else {
+        let Some(deal) = book.deals.get(&duty.id) else {
+            return Ok(());
+        };
+        let (Some(keep), Some(nonce)) = (&deal.order.keep, duty.nonce) else {
             return Ok(());
         };
         // A small file is still here then, because one of our own answers was all of it.
-        if self.gave_up(&duty.id, keep, self.now())? {
+        if self.gave_up(deal)? {
             return Ok(());
         }
         let Some(data) = self.kept_file(keep) else {
@@ -902,13 +936,7 @@ impl Engine {
             Ok(data[start..start + shelf::leaf_size(keep.size, i)].to_vec())
         };
         let answer = shelf::answer(&tree, &nonce, duty.window.unwrap_or(0), leaf)?;
-        self.deliver(&duty.id, Some(answer), duty.window)?;
-        // A question that came in time says that the owner is back.
-        let slot = format!("quiet:{}", duty.id);
-        if duty.task != Task::Late && self.store.setting(&slot)?.is_some() {
-            self.store.set_setting(&slot, None)?;
-        }
-        Ok(())
+        self.deliver(&duty.id, Some(answer), duty.window)
     }
 
     /// The bytes of a kept file, if every piece is here.
@@ -937,54 +965,90 @@ impl Engine {
 mod tests {
     use super::*;
     use popperpad_commons::entry::{write, Draft};
+    use popperpad_net::store::Lane;
     use popperpad_net::Me;
 
-    /// What strangers write takes a limited part of the memory, and what they write among themselves pushes out nothing
-    /// that names somebody the owner knows.
-    #[test]
-    fn strangers_have_a_limit_in_memory() {
-        let (friend, stranger) = (Me::for_tests([1; 16]), Me::for_tests([2; 16]));
-        let line = |n: u64, to: Key| {
-            let text = format!("{n}{}", "x".repeat(15_000));
-            let draft = Draft {
-                keys: stranger.keys,
-                seq: 0,
-                prev: None,
-                at: 1_790_000_000 + n,
-                kind: "offer",
-                body: object! {"to" => to, "text" => text},
-            };
-            Arc::new(write(draft, |message| stranger.sign(message)).expect("a line"))
+    fn head(feed: Key, bytes: u64) -> (Key, Head) {
+        let head = Head {
+            feed,
+            seq: 0,
+            id: Ref([0; 32]),
+            at: 1,
+            lane: Lane::Newcomer,
+            bytes,
+            touched: 1,
+            split: None,
         };
-        let mut lines = Lines::default();
-        lines.known.insert(friend.id);
-        let about_friend = line(0, friend.id);
-        lines.keep(&about_friend);
-        let mut last = about_friend.id;
-        for n in 1..=1_000 {
-            let next = line(n, stranger.id);
-            last = next.id;
-            lines.keep(&next);
+        (feed, head)
+    }
+
+    struct Nobody;
+
+    impl World for Nobody {
+        fn blob(&self, _: &Ref) -> Option<Arc<[u8]>> {
+            None
         }
-        let held = |lines: &Lines| -> usize { lines.all.values().map(|line| weight(line)).sum() };
-        let [(_, among), (_, named)] = lines.queues;
-        assert_eq!(held(&lines), among + named);
-        assert_eq!(named, weight(&about_friend));
-        assert!(among <= MOST_STRANGE[0] && among > MOST_STRANGE[0] / 2);
-        assert!(lines.all.contains_key(&about_friend.id) && lines.all.contains_key(&last));
-        assert!(lines.dropped);
-        // Whoever writes to a friend of the owner has more room, and that ends as well.
-        for n in 1..=3_000 {
-            lines.keep(&line(10_000 + n, friend.id));
+
+        fn score(&self, _: &Terms, _: Option<u64>, _: &[u8], _: Option<&Bytes>) -> Result<u64> {
+            unreachable!("no games here")
         }
-        let [(_, among), (_, named)] = lines.queues;
-        assert_eq!(held(&lines), among + named);
-        assert!(named <= MOST_STRANGE[1] && named > MOST_STRANGE[1] / 2);
-        // Once the disk has forgotten them, so does the memory.
-        lines.only(&BTreeSet::from([friend.id]));
-        assert_eq!(
-            (lines.all.len(), lines.queues[0].1, lines.queues[1].1),
-            (0, 0, 0)
-        );
+
+        fn gap(&self, _: &Ref) -> Option<Ref> {
+            None
+        }
+    }
+
+    impl Judge for Nobody {
+        fn check(&self, _: &Order, _: &[u8]) -> Option<Result<u64>> {
+            None
+        }
+    }
+
+    /// Promises go from hand to hand. Everybody who had them is found, the nearest first. Whoever wrote too much ends the
+    /// way there, and nobody behind them is found.
+    #[test]
+    fn hands_are_followed_as_far_as_there_is_room() {
+        let people: Vec<Me> = (1..=8).map(|n| Me::for_tests([n; 16])).collect();
+        let key = |n: usize| people[n].id;
+        // 0 gives to 1 and 5, 1 to 2, 2 to 3, 5 to 6, and 7 gives promises of their own to 4.
+        let gives = [
+            (0, 1, 0),
+            (0, 5, 0),
+            (1, 2, 0),
+            (2, 3, 0),
+            (5, 6, 0),
+            (7, 4, 7),
+        ];
+        let mut last: BTreeMap<usize, (u64, Ref)> = BTreeMap::new();
+        let mut lines = Vec::new();
+        for (from, to, issuer) in gives {
+            let before = last.get(&from).copied();
+            let draft = Draft {
+                keys: people[from].keys,
+                seq: before.map_or(0, |(seq, _)| seq + 1),
+                prev: before.map(|(_, id)| id),
+                at: 1,
+                kind: "give",
+                body: object! {"to" => key(to), "issuer" => key(issuer), "amount" => 5_u64, "text" => ""},
+            };
+            let line = write(draft, |message| people[from].sign(message)).expect("a line");
+            last.insert(from, (line.seq, line.id));
+            lines.push(Arc::new(line));
+        }
+        let book = credit::fold(lines, std::iter::empty(), &Nobody, &mut Memo::new());
+        let find = |sizes: [u64; 8], room: u64| {
+            let heads = (0..8).map(|n| head(key(n), sizes[n]));
+            let heads: BTreeMap<Key, Head> = heads.collect();
+            let issuers = BTreeSet::from([key(0)]);
+            let found = hands(&book, &issuers, &issuers, &mut Room(room, &heads));
+            (0..8)
+                .filter(|n| found.contains(&key(*n)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(find([10; 8], ROOM), [1, 2, 3, 5, 6]);
+        // Room for two more: those who got them from the first hand.
+        assert_eq!(find([10; 8], 2 * (EACH + 10)), [1, 5]);
+        // The one with the long diary is left out, and so is whoever comes after.
+        assert_eq!(find([10, 10, ROOM, 10, 10, 10, 10, 10], ROOM), [1, 5, 6]);
     }
 }
