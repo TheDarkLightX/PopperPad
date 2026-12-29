@@ -254,6 +254,28 @@ fn one_stranger_cannot_fill_the_lists() {
     assert_eq!(next.get("id").and_then(Json::as_str), order.as_deref());
 }
 
+/// Seventy strangers with one game and one request each. The lists end somewhere all the same.
+#[test]
+fn a_crowd_cannot_fill_the_lists_either() {
+    let ana = computer();
+    let me = ana.engine.me();
+    for n in 1..=70 {
+        let who = stranger(n);
+        let lines = [
+            ("game", game(NOW, Vec::new(), "Mine")),
+            ("order", request(me, who.id, "Please")),
+        ];
+        assert_eq!(ana.take(&chain(&who, lines)), 2);
+    }
+    ana.turn();
+    for (path, name, shown) in [("/api/games", "games", 60), ("/api/swaps", "orders", 50)] {
+        let page = ana.page(path);
+        assert_eq!(rows(&page, name).len(), shown, "{name}");
+        let hidden = page.get("hidden").and_then(Json::as_u64);
+        assert_eq!(hidden, Some(70 - shown as u64), "{name}");
+    }
+}
+
 /// Whoever is named in a game that the owner only looked at keeps a place no longer than the game is followed.
 #[test]
 fn a_look_gives_nobody_a_lasting_place() {

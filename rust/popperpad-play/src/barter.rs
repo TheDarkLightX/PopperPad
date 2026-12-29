@@ -718,3 +718,54 @@ impl Engine {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use popperpad_commons::entry::{write, Draft};
+    use popperpad_net::Me;
+
+    /// What strangers write among themselves takes a limited part of the memory. The newest of it stays, and so does
+    /// everything that names somebody the owner knows.
+    #[test]
+    fn strangers_have_a_limit_in_memory() {
+        let (friend, stranger) = (Me::for_tests([1; 16]), Me::for_tests([2; 16]));
+        let line = |n: u64, to: Key| {
+            let text = format!("{n}{}", "x".repeat(15_000));
+            let draft = Draft {
+                keys: stranger.keys,
+                seq: 0,
+                prev: None,
+                at: 1_790_000_000 + n,
+                kind: "offer",
+                body: object! {"to" => to, "text" => text},
+            };
+            Arc::new(write(draft, |message| stranger.sign(message)).expect("a line"))
+        };
+        let mut books = Books::default();
+        let knows = |who: &Key| *who == friend.id;
+        let about_friend = line(0, friend.id);
+        books.keep(&about_friend, &knows);
+        let mut last = about_friend.id;
+        for n in 1..=1_000 {
+            let next = line(n, stranger.id);
+            last = next.id;
+            books.keep(&next, &knows);
+        }
+        let held = |books: &Books| -> usize {
+            let lines = books
+                .lines
+                .values()
+                .filter(|line| line.id != about_friend.id);
+            lines.map(|line| weight(line)).sum()
+        };
+        assert_eq!(held(&books), books.weight);
+        assert!(books.weight <= MOST_STRANGE && books.weight > MOST_STRANGE / 2);
+        assert!(books.lines.contains_key(&about_friend.id) && books.lines.contains_key(&last));
+        assert_eq!(books.dropped, BTreeSet::from([stranger.id]));
+        // Once the disk has forgotten them, so does the memory.
+        books.only(&BTreeSet::from([friend.id]));
+        assert_eq!((books.lines.len(), books.weight), (0, 0));
+        assert!(books.dropped.is_empty() && books.strangers.is_empty());
+    }
+}
