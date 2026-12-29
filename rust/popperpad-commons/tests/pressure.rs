@@ -278,7 +278,36 @@ fn nothing_that_a_host_hides_excuses_what_is_wrong_on_its_page() {
     }
 }
 
-/// The same for the list of a round: somebody is missing from it although there was room.
+/// The host pays the wrong sum. All lines that its page names are here, and only one before them is missing, in the diary of
+/// a witness. That has nothing to do with the sum, so it excuses nothing.
+#[test]
+fn a_gap_in_a_diary_excuses_no_wrong_sum() {
+    for lies in [false, true] {
+        let mut world = World::new();
+        let game = world.open("host", &three(relay()));
+        relay_round(&mut world, &game, 0, ALL, &[("ana", 5), ("ben", 6)]);
+        let last = world.people["wit3"].last().id;
+        world.gaps.insert(last, Ref([7; 32]));
+        lie(&mut world, "settle", |page| {
+            let mut told = Settle::read(page).expect("a page");
+            let Settle::Scored(sums) = &mut told else {
+                unreachable!()
+            };
+            assert!(sums.upto.values().any(|(_, line)| *line == last));
+            sums.paid[0].1 -= u64::from(lies);
+            *page = told.json();
+        });
+        let got = world.read(&game);
+        let fault = if lies {
+            vec![Broke::WrongSettlement]
+        } else {
+            vec![]
+        };
+        assert_eq!((broke(&got), got.needs), (fault, vec![]));
+    }
+}
+
+/// The host leaves somebody off the list of a round although there was room, and hides something.
 #[test]
 fn nothing_that_a_host_hides_excuses_a_name_that_is_missing() {
     for setup in [sweep(), relay()] {

@@ -189,6 +189,13 @@ pub fn judge(order: &Order, answer: &[u8]) -> Result<u64> {
     }
 }
 
+/// Whether an answer to a request that nobody has helped with so far has had its chance. Somebody's diary has to be read
+/// for that. If nobody asked for a check although there was time for all, no rule looks at the answer. And while others
+/// still wait for theirs, whoever has been checked does not have to wait with them.
+const fn says_nothing(read: bool, judged: bool, unfinished: bool) -> bool {
+    read && (judged || !unfinished)
+}
+
 /// A request to anybody by the owner that nobody has helped with so far.
 fn waits_for_anybody(deal: &Deal, me: Key) -> bool {
     let order = &deal.order;
@@ -407,13 +414,13 @@ impl Engine {
                 if settled || !credit::counts(&line) || !self.second.believes(&self.store, &line) {
                     continue;
                 }
-                let wrong = books.memo.get(&(deal.order.id, answer)) == Some(&None);
                 // Of strangers who told two stories nothing is read before they are guests.
                 let whole =
                     |head: &Head| head.split.is_none() || books.diaries.near().contains(&line.feed);
                 let read = books.diaries.has(&line) && heads.get(&line.feed).is_some_and(whole);
                 let read = read && !lacking.contains(&answer);
-                if wrong || (read && !unfinished) {
+                let judged = books.memo.contains_key(&(deal.order.id, answer));
+                if says_nothing(read, judged, unfinished) {
                     books.useless.insert(line.id);
                     continue;
                 }
@@ -981,5 +988,20 @@ impl Engine {
             .into_iter()
             .map(|head| (head.feed, head.at))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A crowd whose answers take long to check keeps nobody in place who has been checked, and pushes nobody out who has
+    /// not.
+    #[test]
+    fn whoever_was_checked_makes_room_at_once() {
+        assert!(says_nothing(true, true, true));
+        assert!(says_nothing(true, false, false));
+        assert!(!says_nothing(true, false, true));
+        assert!(!says_nothing(false, true, false));
     }
 }
