@@ -28,6 +28,10 @@ const FRACTIONS_PIECES: u64 = 2_000;
 /// Places a fractions game can start at. They all end below the largest number of the commons.
 const FRACTIONS_PLACES: u64 = (MAX_INT - FRACTIONS_FROM) / (FRACTIONS_PIECES * 1_000) - 1;
 
+/// Core-seconds of the average patch of [`quiet_rows`], measured with `examples/patch_time.rs`. One patch may take ten
+/// times as long and another one a tenth, so this is what many patches come to and not a promise about one.
+const QUIET_SECONDS: u64 = 150;
+
 /// A game body that needs only a time and witnesses.
 #[derive(Debug, Clone)]
 pub struct Template {
@@ -99,19 +103,25 @@ impl Template {
         })
     }
 
-    /// The settings, with the first number moved to a place of this host and day for the fractions.
+    /// The settings, with what this host and day decide: the first number of the fractions, and which signs the quiet rows
+    /// begin with. So work of an earlier game rarely answers a patch of this one.
     fn start(&self, now: u64, host: &Key) -> Json {
-        let (Json::Object(mut params), "fractions") = (self.params.clone(), self.name) else {
+        let Json::Object(mut params) = self.params.clone() else {
             return self.params.clone();
         };
         let mut seed = host.0;
         seed[..8].copy_from_slice(&(now / DAY).to_be_bytes());
         let drawn = next_draw(&seed);
-        let place = u64::from_be_bytes(drawn[..8].try_into().expect("8 bytes")) % FRACTIONS_PLACES;
-        params.insert(
-            "first".into(),
-            Json::from(FRACTIONS_FROM + place * FRACTIONS_PIECES * 1_000),
-        );
+        let drawn = u64::from_be_bytes(drawn[..8].try_into().expect("8 bytes"));
+        let (name, value) = match self.name {
+            "fractions" => {
+                let place = drawn % FRACTIONS_PLACES;
+                ("first", FRACTIONS_FROM + place * FRACTIONS_PIECES * 1_000)
+            }
+            "quiet-rows" => ("salt", drawn % MAX_INT),
+            _ => return self.params.clone(),
+        };
+        params.insert(name.into(), Json::from(value));
         Json::Object(params)
     }
 
@@ -170,6 +180,7 @@ pub fn all() -> Vec<Template> {
             pay: Pay::Dealt { count: FRACTIONS_PIECES, rate: 0, budget: 400 },
             club: false,
         },
+        quiet_rows(),
         vans(false),
         Template {
             name: "matmul-3-3-4",
@@ -272,6 +283,29 @@ pub fn club_night() -> Vec<Template> {
             club: true,
         },
     ]
+}
+
+/// The frontier that pays: its patches are hard to find and take microseconds to check.
+///
+/// Of 128 signs 17 are given, because then no beginning is much harder than another one. In two games together 72 patches
+/// were searched and all were finished, in 172 core-seconds on average and 1,258 at most, about as pure luck would spread
+/// them. With 20 given signs of 92, some beginnings took far longer than others.
+fn quiet_rows() -> Template {
+    Template {
+        name: "quiet-rows",
+        title: "Quiet pulses of 128 signs",
+        about: "Rows of plus and minus signs whose shifted copies nearly cancel out, as radar and sonar use them to hear \
+                echoes clearly. Each patch begins with other signs, so no two people look for the same row. A row counts \
+                when its echo energy is at most 1,364. That is good and not a record: nobody knows the best row of 128 \
+                signs. Finding one took a core about three minutes on average, half the patches less than two and one in \
+                ten more than six, and checking it takes microseconds. So the pay matches the work over many patches, \
+                while a single one can be lucky or not.",
+        play: Play::Sweep,
+        family: "labs-starts",
+        params: object! {"length" => 128_u64, "energy" => 1_364_u64, "given" => 17_u64, "salt" => 0_u64},
+        pay: Pay::Dealt { count: 1_000, rate: QUIET_SECONDS, budget: 40 },
+        club: false,
+    }
 }
 
 /// Programs that pack parcels into vans, all with the same steps, on parcels drawn after the lock.
@@ -383,13 +417,20 @@ mod tests {
             let family = crate::get(template.family).unwrap();
             let params = template.start(1_800_000_000, &Key([3; 32]));
             let cut = family.cut(&params).unwrap();
+            let credits = rate * cut.size;
+            if template.name == "quiet-rows" {
+                // One patch says little here, so it was measured with many (see the family's estimate).
+                let seconds = family.estimate(&params, None);
+                assert!((credits..2 * credits).contains(&seconds), "{seconds}");
+                assert!(template.about.contains("three minutes on average"));
+                continue;
+            }
             let mut search = family.find(&params, Some(0), 1, None).unwrap();
             let steps = (0..10_000)
                 .map(|_| search.step(1_000_000))
                 .find(|p| p.over)
                 .unwrap()
                 .done;
-            let credits = rate * cut.size;
             // A piece that pays nothing must say so in the text, and one that pays must hold that much work.
             if credits == 0 {
                 assert!(
@@ -418,6 +459,24 @@ mod tests {
                 template.name
             );
         }
+    }
+
+    #[test]
+    fn two_hosts_or_two_days_ask_for_different_quiet_rows() {
+        let rows = quiet_rows();
+        let first = |now: u64, host: u8| {
+            let params = rows.start(now, &Key([host; 32]));
+            let family = crate::get(rows.family).unwrap();
+            family.admit(&params).unwrap();
+            family.describe(&params, Some(0))
+        };
+        let starts = [
+            first(1_800_000_000, 1),
+            first(1_800_000_000, 2),
+            first(1_800_086_400, 1),
+        ];
+        assert!(starts[0] != starts[1] && starts[0] != starts[2]);
+        assert_eq!(starts[0], first(1_800_050_000, 1));
     }
 
     #[test]

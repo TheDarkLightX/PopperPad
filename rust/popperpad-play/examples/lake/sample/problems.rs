@@ -506,7 +506,7 @@ fn sweep(name: &str, game: &Json) -> Json {
     });
     let pay = object! {
         "rate" => if name == "even" { 2 } else { 1 }, "size" => size, "budget" => 60,
-        "count" => number(&progress, "total"),
+        "count" => number(&progress, "total"), "seconds" => if name == "even" { 150 } else { 1 },
     };
     object! {
         "pay" => pay, "map" => map, "about" => about, "board" => board.collect::<Vec<_>>(), "rounds" => past,

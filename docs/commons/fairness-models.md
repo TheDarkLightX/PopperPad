@@ -88,7 +88,8 @@ it is ever paid is another matter: no rule here can make somebody pay.
 ## Holes that were found and closed
 
 A review by an independent attacker found these. Each was acted out, was closed without changing the form of any line
-that existed, and has a test that fails when its rule is taken out again.
+that existed, and has a test that fails when its rule is taken out again. The new rules are not part of the models above
+yet.
 
 | Hole | What closes it |
 | --- | --- |

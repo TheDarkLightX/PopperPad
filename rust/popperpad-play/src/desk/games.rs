@@ -292,6 +292,7 @@ impl LocalDesk {
             "pay" => match terms.reward {
                 Reward::Dealt { rate, budget } => object! {
                     "rate" => rate, "size" => terms.size, "budget" => budget, "count" => terms.count,
+                    "seconds" => popperpad_kernels::get(&terms.family).map(|family| family.estimate(&terms.params, None)),
                 },
                 Reward::Sealed(prices) => object! {
                     "pot" => prices.pot, "start" => prices.start, "target" => prices.target,

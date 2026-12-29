@@ -16,10 +16,14 @@
 //! more pay for the same search. The same bound holds for rows kept from an earlier game with another salt, and for
 //! rows that somebody finds without looking at the given signs.
 //!
-//! **Not all beginnings are equally hard.** With 92 signs, 20 of them given, and an energy of at most 702, twenty pieces
-//! were searched for 15 core-seconds each. Together they gave 43 rows, one for every 7 seconds, but 8 of the pieces gave
-//! none. With equal chances about 2 would have. So a fixed pay for a piece is fair only on average over many pieces, and
-//! a host should not promise that a piece takes a certain time. How long the hard ones take has not been measured.
+//! **The more signs are given, the less equal the pieces are.** With 92 signs, 20 of them given, and an energy of at most
+//! 702, twenty pieces were searched for 15 core-seconds each. Together they gave 43 rows, one for every 7 seconds, but 8
+//! of the pieces gave none, where equal chances would leave about 2. With 14 given, each of 60 pieces was finished, in 4.8
+//! seconds on average and 25 at most. With 17 of 128 given and an energy of at most 1,364, each of 72 was, in 172 seconds
+//! on average and 1,258 at most: half of them in under 113 and 79 seconds in two games, nine tenths in under 379 and 415.
+//! Equal chances spread about like that. So give few signs, about one in eight. Even then the time for one piece is luck, and a fixed pay is fair only over many.
+//!
+//! `examples/patch_time.rs` measures this for any settings.
 
 use crate::labs::{drawn, energy, lowest, row, written};
 use crate::quiet::{Free, Tabu};
@@ -100,12 +104,13 @@ impl Settings {
 
     /// Core-seconds for one row, on average over all beginnings. Some take several times as long, see above.
     fn seconds(&self) -> u64 {
-        // Measured with 92 signs, 20 of them given: 7 s for an energy of 702 (43 rows), 25 s for 682 (12 rows), 150 s for
-        // 654 (2 rows). Other lengths are only guessed: as hard as 92 signs with the same merit factor L²/(2E), and
-        // twice as hard for every 8 signs more.
+        // Measured with about one sign in seven given. 92 signs: 4.8 s for an energy of 702 and 26 s for 682, 60 rows each.
+        // The same merit factor L²/(2E) of 6 took 23 s with 110 signs (40 rows) and 172 s with 128 (72 rows). So the time
+        // doubles with about every 7 signs, and grows e-fold when a row of 92 signs has to be quieter by 13. Longer or much
+        // quieter rows are only guessed.
         let (length, energy) = (self.length as f64, self.energy as f64);
         let alike = energy * (92.0 / length).powi(2);
-        let seconds = 7.0 * ((702.0 - alike) / 15.7).exp() * ((length - 92.0) / 8.0).exp2();
+        let seconds = 4.8 * ((702.0 - alike) / 13.0).exp() * ((length - 92.0) / 6.6).exp2();
         seconds.clamp(1.0, 1e9) as u64
     }
 
@@ -160,7 +165,7 @@ impl Family for Starts {
          clearly. Each piece begins with other signs, so no two people search the same rows. A row counts when its echo \
          is weak enough, which takes a long search and a moment to check. Above 66 signs nobody knows the best row, so \
          every row found is also a try at a better one. It is a search and not a proof: no number of rows shows that a \
-         better one does not exist. Some beginnings take several times as long as others."
+         better one does not exist. How long one piece takes is luck: some take ten times as long as others."
     }
 
     fn uses(&self) -> &'static [Use] {

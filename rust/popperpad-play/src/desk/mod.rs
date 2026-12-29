@@ -236,7 +236,7 @@ impl LocalDesk {
 }
 
 /// Adds fields to an object.
-fn with(value: Json, more: Json) -> Json {
+pub(crate) fn with(value: Json, more: Json) -> Json {
     match (value, more) {
         (Json::Object(mut map), Json::Object(more)) => {
             map.extend(more);

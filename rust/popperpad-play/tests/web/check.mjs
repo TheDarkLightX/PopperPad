@@ -788,6 +788,10 @@ job("the page tells newcomers about their place, and everybody what it left out"
   await sound(page, "a newcomer in a sealed game");
   await visit(page, "problems/even");
   assert.equal(await page.getByText("newcomer").count(), 0);
+  // This one takes a while, and the page says so before anybody joins.
+  await page.getByText("One patch takes one core about 3 min on average, so 4 are about 10 min of work a round.").waitFor();
+  await visit(page, "problems/fractions");
+  assert.equal(await page.getByText("One patch takes one core").count(), 0);
   await visit(page, "problems");
   await page.getByText("12 more problems by people you don't know are not shown.").waitFor();
   await visit(page, "swaps");

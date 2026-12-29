@@ -11,7 +11,7 @@ import { lakeMap } from "./lakemap.js";
 import { recordLine, roundClock, single } from "./charts.js";
 import { picture } from "./picture.js";
 import { kindLine, roundsIn, timing } from "./problems.js";
-import { ago, clock, many, num, PHASE, PLAY, when } from "./words.js";
+import { ago, clock, many, num, PHASE, PLAY, roughly, when } from "./words.js";
 
 const path = (ref) => `/api/games/${encodeURIComponent(ref)}`;
 const form = (ref) =>
@@ -433,6 +433,13 @@ function join(it) {
         { class: "muted" },
         `One patch is ${many(size, it.piece ?? "piece")} to check. You may get fewer than you ask for, so that everyone gets some.`,
       ),
+    // Quick patches need no warning.
+    it.pay?.seconds >= 5 &&
+      h(
+        "p",
+        { class: "muted" },
+        `One patch takes one core about ${roughly(it.pay.seconds)} on average, so ${f.shards === 1 ? "this is" : `${num(f.shards)} are`} about ${roughly(it.pay.seconds * f.shards)} of work a round. Some take much longer.`,
+      ),
     app.home.helper.state === "off" && h("p", {}, "Helping is off. Nothing runs until you turn it on at Home."),
     h(
       "div",
@@ -730,7 +737,7 @@ function why(it) {
       h(
         "p",
         {},
-        `Every checked ${it.piece ?? "piece"} pays the same: ${many(pay.rate, "unit")}. One patch holds ${num(pay.size)} of them.`,
+        `Every checked ${it.piece ?? "piece"} pays the same: ${many(pay.rate, "unit")}. One patch ${pay.size === 1 ? "is one of them" : `holds ${num(pay.size)} of them`}.`,
       ),
       slide("Patches you check", f.checks, 1, 60, (n) => {
         f.checks = n;

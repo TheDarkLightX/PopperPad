@@ -53,6 +53,9 @@ export function span(seconds) {
   return hours % 24 && days < 7 ? `${days} days ${hours % 24} h` : many(days, "day");
 }
 
+/** How long a computer works. Nobody knows it to the second, so whole minutes will do. */
+export const roughly = (seconds) => span(seconds < 90 ? seconds : Math.round(seconds / 60) * 60);
+
 export const ago = (seconds) => {
   const gone = now() - seconds;
   return gone < 45 ? "just now" : gone < 5400 ? `${Math.max(1, Math.round(gone / 60))} min ago` : when(seconds);

@@ -175,7 +175,7 @@ impl LocalDesk {
     /// only a prize does. So without this, nearly everybody would share the places for newcomers until the end.
     ///
     /// These are the frontiers of the owner and of people they know. A stranger could settle anything for made-up keys.
-    fn proven(&self) -> (Vec<Key>, u64) {
+    pub(crate) fn proven(&self) -> (Vec<Key>, u64) {
         let games = self.engine.games();
         let counts = |known: &&Arc<Known>| {
             let (terms, view) = (&known.terms, known.view.as_ref());

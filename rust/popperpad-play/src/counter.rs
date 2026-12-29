@@ -5,12 +5,13 @@
 //! program does it and leaves an answer. So an agent in a terminal can work next to the page of its owner.
 
 use crate::crew::published;
-use crate::desk::LocalDesk;
+use crate::desk::{with, LocalDesk};
 use crate::engine::{Engine, View};
 use crate::events::broke;
 use crate::people;
 use crate::say::{Desk, Refuse};
 use popperpad_commons::name::{Key, Ref};
+use popperpad_commons::terms::Play;
 use popperpad_commons::value::encode;
 use popperpad_commons::{object, Error, Json, Result};
 use popperpad_core::json::{dumps, loads_utf8, Layout};
@@ -129,6 +130,16 @@ fn host(desk: &LocalDesk, body: &Json) -> Result<Json> {
                 None => desk.witnesses()?,
             };
             let made = template.body_for(engine.now(), &named, &engine.me());
+            let made = made.map(|mut body| {
+                // The same places as in a game that is posted from the page.
+                if template.play != Play::Sweep {
+                    let (honors, bar) = desk.proven();
+                    let seats = body.get("seats").cloned().unwrap_or(Json::Null);
+                    let seats = with(seats, object! {"honors" => honors, "bar" => bar});
+                    body = with(body, object! {"seats" => seats});
+                }
+                body
+            });
             made.map_err(|error| match named.is_empty() {
                 true => Error::value(format!(
                     "{}. Invite a friend, or name somebody with --witness",
