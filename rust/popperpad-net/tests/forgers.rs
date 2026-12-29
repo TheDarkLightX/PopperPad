@@ -361,6 +361,37 @@ fn a_forged_line_does_not_silence_the_real_person() {
         .is_ok());
 }
 
+/// The switch is on, and somebody forges the line that would come next in ana's own diary. It is not taken for hers.
+#[test]
+fn nobody_writes_on_in_the_name_of_the_owner() {
+    let (ana, other) = (Computer::new(), Computer::new());
+    ana.store.be_strict(true).expect("a store");
+    ana.say("note", object! {"n" => 1});
+    let relay = other.relay();
+    ana.knows(relay.address());
+    ana.meet();
+    let me = ana.store.me();
+    let own = ana.store.feed(&me.id, 0, 9).expect("a store");
+    let body = object! {"n" => "forged"};
+    let next = craft(me, 1, Some(own[0].id), NOW, "note", body);
+    give(&other.store, &raws(&[next]));
+    for turn in 1..4 {
+        ana.meet_at(NOW + turn);
+        assert_eq!(ana.store.unsure(), Ok(None));
+        assert_eq!(
+            ana.store
+                .head(&me.id)
+                .expect("a store")
+                .map(|head| head.seq),
+            Some(0)
+        );
+    }
+    let mine = ana
+        .store
+        .append("note", object! {"n" => 2}, NOW + 9, &[], &[]);
+    assert_eq!(mine.expect("a line").seq, 1);
+}
+
 /// Turning the switch on is enough to get what was refused before.
 #[test]
 fn the_switch_works_at_once() {

@@ -3,6 +3,7 @@
 
 use popperpad_commons::entry::{write, Draft, Entry};
 use popperpad_commons::name::{Key, Ref};
+use popperpad_commons::pages::First;
 use popperpad_commons::replay::Need;
 use popperpad_commons::rounds::window;
 use popperpad_commons::terms::Terms;
@@ -225,6 +226,12 @@ fn a_witness_with_two_stories_blames_nobody() {
         }
         assert_eq!(pond.hand("host", std::slice::from_ref(&hers)), 1);
         assert_eq!(pond.hand("host", &story), story.len());
+        // Another witness writes after the close. Now the host has heard two of three, and enters Eve.
+        let wit = &pond.all["wit1"];
+        wit.tick().expect("a turn");
+        let theirs = wit.store.feed(&wit.me(), 0, 1_000).expect("a store");
+        let theirs: Vec<Entry> = theirs.iter().map(|line| (**line).clone()).collect();
+        assert!(pond.hand("host", &theirs) > 0);
         pond.all["host"].tick().expect("a turn");
         // The host hears of the other story a little later, as it would from any meeting place.
         assert_eq!(pond.hand("host", &junk(&liar, close - 4)[..1]), 1);
@@ -233,6 +240,11 @@ fn a_witness_with_two_stories_blames_nobody() {
         let first = pond.view("host", &game);
         assert!(first.facts.split.contains(&liar.id));
         assert!(first.facts.seals[&0].contains_key(&eve.id));
+        let First::Lock(page) = &first.game.rounds[0].first else {
+            unreachable!("a sealed game")
+        };
+        let entered = page.seals.iter().any(|(who, _)| *who == eve.id);
+        assert!(entered, "or this shows nothing");
         pond.agrees(&game, 2);
     }
 }

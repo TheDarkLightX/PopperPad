@@ -188,15 +188,20 @@ fn edge(from: Key, to: Key, amount: u64) -> Json {
 
 /// Four strangers write twelve megabytes that name nobody the owner knows. That is more than has room in memory.
 fn flood(ana: &Computer, at: u64) {
-    for n in 100..104 {
+    flood_by(ana, 100, at, 240, &object! {});
+}
+
+/// Four strangers from number `first` on write so many long lines each, all with something in common.
+fn flood_by(ana: &Computer, first: u8, at: u64, lines: usize, common: &Json) {
+    for n in first..first + 4 {
         let mut pen = Pen::new(n);
-        for i in 0..240 {
+        for i in 0..lines {
             // Not even a valid request: the kind is all that counts.
-            let text = format!("{i}{}", "x".repeat(15_000));
-            pen.write(at, "order", object! {"x" => text});
+            let text = object! {"x" => format!("{i}{}", "x".repeat(15_000))};
+            pen.write(at, "order", with(text, common.clone()));
         }
         let taken: usize = pen.lines.chunks(60).map(|part| ana.take(part)).sum();
-        assert_eq!(taken, 240);
+        assert_eq!(taken, lines);
     }
 }
 
@@ -282,6 +287,24 @@ fn a_flood_loses_no_answer() {
         assert_eq!(state(&ana), State::Done);
         assert_eq!(ana.own("thanks").len(), 1);
     }
+}
+
+/// Strangers flood the request itself, so that their lines have as much to do with it as the answer. They come in one go
+/// with it, and long after everything else was read again.
+#[test]
+fn a_flooded_request_loses_no_answer() {
+    let ana = computer();
+    ana.turn();
+    let order = ana.engine.ask(open_body(ana.engine.me()), &[]);
+    let (order, raw, mut ben) = (order.expect("a request"), ruler(), Pen::new(2));
+    flood(&ana, NOW - 50);
+    ana.turns(3);
+    ben.write(NOW - 10, "deliver", answer(order, &raw));
+    ana.take(&ben.lines);
+    assert!(ana.put(&raw));
+    flood_by(&ana, 110, NOW - 5, 400, &object! {"order" => order});
+    ana.turns(4);
+    assert_eq!(ana.engine.book().deals[&order].state, State::Done);
 }
 
 /// Xena gave Ben ten promises, and Ben gave them to Abe. After a flood Abe asks Ana for work and pays with them. That the
@@ -448,6 +471,13 @@ fn a_keeper_who_is_always_asked_too_late_stops() {
             }
             kim.turn();
         }
+        // She goes on writing, so everybody can see which questions she left open.
+        let hello = object! {"text" => "still here"};
+        kim.engine.say("note", hello, &[], &[]).expect("a line");
+        kim.turns(2);
+        let missed = |state: &&State| **state == State::Missed;
+        let windows = &kim.engine.book().deals[&order.id].windows;
+        assert!(windows.values().filter(missed).count() > 5);
         let late = kim.engine.book().deals[&order.id].late.len();
         assert_eq!(late, 2, "one to notice it and one more");
         assert_eq!(record_of(&kim, kim.engine.me()).1, 0);
