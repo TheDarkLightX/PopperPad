@@ -10,6 +10,19 @@ ledger for hypotheses, recipes, evidence, counterexamples, artifacts, and typed
 relationships between claims. Contributor ownership and funded reward settlement
 are the intended economic model, not a production service today.
 
+## Our mission: open science, equal opportunity
+
+> The opportunity to contribute to science should not depend on who you know,
+> how much money you have, or which institution will let you in. Let evidence
+> determine the merit of the contribution, not the status of its author.
+
+PopperPad aims to let anyone begin meaningful research, build on others' work,
+and earn recognition through verifiable contributions. Equal opportunity does
+not guarantee equal outcomes: scarce resources have real costs, and scientific
+claims must withstand rigorous scrutiny. The goal is to make participation and
+criteria for rewards as open, transparent, and predictable as possible, without
+requiring approval from a powerful gatekeeper merely to contribute.
+
 > [!WARNING]
 > **Public alpha: run only recipes and bundles you have written or audited.**
 > Recipe execution currently invokes host subprocesses and is not an operating-system
