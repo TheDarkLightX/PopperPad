@@ -1,0 +1,20 @@
+[package]
+name = "popperpad-kernels"
+description = "Science problems with cheap exact checks, searches a home computer can run, and puzzles made from them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+miniz_oxide = "0.8"
+popperpad-core = { path = "../popperpad-core" }
+popperpad-commons = { path = "../popperpad-commons" }
+popperpad-pocket = { path = "../popperpad-pocket" }
+
+[dev-dependencies]
+sha2 = "0.10"
+
+[lints]
+workspace = true

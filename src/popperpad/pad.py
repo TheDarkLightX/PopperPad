@@ -83,6 +83,7 @@ class PopperPad:
         created_at: str | None = None,
         policy_version: str = "popperpad-policy/v1",
         core_version: str = "popperpad-core/v1",
+        expected_head: str | None = None,
     ) -> CommitResult:
         """Validate, plan, and atomically authorize one immutable commit bundle.
 
@@ -90,13 +91,17 @@ class PopperPad:
         A crash or conflict can therefore leave unreferenced CAS bytes, but it
         cannot expose a partial authoritative state: the v2 log record is the
         single publication point.
+
+        A caller whose objects depend on what it read from the log passes the
+        head it read as ``expected_head``. The commit then fails if the log moved.
         """
 
         owned_objects = tuple(dict(obj) for obj in objects)
         for obj in owned_objects:
             validate_object(obj)
 
-        expected_head = self.log.head()
+        if expected_head is None:
+            expected_head = self.log.head()
         planned = plan_commit(
             expected_head=expected_head,
             created_at=created_at or utc_now_iso(),

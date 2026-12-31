@@ -370,8 +370,11 @@ def _write_blobs(out: Path, refs: tuple[str, ...], blobs: Mapping[str, bytes]) -
 def _write_indexes(out: Path, bundle: Bundle) -> None:
     index_dir = out / "indexes"
     index_dir.mkdir(parents=True, exist_ok=True)
-    refs_index = {"object_refs": [str(r) for r in bundle.object_refs], "blob_refs": [str(r) for r in bundle.blob_refs]}
-    (index_dir / "refs.json").write_bytes(canonical_json_bytes(refs_index))
+    (index_dir / "refs.json").write_bytes(_refs_index(bundle))
+
+
+def _refs_index(bundle: Bundle | Manifest) -> bytes:
+    return canonical_json_bytes({"object_refs": list(bundle.object_refs), "blob_refs": list(bundle.blob_refs)})
 
 
 @dataclass(frozen=True, slots=True)
@@ -457,6 +460,24 @@ def load_bundle_dir(bundle_dir: Path) -> LoadedBundle:
         objects=objects,  # type: ignore[arg-type]
         blobs=blobs,  # type: ignore[arg-type]
     )
+
+
+def require_only_bundle_files(bundle_dir: Path, manifest: Manifest) -> None:
+    """Refuse a directory that holds anything an export of ``manifest`` would not have written."""
+
+    root = Path(bundle_dir).resolve(strict=True)
+    expected = {"manifest.json", "indexes/refs.json"}
+    for folder, refs, suffix in (("objects", manifest.object_refs, ".json"), ("blobs", manifest.blob_refs, "")):
+        for ref in refs:
+            prefix, rest = _hex_parts(ref)
+            expected.add(f"{folder}/sha256/{prefix}/sha256-{prefix}{rest}{suffix}")
+    for path in root.rglob("*"):
+        name = path.relative_to(root).as_posix()
+        require(not path.is_symlink() and (path.is_dir() or name in expected), f"not part of the bundle: {name}")
+    index = root / "indexes" / "refs.json"
+    if index.exists():
+        data = _read_regular_bundle_file(root, index, max_bytes=MAX_MANIFEST_BYTES)
+        require(data == _refs_index(manifest), "indexes/refs.json does not match the manifest")
 
 
 def _parse_manifest(data: dict[str, Any]) -> Manifest:

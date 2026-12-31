@@ -1,0 +1,18 @@
+[package]
+name = "popperpad-pocket"
+description = "A tiny safe language for programs that strangers send: exact values, exact fuel, no way out"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+popperpad-core = { path = "../popperpad-core" }
+# Reads the big integers of `Json`.
+num-traits = "0.2"
+
+[dev-dependencies]
+
+[lints]
+workspace = true

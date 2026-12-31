@@ -8,11 +8,12 @@ use indexmap::IndexMap;
 use num_bigint::BigInt;
 use num_traits::{ToPrimitive, Zero};
 use std::fmt::Write as _;
+use std::ops::Range;
 
 /// Containers may be nested this deep. Python's own limit depends on its version and on the caller's stack.
 pub const MAX_DEPTH: usize = 1_000;
 /// Python refuses to convert longer decimal integers.
-const MAX_INT_DIGITS: usize = 4_300;
+pub const MAX_INT_DIGITS: usize = 4_300;
 
 pub type Map = IndexMap<String, Json>;
 
@@ -239,6 +240,12 @@ pub trait Build {
     fn string(&mut self, text: String) -> Self::Value;
     fn array(&mut self, items: Vec<Self::Value>) -> Self::Value;
     fn object(&mut self, pairs: Vec<(String, Self::Value)>) -> Result<Self::Value>;
+
+    /// The text of a string or a key, before the calls above get it. A `String` cannot hold half of a surrogate
+    /// pair, so U+FFFD stands for each escape of one, and `halves` has its place in bytes and its code.
+    fn text(&mut self, text: String, _halves: &[(usize, u32)]) -> String {
+        text
+    }
 }
 
 struct Plain;
@@ -283,6 +290,52 @@ impl Build for Plain {
     }
 }
 
+/// [`Plain`], but the function makes an error of a key that an object has twice.
+struct Unique<F>(F);
+
+impl<F: Fn(&str) -> Error> Build for Unique<F> {
+    type Value = Json;
+
+    fn null(&mut self) -> Json {
+        Plain.null()
+    }
+
+    fn boolean(&mut self, value: bool) -> Json {
+        Plain.boolean(value)
+    }
+
+    fn integer(&mut self, literal: &str) -> Result<Json> {
+        Plain.integer(literal)
+    }
+
+    fn float(&mut self, literal: &str) -> Result<Json> {
+        Plain.float(literal)
+    }
+
+    fn constant(&mut self, literal: &str) -> Result<Json> {
+        Plain.constant(literal)
+    }
+
+    fn string(&mut self, text: String) -> Json {
+        Plain.string(text)
+    }
+
+    fn array(&mut self, items: Vec<Json>) -> Json {
+        Plain.array(items)
+    }
+
+    fn object(&mut self, pairs: Vec<(String, Json)>) -> Result<Json> {
+        let mut map = Map::with_capacity(pairs.len());
+        for (key, value) in pairs {
+            if map.contains_key(&key) {
+                return Err(self.0(&key));
+            }
+            map.insert(key, value);
+        }
+        Ok(Json::Object(map))
+    }
+}
+
 /// Python's `int(literal)` for an optional sign and decimal digits.
 pub fn parse_int(literal: &str) -> Result<BigInt> {
     let digits = literal.trim_start_matches('-').len();
@@ -306,42 +359,97 @@ pub fn loads_utf8(data: &[u8]) -> Result<Json> {
     loads(decode_utf8(data)?)
 }
 
+/// Python's `json.loads(data)`: the bytes may be UTF-8, UTF-16 or UTF-32, with a byte order mark or without.
+pub fn loads_bytes(data: &[u8]) -> Result<Json> {
+    loads_bytes_with(data, &mut Plain)
+}
+
+/// The same, but `problem` makes an error of a key that an object has twice.
+pub fn loads_unique(data: &[u8], problem: impl Fn(&str) -> Error) -> Result<Json> {
+    loads_bytes_with(data, &mut Unique(problem))
+}
+
+fn loads_bytes_with(data: &[u8], build: &mut impl Build<Value = Json>) -> Result<Json> {
+    match *data {
+        [0, 0, 0xfe, 0xff, ..] => loads_wide(data, 4, "utf-32-be", build),
+        [0xff, 0xfe, 0, 0, ..] => loads_wide(data, 4, "utf-32-le", build),
+        [0xfe, 0xff, ..] => loads_wide(data, 2, "utf-16-be", build),
+        [0xff, 0xfe, ..] => loads_wide(data, 2, "utf-16-le", build),
+        [0xef, 0xbb, 0xbf, ..] => read(decode_utf8(&data[3..])?, build),
+        // JSON text begins with two ASCII characters, so the zeros show how wide a unit is.
+        [0, 0, _, _, ..] => loads_wide(data, 0, "utf-32-be", build),
+        [_, 0, 0, 0, ..] => loads_wide(data, 0, "utf-32-le", build),
+        [0, _, _, _, ..] | [0, _] => loads_wide(data, 0, "utf-16-be", build),
+        [_, 0, _, _, ..] | [_, 0] => loads_wide(data, 0, "utf-16-le", build),
+        _ => loads_with(decode_utf8(data)?, build),
+    }
+}
+
+/// `start` is where the text begins.
+fn loads_wide(
+    data: &[u8],
+    start: usize,
+    encoding: &str,
+    build: &mut impl Build<Value = Json>,
+) -> Result<Json> {
+    let width = if encoding.starts_with("utf-32") { 4 } else { 2 };
+    let units = data[start..].chunks_exact(width);
+    let cut_off = data.len() - units.remainder().len();
+    let number = |unit: &[u8]| {
+        let digits = |number, byte: &u8| number << 8 | u32::from(*byte);
+        if encoding.ends_with("be") {
+            unit.iter().fold(0, digits)
+        } else {
+            unit.iter().rev().fold(0, digits)
+        }
+    };
+    let units: Vec<u32> = units.map(number).collect();
+    if let Some(at) = units.iter().position(|unit| *unit > 0x0010_ffff) {
+        let at = start + at * width;
+        let reason = "code point not in range(0x110000)";
+        return Err(cannot_decode(encoding, data, at..at + width, reason));
+    }
+    if cut_off < data.len() {
+        let rest = cut_off..data.len();
+        return Err(cannot_decode(encoding, data, rest, "truncated data"));
+    }
+    let text = if width == 4 {
+        units.into_iter().map(char::from_u32).collect()
+    } else {
+        let units: Vec<u16> = units.into_iter().map(|unit| unit as u16).collect();
+        String::from_utf16(&units).ok()
+    };
+    read(&text.ok_or_else(half_a_pair)?, build)
+}
+
 /// Python's `data.decode("utf-8")`, with its error text.
 pub fn decode_utf8(data: &[u8]) -> Result<&str> {
     std::str::from_utf8(data).map_err(|error| {
         let start = error.valid_up_to();
-        let first = data[start];
-        let shown = match error.error_len() {
-            // A sequence that is cut off by the end of the data.
-            None => {
-                let end = data.len();
-                if end - start == 1 {
-                    format!("byte 0x{first:02x} in position {start}: unexpected end of data")
-                } else {
-                    format!(
-                        "bytes in position {start}-{}: unexpected end of data",
-                        end - 1
-                    )
-                }
-            }
-            Some(length) => {
-                let reason = if (0xc2..=0xf4).contains(&first) {
-                    "invalid continuation byte"
-                } else {
-                    "invalid start byte"
-                };
-                if length == 1 {
-                    format!("byte 0x{first:02x} in position {start}: {reason}")
-                } else {
-                    format!("bytes in position {start}-{}: {reason}", start + length - 1)
-                }
-            }
+        // A sequence can be cut off by the end of the data.
+        let end = error
+            .error_len()
+            .map_or(data.len(), |length| start + length);
+        let reason = match (error.error_len(), data[start]) {
+            (None, _) => "unexpected end of data",
+            (_, 0xc2..=0xf4) => "invalid continuation byte",
+            _ => "invalid start byte",
         };
-        Error::new(
-            "UnicodeDecodeError",
-            format!("'utf-8' codec can't decode {shown}"),
-        )
+        cannot_decode("utf-8", data, start..end, reason)
     })
+}
+
+fn cannot_decode(encoding: &str, data: &[u8], part: Range<usize>, reason: &str) -> Error {
+    let Range { start, end } = part;
+    let shown = if end - start == 1 {
+        format!("byte 0x{:02x} in position {start}", data[start])
+    } else {
+        format!("bytes in position {start}-{}", end - 1)
+    };
+    Error::new(
+        "UnicodeDecodeError",
+        format!("'{encoding}' codec can't decode {shown}: {reason}"),
+    )
 }
 
 pub fn loads_with<B: Build>(text: &str, build: &mut B) -> Result<B::Value> {
@@ -352,14 +460,11 @@ pub fn loads_with<B: Build>(text: &str, build: &mut B) -> Result<B::Value> {
             "Unexpected UTF-8 BOM (decode using utf-8-sig)",
         ));
     }
-    let mut parser = Parser {
-        text,
-        bytes: text.as_bytes(),
-        at: 0,
-        depth: 0,
-        half_pair: false,
-        build,
-    };
+    read(text, build)
+}
+
+fn read<B: Build>(text: &str, build: &mut B) -> Result<B::Value> {
+    let mut parser = Parser::new(text, build);
     parser.skip_space();
     let value = parser.value()?;
     parser.skip_space();
@@ -367,12 +472,24 @@ pub fn loads_with<B: Build>(text: &str, build: &mut B) -> Result<B::Value> {
         return Err(parser.error(parser.at, "Extra data"));
     }
     if parser.half_pair {
-        return Err(Error::new(
-            "UnicodeEncodeError",
-            "JSON text escapes half a surrogate pair: surrogates not allowed",
-        ));
+        return Err(half_a_pair());
     }
     Ok(value)
+}
+
+pub(crate) fn half_a_pair() -> Error {
+    Error::new(
+        "UnicodeEncodeError",
+        "JSON text escapes half a surrogate pair: surrogates not allowed",
+    )
+}
+
+/// Python's `JSONDecoder().raw_decode(text)`: the value at the very start of the text, and the place where it ends.
+/// Halves of surrogate pairs are left to [`Build::text`].
+pub fn raw_decode_with<B: Build>(text: &str, build: &mut B) -> Result<(B::Value, usize)> {
+    let mut parser = Parser::new(text, build);
+    let value = parser.value()?;
+    Ok((value, parser.at))
 }
 
 /// The text of Python's `JSONDecodeError`, whose positions count characters.
@@ -399,7 +516,18 @@ struct Parser<'a, B: Build> {
     build: &'a mut B,
 }
 
-impl<B: Build> Parser<'_, B> {
+impl<'a, B: Build> Parser<'a, B> {
+    fn new(text: &'a str, build: &'a mut B) -> Self {
+        Self {
+            text,
+            bytes: text.as_bytes(),
+            at: 0,
+            depth: 0,
+            half_pair: false,
+            build,
+        }
+    }
+
     fn error(&self, at: usize, problem: &str) -> Error {
         syntax_error(self.text, at, problem)
     }
@@ -554,6 +682,7 @@ impl<B: Build> Parser<'_, B> {
         let quote = self.at;
         self.at += 1;
         let mut out = String::new();
+        let mut halves = Vec::new();
         loop {
             let start = self.at;
             while matches!(self.peek(), Some(byte) if byte > 0x1f && byte != b'"' && byte != b'\\')
@@ -565,15 +694,23 @@ impl<B: Build> Parser<'_, B> {
                 None => return Err(self.error(quote, "Unterminated string starting at")),
                 Some(b'"') => {
                     self.at += 1;
-                    return Ok(out);
+                    self.half_pair |= !halves.is_empty();
+                    return Ok(self.build.text(out, &halves));
                 }
-                Some(b'\\') => out.push(self.escape(quote)?),
+                Some(b'\\') => {
+                    let code = self.escape(quote)?;
+                    let character = char::from_u32(code);
+                    if character.is_none() {
+                        halves.push((out.len(), code));
+                    }
+                    out.push(character.unwrap_or(char::REPLACEMENT_CHARACTER));
+                }
                 Some(_) => return Err(self.error(self.at, "Invalid control character at")),
             }
         }
     }
 
-    fn escape(&mut self, quote: usize) -> Result<char> {
+    fn escape(&mut self, quote: usize) -> Result<u32> {
         let backslash = self.at;
         self.at += 1;
         let Some(kind) = self.peek() else {
@@ -581,33 +718,30 @@ impl<B: Build> Parser<'_, B> {
         };
         self.at += 1;
         Ok(match kind {
-            b'"' | b'\\' | b'/' => char::from(kind),
-            b'b' => '\u{8}',
-            b'f' => '\u{c}',
-            b'n' => '\n',
-            b'r' => '\r',
-            b't' => '\t',
+            b'"' | b'\\' | b'/' => kind,
+            b'b' => 0x8,
+            b'f' => 0xc,
+            b'n' => b'\n',
+            b'r' => b'\r',
+            b't' => b'\t',
             b'u' => return self.unicode_escape(),
             _ => return Err(self.error(backslash, "Invalid \\escape")),
-        })
+        }
+        .into())
     }
 
-    fn unicode_escape(&mut self) -> Result<char> {
+    fn unicode_escape(&mut self) -> Result<u32> {
         let first = self.four_hex_digits()?;
         if (0xd800..0xdc00).contains(&first) && self.bytes[self.at..].starts_with(b"\\u") {
             let resume = self.at;
             self.at += 2;
             let second = self.four_hex_digits()?;
             if (0xdc00..0xe000).contains(&second) {
-                let code = 0x1_0000 + ((first - 0xd800) << 10) + (second - 0xdc00);
-                return Ok(char::from_u32(code).expect("a surrogate pair names a character"));
+                return Ok(0x1_0000 + ((first - 0xd800) << 10) + (second - 0xdc00));
             }
             self.at = resume;
         }
-        Ok(char::from_u32(first).unwrap_or_else(|| {
-            self.half_pair = true;
-            char::REPLACEMENT_CHARACTER
-        }))
+        Ok(first)
     }
 
     /// Reads the digits after `\u`. The text must go on after them, because a string still has to end.

@@ -1,6 +1,8 @@
 //! The outcome of a pure transition.
 
 use crate::json::{Json, Map};
+use crate::pyrepr::{repr, to_str};
+use std::fmt::{Display, Formatter};
 
 /// A semantic rejection: no authoritative state or effect is committed.
 #[derive(Debug, Clone, PartialEq)]
@@ -23,6 +25,20 @@ impl Reject {
         self.details.insert(name.to_owned(), value.into());
         self.details.sort_unstable_keys();
         self
+    }
+
+    /// The code and the details without their names, for people.
+    #[must_use]
+    pub fn reason(&self) -> String {
+        let details: Vec<_> = self.details.values().map(to_str).collect();
+        format!("{}: {}", self.code, details.join(", "))
+    }
+}
+
+impl Display for Reject {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        let details = Json::Object(self.details.clone());
+        write!(formatter, "{}: {}", self.code, repr(&details))
     }
 }
 

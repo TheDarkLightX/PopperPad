@@ -72,6 +72,33 @@ The core discipline is local-first and append-only. Users can keep private pads,
 mirror public pads, or import remote evidence while applying their own trust
 policy.
 
+## The compute commons
+
+```bash
+popperpad play --demo
+```
+
+`popperpad play` opens a pond in your browser where people swap computer time and play fair games that settle small
+pieces of open problems: checking a frontier together, sealed record runs, proofs against counterexamples, and contests
+between programs where everybody gets the same number of steps. There is no account, no coin and no server to trust.
+Every computer works out who is owed what from the same signed lines. See [The commons](docs/commons/README.md), its
+[economics](docs/commons/economics.md), its [architecture](docs/commons/architecture.md) and the
+[fairness models](docs/commons/fairness-models.md).
+
+## Local signed market
+
+`popperpad market` records bounties, submissions, verdicts, challenges and
+settlements as signed events in a pad. Anyone with a copy of the pad can replay them
+and get the same result. It holds no money and needs no chain. See
+[Local signed market](docs/local-market.md).
+
+## Sharing parts of a pad
+
+`popperpad bundle` exports a claim, a bounty or a whole pad with everything a reader
+needs to check it. `popperpad adapter ipfs` publishes such a bundle through your own
+IPFS node and fetches one back. An import always needs a root or a public key that you
+trust. See [Bundles](docs/bundles.md).
+
 ## Decentralization and falsification markets
 
 PopperPad can grow from a local scientific-memory tool into decentralized
@@ -96,7 +123,10 @@ policy.
 
 Design specs:
 
+- [The compute commons](docs/commons/README.md)
 - [Falsification market](docs/falsification-market.md)
+- [Local signed market](docs/local-market.md)
+- [Bundles](docs/bundles.md)
 - [Algorithmic game theory decentralization](docs/algorithmic-game-theory-decentralization.md)
 - [Token fuel economics](docs/token-fuel-economics.md)
 - [Gamification economics](docs/gamification-economics.md)
@@ -139,7 +169,7 @@ python -m popperpad.shells.data_adapter_jsonl
 
 Codex skills (optional):
 
-- Skill folders live under `skills/` (`popperpad-core`, `popperpad-formal-tools`).
+- Skill folders live under `skills/` (`popperpad-core`, `popperpad-commons`, `popperpad-formal-tools`).
 - Install by copying/symlinking into `$CODEX_HOME/skills/` (or your agent framework’s skills directory).
 
 Create a pad:

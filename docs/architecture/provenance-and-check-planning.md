@@ -91,9 +91,9 @@ The planner answers over every world at once:
 | `within_budget` | The longest commitment whose extra cost stays within `regret_budget` in every world. |
 | `within_budget_regret` | Its regret in each world. |
 
-A failing check is wasted in every world where it fails. So `run_now` is empty unless some
-check passes in every world, which a falsification plan rarely has. The regret-bounded
-answers (`first_check`, `within_budget`) are the useful ones.
+Every check fails in some world, and there its whole cost is wasted. So `run_now` is always
+empty, and `one_plan_optimal_in_every_world` is true only when no check costs less than
+`pending_cost`. The regret-bounded answers (`first_check`, `within_budget`) are the useful ones.
 
 For example, take one hypothesis with a refute check of cost 1, a support check of cost 5
 and `pending_cost=10`. Running the refute check first costs 1 extra where the hypothesis

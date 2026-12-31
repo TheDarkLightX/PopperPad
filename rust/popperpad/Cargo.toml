@@ -1,0 +1,37 @@
+[package]
+name = "popperpad"
+description = "PopperPad's shell: files, processes and commands around the functional core"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.89"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+popperpad-core = { path = "../popperpad-core" }
+popperpad-helper = { path = "../popperpad-helper" }
+popperpad-play = { path = "../popperpad-play" }
+# Closes what the program was started with, before it starts another.
+close_fds = "0.3"
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["fast"] }
+getrandom = "0.4"
+hex = "0.4"
+indexmap = "2"
+num-bigint = "0.4"
+num-traits = "0.2"
+# Starts a program in a session of its own, which the standard library does not offer yet.
+process-wrap = { version = "11", default-features = false, features = ["process-session", "std"] }
+# Draws the interactive browser and reads its keys.
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+rustix = { version = "1", features = ["event", "fs", "process", "termios"] }
+# Encrypted connections to a node or a website, with the certificates that the system trusts.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+sha2 = "0.10"
+tempfile = "3"
+# How many cells of a terminal a character takes.
+unicode-width = "0.2"
+
+[lints]
+workspace = true

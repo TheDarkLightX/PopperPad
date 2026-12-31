@@ -7,12 +7,24 @@ use crate::pyrepr::repr;
 /// `sha256:` and 64 lowercase hexadecimal digits.
 #[must_use]
 pub fn is_ref(text: &str) -> bool {
-    text.strip_prefix("sha256:").is_some_and(|digits| {
+    hex_part(text).is_some()
+}
+
+/// The digits of a reference.
+#[must_use]
+pub fn hex_part(text: &str) -> Option<&str> {
+    text.strip_prefix("sha256:").filter(|digits| {
         digits.len() == 64
             && digits
                 .bytes()
                 .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
     })
+}
+
+/// The digits of a reference as the folder and the name of its file.
+#[must_use]
+pub fn hex_pair(text: &str) -> Option<(&str, &str)> {
+    hex_part(text).map(|digits| digits.split_at(2))
 }
 
 /// The text of a JSON value that is a valid reference.
@@ -29,6 +41,32 @@ pub fn parse_ref(value: &Json) -> Result<&str> {
             repr(value)
         ))
     })
+}
+
+/// Python's `Ref.parse(value)`: nothing for a missing or empty value.
+pub fn parse_optional_ref(value: Option<&Json>) -> Result<Option<&str>> {
+    value
+        .filter(|value| !value.is_null() && value.as_str() != Some(""))
+        .map(parse_ref)
+        .transpose()
+}
+
+pub fn require_ref<'a>(value: Option<&'a Json>, message: &str) -> Result<&'a str> {
+    value
+        .and_then(as_ref)
+        .ok_or_else(|| Error::validation(message))
+}
+
+pub fn require_str<'a>(value: Option<&'a Json>, message: &str) -> Result<&'a str> {
+    value
+        .and_then(Json::as_str)
+        .ok_or_else(|| Error::validation(message))
+}
+
+pub fn require_list<'a>(value: Option<&'a Json>, message: &str) -> Result<&'a [Json]> {
+    value
+        .and_then(Json::as_array)
+        .ok_or_else(|| Error::validation(message))
 }
 
 macro_rules! closed_text {
@@ -65,7 +103,6 @@ macro_rules! closed_text {
         }
     };
 }
-#[allow(unused_imports)] // the ported modules use it
 pub(crate) use closed_text;
 
 closed_text!(RunMode { Prove = "prove", Refute = "refute" });

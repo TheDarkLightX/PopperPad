@@ -1,0 +1,51 @@
+[package]
+name = "popperpad-helper"
+description = "Runs searches in locked-down child processes and decides when this computer may help"
+version.workspace = true
+edition.workspace = true
+# The files in tests/ are named below, because one of them is a folder with a program.
+autotests = false
+rust-version = "1.89"
+license.workspace = true
+publish.workspace = true
+
+# The children of the tests: searches that misbehave on purpose, and a parent that can be killed.
+[[bin]]
+name = "popperpad-helper-child"
+path = "tests/child/main.rs"
+test = false
+doc = false
+
+[[test]]
+name = "jobs"
+path = "tests/jobs.rs"
+
+[[test]]
+name = "locks"
+path = "tests/locks.rs"
+
+[dependencies]
+popperpad-commons = { path = "../popperpad-commons" }
+popperpad-kernels = { path = "../popperpad-kernels" }
+# The local time of day, for quiet hours. The standard library does not know time zones.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# Closes inherited descriptors by number, which neither the standard library nor rustix offers without unsafe code.
+nix = { version = "0.31", default-features = false }
+rustix = { version = "1", features = ["event", "fs", "param", "pipe", "process", "stdio", "thread", "time"] }
+# An empty folder of its own for every child to start in.
+tempfile = "3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4"
+# Only the numbers of the system calls.
+libc = "0.2"
+seccompiler = "0.5"
+# The only safe call to the idle scheduling class.
+thread-priority = "3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# macOS tells programs how warm it is in four words, not in degrees.
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo"] }
+
+[lints]
+workspace = true

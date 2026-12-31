@@ -1,6 +1,7 @@
 # PopperPad Verifiable Epistemic Artifact Market
 
-Status: design draft.
+Status: design draft. The part that works today without a chain is described in
+[Local signed market](local-market.md).
 
 This document turns PopperPad's "scientific memory" model into a decentralized
 market design. The market rewards people and agents for making claims testable,

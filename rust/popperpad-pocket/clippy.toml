@@ -1,0 +1,17 @@
+# The core is pure: no files, clocks, processes, environment, threads or random hashing order.
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "its order is random: use BTreeMap or IndexMap" },
+    { path = "std::collections::HashSet", reason = "its order is random: use BTreeSet" },
+    { path = "std::fs::File", reason = "effects belong in the shell" },
+    { path = "std::process::Command", reason = "effects belong in the shell" },
+    { path = "std::time::SystemTime", reason = "times are inputs of the core" },
+    { path = "std::time::Instant", reason = "times are inputs of the core" },
+]
+disallowed-methods = [
+    { path = "std::env::var", reason = "configuration is an input of the core" },
+    { path = "std::env::vars", reason = "configuration is an input of the core" },
+    { path = "std::fs::read", reason = "effects belong in the shell" },
+    { path = "std::fs::read_to_string", reason = "effects belong in the shell" },
+    { path = "std::fs::write", reason = "effects belong in the shell" },
+    { path = "std::thread::spawn", reason = "effects belong in the shell" },
+]

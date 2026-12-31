@@ -30,7 +30,16 @@ from .bundle import (
     unsigned_bundle_root,
 )
 from .chain import EVM_FAMILIES, ChainFamily, EvmAnchorAdapter, EvmClient
-from .flow import gather_from_pad, import_bundle, prepare, verify_bundle
+from .flow import (
+    gather_from_pad,
+    import_bundle,
+    prepare,
+    prepare_directory,
+    related_refs,
+    sign_bundle,
+    verify_bundle,
+    whole_pad,
+)
 from .ipfs import IpfsClient, IpfsStorageAdapter
 from .local import LocalAnchorAdapter, LocalStorageAdapter
 from .registry import AdapterRegistry, RegistryEntry, default_registry
@@ -77,7 +86,11 @@ __all__ = [
     "import_bundle",
     "load_bundle_dir",
     "prepare",
+    "prepare_directory",
+    "related_refs",
+    "sign_bundle",
     "unsigned_bundle_root",
     "verifier_key_ref",
     "verify_bundle",
+    "whole_pad",
 ]

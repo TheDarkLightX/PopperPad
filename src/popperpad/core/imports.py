@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import TypeAlias
 
 from .codec import canonical_hash, canonical_json_bytes, domain_frame
+from .ed25519_keys import has_no_holder
 from .result import Accept, Reject
 from .values import ClosedStrEnum, DeeplyImmutable
 from .verifier_receipts import TrustedVerifierV1, _details, _require_ref, _valid_ref
@@ -93,6 +94,8 @@ class TrustedSigner(DeeplyImmutable):
         )
         if self.key_id != expected:
             raise ValueError("key_id does not identify the supplied public key")
+        if has_no_holder(self.public_key):
+            raise ValueError("anyone can sign under this public key")
         DeeplyImmutable.__post_init__(self)
 
 

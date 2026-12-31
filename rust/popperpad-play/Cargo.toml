@@ -1,0 +1,41 @@
+[package]
+name = "popperpad-play"
+description = "The commons on one computer: engine, local web app and commands"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.89"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+popperpad-core = { path = "../popperpad-core" }
+popperpad-commons = { path = "../popperpad-commons" }
+popperpad-helper = { path = "../popperpad-helper" }
+popperpad-kernels = { path = "../popperpad-kernels" }
+popperpad-net = { path = "../popperpad-net" }
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+chacha20 = "0.10"
+getrandom = "0.4"
+hex = "0.4"
+# Its smallest useful part: one kind of connection, and no router, because every address is a name in a table.
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+sha2 = "0.10"
+# Comparing secrets without telling by the time taken how much of a guess was right.
+subtle = "2"
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[[test]]
+name = "puddle"
+harness = false
+
+[[test]]
+name = "pond"
+harness = false
+
+[lints]
+workspace = true

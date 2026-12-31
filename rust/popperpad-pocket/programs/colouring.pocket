@@ -1,0 +1,35 @@
+# Colours a graph so that no edge joins two points of the same colour, with few colours.
+#
+# In a Level Field everyone's program gets the same graphs and the same steps. This one always takes the point that has
+# the fewest colours left, and among those the one with the most neighbours (DSATUR).
+
+
+def main(n, edges):
+    near = [[] for _ in range(n)]
+    for a, b in edges:
+        near[a].append(b)
+        near[b].append(a)
+    colour = [-1] * n
+    taken = [0] * n
+    for _ in range(n):
+        point = next_point(near, colour, taken)
+        free = 0
+        while taken[point] >> free & 1:
+            free += 1
+        assert free < 62, "this program knows 62 colours"
+        colour[point] = free
+        for other in near[point]:
+            taken[other] |= 1 << free
+    return colour
+
+
+def next_point(near, colour, taken):
+    best = -1
+    rank = -1
+    for point in range(len(near)):
+        if colour[point] < 0:
+            this = popcount(taken[point]) * len(near) + len(near[point])
+            if this > rank:
+                best = point
+                rank = this
+    return best
